@@ -59,6 +59,39 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         }
     }
 
+    /// <summary>
+    /// Reads the run <paramref name="runId"/> names, whatever <c>current</c> links to, so the pages of one cursor walk
+    /// describe one run. Throws <see cref="CursorExpiredException"/> when the run is absent or is pruned while it is
+    /// read, and <see cref="SnapshotUnavailableException"/> for any other read failure; there is no re-resolve, since
+    /// the run is fixed.
+    /// </summary>
+    public async Task<Snapshot> ReadPinnedAsync(string runId, CancellationToken cancellationToken)
+    {
+        if (!RunIdPattern().IsMatch(runId))
+        {
+            throw new ArgumentException("A run id is yyyyMMddTHHmmssZ.", nameof(runId));
+        }
+
+        try
+        {
+            if (!Directory.Exists(_root))
+            {
+                throw new DirectoryNotFoundException("The snapshot root does not exist.");
+            }
+
+            return await ReadRunAsync(runId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            if (Directory.Exists(_root) && !Directory.Exists(Path.Combine(_root, "runs", runId)))
+            {
+                throw new CursorExpiredException(exception);
+            }
+
+            throw new SnapshotUnavailableException(exception);
+        }
+    }
+
     /// <summary>Returns the run id <c>current</c> names, or null when <c>current</c> does not exist.</summary>
     private string? ResolveCurrent()
     {
@@ -265,6 +298,9 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
             ? parsed
             : null;
+
+    /// <summary>True for a run directory name, <c>yyyyMMddTHHmmssZ</c>.</summary>
+    internal static bool IsRunId(string value) => RunIdPattern().IsMatch(value);
 
     [GeneratedRegex(@"^[0-9]{8}T[0-9]{6}Z\z", RegexOptions.CultureInvariant)]
     private static partial Regex RunIdPattern();

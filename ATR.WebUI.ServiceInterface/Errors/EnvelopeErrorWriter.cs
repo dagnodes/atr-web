@@ -15,9 +15,9 @@ namespace ATR.WebUI.ServiceInterface.Errors;
 /// <summary>
 /// The one writer of an error response. It instantiates the envelope the endpoint declared through
 /// <see cref="EndpointConventions.ProducesEnvelope{TEnvelope}"/>, or <see cref="ErrorResponse"/> for a request that
-/// matched no endpoint, sets <c>Meta.traceId</c>, logs at Warning for 4xx and Error for 5xx, and writes JSON with
-/// <c>Cache-Control: no-store</c>. The exception handler clears the response headers before it calls a handler, so
-/// the header is set here as well as on the success path.
+/// matched no endpoint, sets <c>Meta.traceId</c>, logs at Warning for 4xx and Error for 5xx, and writes JSON. The
+/// security-header middleware in <c>ATR.WebUI</c> sets <c>Cache-Control: no-store</c> on it, as on every <c>/api</c>
+/// response.
 /// </summary>
 public static partial class EnvelopeErrorWriter
 {
@@ -48,7 +48,6 @@ public static partial class EnvelopeErrorWriter
             status.ErrorCode, traceId);
 
         context.Response.StatusCode = statusCode;
-        context.Response.Headers.CacheControl = "no-store";
         var serializerOptions = services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
         await context.Response.WriteAsJsonAsync(envelope, envelopeType, serializerOptions, context.RequestAborted)
             .ConfigureAwait(false);

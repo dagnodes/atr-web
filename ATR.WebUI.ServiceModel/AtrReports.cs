@@ -45,11 +45,11 @@ public sealed class QueryAtrReportRecords
 {
     public required string Report { get; set; }
 
-    /// <summary>0 or more.</summary>
-    public int Skip { get; set; }
+    /// <summary>Records per page, 1 to 100.</summary>
+    public int Limit { get; set; } = 50;
 
-    /// <summary>1 to 100.</summary>
-    public int Take { get; set; } = 50;
+    /// <summary>The <c>nextCursor</c> of the previous page; absent for the first page. Opaque.</summary>
+    public string? Cursor { get; set; }
 
     /// <summary>Only records of this severity, after an unknown severity folds to attention.</summary>
     public AtrSeverity? Severity { get; set; }
@@ -57,6 +57,7 @@ public sealed class QueryAtrReportRecords
 
 public sealed class QueryAtrReportRecordsResponse
 {
+    /// <summary>The run every page of one walk reads; a cursor never moves to another run.</summary>
     public string? SnapshotId { get; set; }
 
     public required AtrReportSummary Report { get; set; }
@@ -64,12 +65,13 @@ public sealed class QueryAtrReportRecordsResponse
     /// <summary>The page, in stream order.</summary>
     public required List<AtrRecordInfo> Items { get; set; }
 
-    /// <summary>Records after the severity filter, before paging.</summary>
-    public int Total { get; set; }
+    public required int Limit { get; set; }
 
-    public int Skip { get; set; }
+    /// <summary>True when records follow this page; <see cref="NextCursor"/> is then set.</summary>
+    public required bool HasMore { get; set; }
 
-    public int Take { get; set; }
+    /// <summary>Passed as <c>cursor</c> to read the next page.</summary>
+    public string? NextCursor { get; set; }
 }
 
 public sealed class QueryAtrReportRecordsResponseDTO : IHasResponseStatus

@@ -281,31 +281,4 @@ public sealed class SnapshotReaderTests
 
         Assert.That(Outcome(snapshot, "layout"), Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitUnreadable, (int?)null)));
     }
-
-    /// <summary>A snapshot root in a fresh temporary directory, deleted on dispose.</summary>
-    private sealed class TemporaryRoot : IDisposable
-    {
-        public TemporaryRoot() => Directory.CreateDirectory(System.IO.Path.Combine(Path, "runs"));
-
-        public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "atr-webui-" + Guid.NewGuid());
-
-        public void CopyRun(string fixture, string runId)
-        {
-            var target = Directory.CreateDirectory(System.IO.Path.Combine(Path, "runs", runId));
-            foreach (var file in Directory.GetFiles(System.IO.Path.Combine(RepositoryPaths.Fixture(fixture), "runs", RunId)))
-            {
-                File.Copy(file, System.IO.Path.Combine(target.FullName, System.IO.Path.GetFileName(file)));
-            }
-        }
-
-        public void PointCurrentAt(string runId)
-        {
-            // File.Move follows a link to a directory, so the swap is a delete and a create.
-            var current = System.IO.Path.Combine(Path, "current");
-            File.Delete(current);
-            File.CreateSymbolicLink(current, "runs/" + runId);
-        }
-
-        public void Dispose() => Directory.Delete(Path, recursive: true);
-    }
 }

@@ -23,13 +23,6 @@ public sealed class OpenApiConfigTests
 
     private JsonElement Schema(string name) => _document.GetProperty("components").GetProperty("schemas").GetProperty(name);
 
-    private static IEnumerable<JsonElement> Descendants(JsonElement element) => element.ValueKind switch
-    {
-        JsonValueKind.Object => element.EnumerateObject().SelectMany(p => Descendants(p.Value).Prepend(p.Value)),
-        JsonValueKind.Array => element.EnumerateArray().SelectMany(e => Descendants(e).Prepend(e)),
-        _ => [],
-    };
-
     [Test]
     public void EnumsAreCamelCaseStrings()
     {
@@ -62,24 +55,9 @@ public sealed class OpenApiConfigTests
     [Test]
     public void TheDocumentHoldsNoInheritanceAndOnlyTheNullableOneOf()
     {
-        var nodes = Descendants(_document).Where(e => e.ValueKind == JsonValueKind.Object).ToList();
-        var oneOfs = nodes.Where(n => n.TryGetProperty("oneOf", out var _)).Select(n => n.GetProperty("oneOf")).ToList();
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(nodes.Where(n => n.TryGetProperty("allOf", out var _) || n.TryGetProperty("anyOf", out var _)
-                                         || n.TryGetProperty("discriminator", out var _)), Is.Empty);
-            Assert.That(oneOfs, Is.Not.Empty, "the nullable references emit oneOf");
-            foreach (var oneOf in oneOfs)
-            {
-                var options = oneOf.EnumerateArray().ToList();
-                Assert.That(options, Has.Count.EqualTo(2), oneOf.GetRawText());
-                Assert.That(options.Count(o => o.TryGetProperty("type", out var t) && t.GetString() == "null"),
-                    Is.EqualTo(1), oneOf.GetRawText());
-                Assert.That(options.Count(o => o.TryGetProperty("$ref", out var _)), Is.EqualTo(1), oneOf.GetRawText());
-            }
-
-            Assert.That(_document.GetProperty("components").GetProperty("schemas").EnumerateObject().Select(s => s.Name),
-                Has.None.Contains('`').And.None.Contains('<').And.None.StartsWith("IHas"));
+            OpenApiDocuments.AssertConcreteSchemasOnly(_document);
         }
     }
 
@@ -87,13 +65,12 @@ public sealed class OpenApiConfigTests
     public void EveryResponseOfAnOperationIsItsEnvelope()
     {
         var operation = _document.GetProperty("paths").GetProperty("/api/probe/ok").GetProperty("get");
-        var references = operation.GetProperty("responses").EnumerateObject().Select(r => r.Value
-            .GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString());
+        var references = OpenApiDocuments.ResponseSchemas(operation);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(operation.GetProperty("operationId").GetString(), Is.EqualTo("GetProbe"));
             Assert.That(operation.GetProperty("responses").EnumerateObject().Select(r => r.Name),
-                Is.EquivalentTo(new[] { "200", "400", "404", "500", "503" }));
+                Is.EquivalentTo(new[] { "200", "400", "404", "410", "500", "503" }));
             Assert.That(references, Is.All.EqualTo("#/components/schemas/GetProbeResponseDTO"));
             Assert.That(_document.GetProperty("paths").EnumerateObject().Select(p => p.Name), Has.None.Contains("{**path}"),
                 "the /api fallback is not described");

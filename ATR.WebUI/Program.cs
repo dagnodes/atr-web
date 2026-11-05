@@ -30,7 +30,7 @@ public sealed class Program
 
     /// <summary>
     /// Registers the services and builds the pipeline. <paramref name="mapEndpoints"/> runs after the application's
-    /// endpoints and before the <c>/api</c> fallback and the envelope check, so a test host maps probe endpoints that
+    /// endpoints and before the fallbacks and the envelope check, so a test host maps probe endpoints that
     /// pass through the same pipeline.
     /// </summary>
     internal static WebApplication Build(WebApplicationBuilder builder, Action<WebApplication>? mapEndpoints = null)
@@ -40,13 +40,19 @@ public sealed class Program
         builder.AddOpenApiDocument();
         builder.AddErrors();
         builder.AddSnapshots();
+        builder.AddListen();
 
         var app = builder.Build();
+        app.UseSecurityHeaders();
         app.UseErrors();
+        app.UseSpaFiles();
         app.MapHealth();
         app.MapOpenApiDocument();
+        app.MapOverviewEndpoints();
+        app.MapReportEndpoints();
         mapEndpoints?.Invoke(app);
         app.MapApiFallback();
+        app.MapSpaFallback();
         app.VerifyApiEndpoints();
         return app;
     }

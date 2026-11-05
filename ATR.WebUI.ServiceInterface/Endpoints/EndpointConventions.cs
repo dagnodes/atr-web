@@ -15,6 +15,7 @@ public static class EndpointConventions
         StatusCodes.Status200OK,
         StatusCodes.Status400BadRequest,
         StatusCodes.Status404NotFound,
+        StatusCodes.Status410Gone,
         StatusCodes.Status500InternalServerError,
         StatusCodes.Status503ServiceUnavailable,
     ];

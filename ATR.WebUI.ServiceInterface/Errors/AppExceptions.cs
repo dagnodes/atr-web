@@ -26,3 +26,29 @@ public sealed class SnapshotUnavailableException : Exception, IHasStatusCode, IH
 
     public string ErrorCode => "SnapshotUnavailable";
 }
+
+/// <summary>
+/// A cursor names a run the collector has pruned, so its walk cannot continue on the run it started on. The client
+/// starts again from the first page.
+/// </summary>
+public sealed class CursorExpiredException : Exception, IHasStatusCode, IHasErrorCode
+{
+    public CursorExpiredException()
+        : this(null)
+    {
+    }
+
+    public CursorExpiredException(Exception? innerException)
+        : base("The snapshot this cursor reads is no longer kept; start again from the first page.", innerException)
+    {
+    }
+
+    public CursorExpiredException(string message, Exception? innerException)
+        : base(message, innerException)
+    {
+    }
+
+    public int StatusCode => 410;
+
+    public string ErrorCode => "CursorExpired";
+}

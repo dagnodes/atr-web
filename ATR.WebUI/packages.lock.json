@@ -102,7 +102,8 @@
       "atr.webui.serviceinterface": {
         "type": "Project",
         "dependencies": {
-          "ATR.WebUI.ServiceModel": "[1.0.0, )"
+          "ATR.WebUI.ServiceModel": "[1.0.0, )",
+          "Microsoft.AspNetCore.OpenApi": "[10.0.14, )"
         }
       },
       "atr.webui.servicemodel": {

@@ -13,6 +13,12 @@
           "Microsoft.Extensions.Hosting": "10.0.14"
         }
       },
+      "Microsoft.Extensions.TimeProvider.Testing": {
+        "type": "Direct",
+        "requested": "[10.10.0, )",
+        "resolved": "10.10.0",
+        "contentHash": "8duZdxuO3Oo8tlyQXVq1drXee6GJC9DjUU97Pq3YaIqf92jrAHsWxbbRKwvjQI48Mer3IANwUKF0elqvHeY4Rw=="
+      },
       "Microsoft.NET.Test.Sdk": {
         "type": "Direct",
         "requested": "[18.11.0, )",
@@ -495,7 +501,8 @@
       "atr.webui.serviceinterface": {
         "type": "Project",
         "dependencies": {
-          "ATR.WebUI.ServiceModel": "[1.0.0, )"
+          "ATR.WebUI.ServiceModel": "[1.0.0, )",
+          "Microsoft.AspNetCore.OpenApi": "[10.0.14, )"
         }
       },
       "atr.webui.servicemodel": {
