@@ -13,7 +13,7 @@ public sealed class EnvelopeProblemDetailsWriter : IProblemDetailsWriter
     public bool CanWrite(ProblemDetailsContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return context.HttpContext.Request.Path.StartsWithSegments("/api", StringComparison.Ordinal);
+        return context.HttpContext.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase);
     }
 
     public ValueTask WriteAsync(ProblemDetailsContext context)

@@ -36,6 +36,9 @@ public sealed class SecurityHeaderTests
     [TestCase("/api/x", HttpStatusCode.NotFound, true)]
     [TestCase("/api/probe/throw", HttpStatusCode.InternalServerError, true)]
     [TestCase("/api/probe/bind?take=abc", HttpStatusCode.BadRequest, true)]
+    [TestCase("/API/reports/status", HttpStatusCode.OK, true)]
+    [TestCase("/Api/x", HttpStatusCode.NotFound, true)]
+    [TestCase("/API/probe/bind?take=abc", HttpStatusCode.BadRequest, true)]
     public async Task EveryResponseCarriesTheSecurityHeaders(string path, HttpStatusCode status, bool api)
     {
         using var response = await _host.Client.GetAsync(new Uri(path, UriKind.Relative)).ConfigureAwait(false);

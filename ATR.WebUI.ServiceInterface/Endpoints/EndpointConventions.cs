@@ -60,6 +60,8 @@ public static class EndpointConventions
     private static bool IsApiRoute(string? pattern)
     {
         var path = (pattern ?? "").TrimStart('/');
-        return path == "api" || path.StartsWith("api/", StringComparison.Ordinal);
+        // Route matching ignores case, so a pattern mapped as /API is an /api endpoint too.
+        return path.Equals("api", StringComparison.OrdinalIgnoreCase)
+               || path.StartsWith("api/", StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -21,6 +21,9 @@ namespace ATR.WebUI.ServiceInterface.Records;
 /// reader resolves <c>current</c> once more, and a second failure throws <see cref="SnapshotUnavailableException"/>.
 /// A <c>current</c> that is absent means no run was collected; one that is not a symbolic link to
 /// <c>runs/&lt;yyyyMMddTHHmmssZ&gt;</c> throws <see cref="SnapshotUnavailableException"/> at once.</para>
+/// <para>The collector does not create a symbolic link under <c>runs/</c>, so <c>runs</c>, a run directory or a file in
+/// a run that is one throws <see cref="SnapshotUnavailableException"/>: the reader does not follow a link out of the
+/// snapshot root.</para>
 /// <para>Within a run, a report with no <c>.exit</c> and no other file is <see cref="AtrVerdict.NotCollected"/>; the run's
 /// <c>STARTED_AT</c> is each report's <c>collectedAt</c>, the earliest moment any of them can have been read.</para>
 /// </remarks>
@@ -125,16 +128,17 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 
     private async Task<Snapshot> ReadRunAsync(string runId, CancellationToken cancellationToken)
     {
-        var runDirectory = new DirectoryInfo(Path.Combine(_root, "runs", runId));
+        var runs = new DirectoryInfo(Path.Combine(_root, "runs"));
+        var runDirectory = new DirectoryInfo(Path.Combine(runs.FullName, runId));
         if (!runDirectory.Exists)
         {
             throw new DirectoryNotFoundException("The run current links to does not exist.");
         }
 
-        if (runDirectory.LinkTarget is not null)
+        if (runs.LinkTarget is not null || runDirectory.LinkTarget is not null)
         {
             throw new SnapshotUnavailableException("The report snapshot is not in its expected form.",
-                new InvalidDataException("the run directory is a symbolic link"));
+                new InvalidDataException("runs or the run directory is a symbolic link"));
         }
 
         var meta = ParseMeta(await TryReadAsync(runDirectory, "meta", cancellationToken).ConfigureAwait(false));
@@ -224,10 +228,16 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
     /// missing because the run itself is gone rethrows, so <see cref="ReadAsync"/> resolves again.</summary>
     private static async Task<byte[]?> TryReadAsync(DirectoryInfo run, string name, CancellationToken cancellationToken)
     {
+        var path = Path.Combine(run.FullName, name);
+        if (new FileInfo(path).LinkTarget is not null)
+        {
+            throw new SnapshotUnavailableException("The report snapshot is not in its expected form.",
+                new InvalidDataException(name + " is a symbolic link"));
+        }
+
         try
         {
-            return await File.ReadAllBytesAsync(Path.Combine(run.FullName, name), cancellationToken)
-                .ConfigureAwait(false);
+            return await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {

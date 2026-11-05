@@ -38,6 +38,8 @@ internal static class Listen
             .ValidateOnStart();
         builder.Services.AddOptions<KestrelServerOptions>().Configure<IOptions<ListenOptions>>((kestrel, listen) =>
         {
+            // A response does not name the server software.
+            kestrel.AddServerHeader = false;
             // Unparseable options fail ValidateOnStart before Kestrel binds; nothing is configured for them here.
             switch (TryParse(listen.Value))
             {

@@ -158,6 +158,14 @@ public sealed class EnvelopeStartupCheckTests
     }
 
     [Test]
+    public void AnUppercaseApiEndpointWithoutProducesEnvelopeStopsTheBuild()
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/API/bare", () => "x").WithName("GetBare")));
+        Assert.That(thrown!.Message, Does.Contain("/API/bare"));
+    }
+
+    [Test]
     public void AnApiEndpointWithoutANameStopsTheBuild()
     {
         var thrown = Assert.Throws<InvalidOperationException>(() =>

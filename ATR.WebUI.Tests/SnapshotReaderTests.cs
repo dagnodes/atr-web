@@ -233,6 +233,38 @@ public sealed class SnapshotReaderTests
         Assert.That(attempts, Is.Empty);
     }
 
+    [TestCase("layout.stdout")]
+    [TestCase("meta")]
+    public async Task AFileInARunThatIsASymbolicLinkIsUnavailable(string name)
+    {
+        using var root = new TemporaryRoot();
+        root.CopyRun("clean", RunId);
+        root.PointCurrentAt(RunId);
+        await Reader(root.Path).ReadAsync(default).ConfigureAwait(false);
+        var path = System.IO.Path.Combine(root.Path, "runs", RunId, name);
+        File.Move(path, path + ".real");
+        File.CreateSymbolicLink(path, path + ".real");
+
+        await Assert.ThrowsAsync<SnapshotUnavailableException>(() => Reader(root.Path).ReadAsync(default))
+            .ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task ARunsDirectoryThatIsASymbolicLinkIsUnavailable()
+    {
+        using var root = new TemporaryRoot();
+        using var elsewhere = new TemporaryRoot();
+        elsewhere.CopyRun("clean", RunId);
+        Directory.Delete(System.IO.Path.Combine(root.Path, "runs"));
+        Directory.CreateSymbolicLink(System.IO.Path.Combine(root.Path, "runs"), System.IO.Path.Combine(elsewhere.Path, "runs"));
+        root.PointCurrentAt(RunId);
+
+        await Assert.ThrowsAsync<SnapshotUnavailableException>(() => Reader(root.Path).ReadAsync(default))
+            .ConfigureAwait(false);
+        Assert.That((await Reader(elsewhere.Path, null).ReadPinnedAsync(RunId, default).ConfigureAwait(false)).SnapshotId,
+            Is.EqualTo(RunId), "control: the same run read where it is");
+    }
+
     [Test]
     public async Task ACurrentThatIsADirectoryIsUnavailable()
     {

@@ -1,6 +1,8 @@
 using System.Net;
 using ATR.WebUI.Configure;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using KestrelServerOptions = Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions;
 
 namespace ATR.WebUI.Tests;
 
@@ -74,5 +76,27 @@ public sealed class ListenTests
         await allowed.StartAsync().ConfigureAwait(false);
         await defaults.StopAsync().ConfigureAwait(false);
         await allowed.StopAsync().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task KestrelDoesNotNameTheServer()
+    {
+        await using var app = TestHost.Build("Production");
+        Assert.That(app.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value.AddServerHeader, Is.False);
+    }
+
+    /// <summary>Host filtering reads <c>AllowedHosts</c> from the shipped appsettings.json: every loopback name the
+    /// listen guard accepts by default passes, and another name is refused before routing.</summary>
+    [TestCase("localhost:8080", HttpStatusCode.OK)]
+    [TestCase("127.0.0.1:8080", HttpStatusCode.OK)]
+    [TestCase("[::1]:8080", HttpStatusCode.OK)]
+    [TestCase("attacker.example:8080", HttpStatusCode.BadRequest)]
+    public async Task HostFilteringAcceptsTheLoopbackNames(string host, HttpStatusCode status)
+    {
+        await using var app = await TestHost.StartAsync("Production").ConfigureAwait(false);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/up", UriKind.Relative));
+        request.Headers.Host = host;
+        using var response = await app.Client.SendAsync(request).ConfigureAwait(false);
+        Assert.That(response.StatusCode, Is.EqualTo(status));
     }
 }
