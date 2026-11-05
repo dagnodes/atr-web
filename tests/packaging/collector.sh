@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Dry run of packaging/atr-webui-snapshot.sh against stub ATR commands that print the `findings` fixture's streams and
 # exit 4, 5 and 1. Asserts the exit capture, the saved bytes, `meta` written last, the `current` swap, the group the
-# setgid root hands down, the prune grace, and a failed run leaving `current` alone. Runs without root.
+# setgid root hands down, the prune's newest-three rule and grace, and a failed run leaving `current` alone. Runs
+# without root; the group check then needs a supplementary group, and prints `skip` without one.
 #
 #   tests/packaging/collector.sh
 set -euo pipefail
@@ -42,7 +43,7 @@ EOF
 cat > "${work}/bin/cli" <<EOF
 #!/usr/bin/env bash
 [[ "\$*" == audit ]] || { printf 'stub cli: unexpected arguments: %s\n' "\$*" >&2; exit 64; }
-run="\$(dirname "\$(readlink /proc/self/fd/1)")"
+run="\$(dirname "\$(readlink /proc/\$\$/fd/1)")"
 { [[ -e "\${run}/meta" ]] && printf 'meta-present\n' || printf 'meta-absent\n'
   readlink "\${ATR_WEBUI_ROOT}/current" || printf 'no-current\n'; } > "${work}/observed"
 printf 'ai-tools audit: the audit trail could not be read\n' >&2
@@ -50,28 +51,46 @@ exit 1
 EOF
 chmod 755 "${work}/bin/admin" "${work}/bin/cli"
 
-# The tmpfiles mode on the root, set before runs/ exists as on a host. The group stands in for atr-webui: daemon when
-# the test runs as root, so the group differs from the collector's own, else the caller's group.
-root="${work}/snapshots"
-mkdir "${root}"
-group="$(id -gn)"
+# The group stands in for atr-webui and differs from the collector's primary group, so a run that has it took it from
+# the setgid root: daemon as root, else a supplementary group of the caller. Without one, the group is the primary
+# group, which a run would have without the setgid bit, and the group check prints `skip`.
+primary="$(id -gn)"
+group="${primary}"
 if ((EUID == 0)) && getent group daemon > /dev/null; then
     group=daemon
+else
+    for candidate in $(id -Gn); do
+        if [[ "${candidate}" != "${primary}" ]]; then
+            group="${candidate}"
+            break
+        fi
+    done
 fi
-chgrp "${group}" "${root}"
-chmod 2750 "${root}"
-mkdir "${root}/runs"
+
+# make_root <dir>: the tmpfiles mode on a snapshot root, set before runs/ exists as on a host.
+make_root() {
+    mkdir "$1"
+    chgrp "${group}" "$1"
+    chmod 2750 "$1"
+    mkdir "$1/runs"
+}
 
 now="$(date -u +%s)"
 run_id() { date -u -d "@$1" +%Y%m%dT%H%M%SZ; }
+# make_run <root> <age in seconds>: a complete run that old.
 make_run() {
-    mkdir -p "${root}/runs/$1"
-    printf 'STARTED_AT=x\n' > "${root}/runs/$1/meta"
+    local run
+    run="$1/runs/$(run_id $((now - $2)))"
+    mkdir -p "${run}"
+    printf 'STARTED_AT=x\n' > "${run}/meta"
 }
+
+root="${work}/snapshots"
+make_root "${root}"
 # Older runs, by age: the newest three of all runs stay, and so does any run younger than an hour.
 previous="$(run_id $((now - 600)))"
 for age in 600 1200 1800 5400 7200 10800; do
-    make_run "$(run_id $((now - age)))"
+    make_run "${root}" "${age}"
 done
 mkdir "${root}/runs/notes"
 ln -s "runs/${previous}" "${root}/current"
@@ -109,24 +128,57 @@ AI_TOOLS_VERSION=ai-tools-admin 9.9.9
 COLLECTOR_VERSION=1
 $' "${run}/meta"
 
-check "a run directory is 2750 and keeps the root's group" test "$(stat -c '%a %G' "${run}")" = "2750 ${group}"
-check "a saved file is 0640 and keeps the root's group" test "$(stat -c '%a %G' "${run}/layout.stdout")" = "640 ${group}"
+check "a run directory is 2750" test "$(stat -c '%a' "${run}")" = 2750
+check "a saved file is 0640" test "$(stat -c '%a' "${run}/layout.stdout")" = 640
+if [[ "${group}" == "${primary}" ]]; then
+    printf 'skip  a run and its files keep the root group (the caller has no group besides %s)\n' "${primary}"
+else
+    check "a run and its files keep the root group" \
+        test "$(stat -c '%G' "${run}") $(stat -c '%G' "${run}/layout.stdout")" = "${group} ${group}"
+fi
 
-kept() { test -d "${root}/runs/$(run_id $((now - $1)))"; }
-pruned() { test ! -e "${root}/runs/$(run_id $((now - $1)))"; }
-check "the newest runs stay (10 min)" kept 600
-check "the newest runs stay (20 min)" kept 1200
-check "a run younger than an hour stays beyond the newest three (30 min)" kept 1800
-check "a run older than an hour beyond the newest three is pruned (90 min)" pruned 5400
-check "a run older than an hour beyond the newest three is pruned (3 h)" pruned 10800
+kept() { test -d "$1/runs/$(run_id $((now - $2)))"; }
+pruned() { test ! -e "$1/runs/$(run_id $((now - $2)))"; }
+check "the newest runs stay (10 min)" kept "${root}" 600
+check "the newest runs stay (20 min)" kept "${root}" 1200
+check "a run younger than an hour stays beyond the newest three (30 min)" kept "${root}" 1800
+check "a run older than an hour beyond the newest three is pruned (90 min)" pruned "${root}" 5400
+check "a run older than an hour beyond the newest three is pruned (3 h)" pruned "${root}" 10800
 check "a directory that is not a run is left alone" test -d "${root}/runs/notes"
 
-# A failed run: the root cannot hold a run directory, so the collector stops before touching current.
-printf 'not a directory\n' > "${work}/blocked"
+# The newest three without the grace: every older run is past the hour, so only the count keeps one.
+old="${work}/old"
+make_root "${old}"
+for age in 5400 7200 10800 14400; do
+    make_run "${old}" "${age}"
+done
+ln -s "runs/$(run_id $((now - 5400)))" "${old}/current"
 status=0
-ATR_WEBUI_ROOT="${work}/blocked/snapshots" "${COLLECTOR}" 2> /dev/null || status=$?
-check "the collector exits non-zero when it cannot create the run" test "${status}" -ne 0
-check "a failed run leaves current where it was" test "$(readlink "${root}/current")" = "${current}"
+ATR_WEBUI_ROOT="${old}" "${COLLECTOR}" || status=$?
+check "a second root's run exits 0" test "${status}" -eq 0
+check "the newest three stay past the hour (90 min)" kept "${old}" 5400
+check "the newest three stay past the hour (2 h)" kept "${old}" 7200
+check "a run past the hour beyond the newest three is pruned (3 h)" pruned "${old}" 10800
+check "a run past the hour beyond the newest three is pruned (4 h)" pruned "${old}" 14400
+
+# A failed run in a root that holds a previous run: the first report's command deletes the run directory, so the
+# collector cannot write that report's exit status and stops before it swaps current.
+failing="${work}/failing"
+make_root "${failing}"
+make_run "${failing}" 600
+ln -s "runs/${previous}" "${failing}/current"
+cat > "${work}/bin/vanish" <<EOF
+#!/usr/bin/env bash
+rm -rf -- "\$(dirname "\$(readlink /proc/\$\$/fd/1)")"
+: > "${work}/vanished"
+EOF
+chmod 755 "${work}/bin/vanish"
+status=0
+ATR_WEBUI_ROOT="${failing}" ATR_WEBUI_ADMIN="${work}/bin/vanish" "${COLLECTOR}" 2> /dev/null || status=$?
+check "the failing command ran in the collector's run" test -e "${work}/vanished"
+check "the collector exits non-zero when it cannot write the run" test "${status}" -ne 0
+check "a failed run leaves current where it was" test "$(readlink "${failing}/current")" = "runs/${previous}"
+check "a failed run leaves the previous run" kept "${failing}" 600
 
 if ((failures > 0)); then
     printf '%d check(s) failed\n' "${failures}" >&2

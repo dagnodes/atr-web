@@ -46,8 +46,12 @@ verify_clean() {
     fi
 }
 
+# The output is read whole before grep: `grep -q` in a pipe exits at the first match, and the SIGPIPE it leaves
+# systemd-sysusers fails the pipeline under pipefail.
 sysusers_creates_account() {
-    systemd-sysusers --dry-run --root="${root}" 2>&1 | grep -q "Creating user 'atr-webui'"
+    local output
+    output="$(systemd-sysusers --dry-run --root="${root}" 2>&1)" || return 1
+    grep -q "Creating user 'atr-webui'" <<< "${output}"
 }
 
 printf '[Service]\nType=oneshot\nExecStart=/usr/local/bin/absent\nProtectSystem=sometimes\n' \
