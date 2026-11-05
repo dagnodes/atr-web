@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+# Every 15 minutes, first 2 minutes after boot. The backend's Snapshots:StaleAfter (45 min) is three intervals.
+[Unit]
+Description=ATR Web: save a snapshot of ATR's reports every 15 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

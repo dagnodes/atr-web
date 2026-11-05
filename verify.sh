@@ -50,17 +50,28 @@ gate_api() {
     npm run --prefix "${CLIENT}" --silent api
 }
 
+# ShellCheck over every tracked shell script, the systemd files through systemd's own tools, and a collector dry run
+# against stub ATR commands. Needs shellcheck and systemd-analyze; root is not required.
+gate_packaging() {
+    local -a scripts
+    mapfile -t scripts < <(git ls-files '*.sh')
+    shellcheck "${scripts[@]}"
+    tests/packaging/units.sh
+    tests/packaging/collector.sh
+}
+
 gate_all() {
     gate_build
     gate_contract
     gate_test
     gate_client
+    gate_packaging
 }
 
-[[ $# -gt 0 ]] || { printf 'usage: verify.sh build|test|contract|client|api|all ...\n' >&2; exit 2; }
+[[ $# -gt 0 ]] || { printf 'usage: verify.sh build|test|contract|client|api|packaging|all ...\n' >&2; exit 2; }
 for gate in "$@"; do
     case "${gate}" in
-        build|test|contract|client|api|all) "gate_${gate}" ;;
+        build|test|contract|client|api|packaging|all) "gate_${gate}" ;;
         *) printf 'verify.sh: unknown gate %s\n' "${gate}" >&2; exit 2 ;;
     esac
 done

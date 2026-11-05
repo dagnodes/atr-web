@@ -16,4 +16,65 @@ to loopback, and does not run ATR itself. The design and the stages that build i
 
 Requirements: .NET SDK 10.0, Node.js 22.22.3 or later.
 
+## Install on an EL9 or EL10 host with ATR
+
+Build on a machine with the SDK, then copy the files into place as root on the host, which needs the ASP.NET Core
+runtime (`dnf install aspnetcore-runtime-10.0`):
+
+```bash
+npm ci --prefix ATR.WebUI.Client && npm run --prefix ATR.WebUI.Client build
+```
+
+```bash
+dotnet publish ATR.WebUI -c Release -o publish
+```
+
+```bash
+install -d /usr/local/lib/atr-webui && cp -r publish/. /usr/local/lib/atr-webui/
+install -D -m 0755 packaging/atr-webui-snapshot.sh /usr/local/libexec/atr-webui/atr-webui-snapshot.sh
+install -m 0644 packaging/atr-webui.service packaging/atr-webui-snapshot.service packaging/atr-webui-snapshot.timer /etc/systemd/system/
+install -m 0644 packaging/sysusers.d/atr-webui.conf /etc/sysusers.d/
+install -m 0644 packaging/tmpfiles.d/atr-webui.conf /etc/tmpfiles.d/
+```
+
+```bash
+systemd-sysusers && systemd-tmpfiles --create /etc/tmpfiles.d/atr-webui.conf
+```
+
+```bash
+systemctl daemon-reload && systemctl enable --now atr-webui-snapshot.timer atr-webui.service
+```
+
+```bash
+systemctl start atr-webui-snapshot.service
+```
+
+The last command saves the first snapshot at once; the timer saves one every 15 minutes after that, into
+`/var/lib/atr-webui/snapshots`. `systemd-sysusers` creates the `atr-webui` account the backend runs as, and
+`systemd-tmpfiles` creates the snapshot directory with the setgid bit, so every run the root collector writes there
+is readable by root and the `atr-webui` group alone.
+
+The backend listens on `127.0.0.1:8080`. From another machine, forward the port over SSH and open
+`http://127.0.0.1:8080`:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 admin@host
+```
+
+## Configuration
+
+The backend reads `appsettings.json` from `/usr/local/lib/atr-webui` and environment variables, which take
+precedence; a key's `:` is `__` in a variable name. Set variables in a drop-in (`systemctl edit atr-webui.service`)
+as `Environment=` lines:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Listen:Url` | `http://127.0.0.1:8080` | `http://` with `localhost` or an IP literal and a port; the service does not start on another form |
+| `Listen:AllowNonLoopback` | `false` | accept an address outside loopback; the API has no authentication |
+| `Snapshots:Root` | `/var/lib/atr-webui/snapshots` | the directory that holds `current` and `runs/` |
+| `Snapshots:StaleAfter` | `00:45:00` | a report whose run started longer ago than this shows as stale |
+| `Serilog:MinimumLevel:Default` | `Information` | log level; the log goes to the journal as compact JSON |
+
+The collector's paths are fixed: `/usr/local/libexec/ai-tools/ai-tools-admin` and `/usr/local/bin/ai-tools`.
+
 Licensed under MIT; see [LICENSE](LICENSE).

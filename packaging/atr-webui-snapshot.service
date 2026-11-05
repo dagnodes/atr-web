@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Saves one run of ATR's reports into /var/lib/atr-webui/snapshots for the unprivileged atr-webui service.
+# Runs as root, as ATR's report commands require, without a controlling tty. ProtectSystem=full keeps /var
+# writable: `rpm -Vv` may take the RPM database lock, and `ai-tools-admin assets list` appends to
+# /var/log/ai-tools/assets.log. ProtectHome is not set: the layout check reads each operator's ~/.config/ai-tools.
+[Unit]
+Description=ATR Web: save a snapshot of ATR's reports
+Documentation=https://github.com/dagnodes/atr-webui
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/atr-webui/atr-webui-snapshot.sh
+UMask=0027
+ProtectSystem=full
+PrivateTmp=yes
+ProtectKernelTunables=yes

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Checks packaging/'s systemd files with systemd's own tools, inside a scratch root that holds the host's unit
+# directory and executable stubs at each ExecStart path: `systemd-analyze verify` over the units, beside a broken unit
+# it has to reject; `systemd-sysusers --dry-run` over sysusers.d; `systemd-tmpfiles --create` over tmpfiles.d, whose
+# modes it then reads back. Changes nothing outside the scratch root.
+#
+#   tests/packaging/units.sh
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly PACKAGING="${here}/../../packaging"
+readonly UNITS=(atr-webui-snapshot.service atr-webui-snapshot.timer atr-webui.service)
+root="$(mktemp -d)"
+readonly root
+trap 'rm -rf -- "${root}"' EXIT
+
+failures=0
+check() {
+    local label="$1"
+    shift
+    if "$@"; then
+        printf 'ok    %s\n' "${label}"
+    else
+        printf 'FAIL  %s\n' "${label}"
+        failures=$((failures + 1))
+    fi
+}
+
+mkdir -p "${root}/etc/systemd/system" "${root}/usr/lib/systemd" "${root}/etc/sysusers.d" "${root}/etc/tmpfiles.d"
+cp -a /usr/lib/systemd/system "${root}/usr/lib/systemd/"
+for unit in "${UNITS[@]}"; do
+    cp "${PACKAGING}/${unit}" "${root}/etc/systemd/system/"
+done
+# Stubs where the units' ExecStart lines point, since verify requires an executable there.
+for path in /usr/local/libexec/atr-webui/atr-webui-snapshot.sh /usr/bin/dotnet; do
+    install -D -m 755 /bin/true "${root}${path}"
+done
+
+# verify_clean <unit...>: verify exits 0 and prints nothing.
+verify_clean() {
+    local output status=0
+    output="$(systemd-analyze verify --root="${root}" "$@" 2>&1)" || status=$?
+    if ((status != 0)) || [[ -n "${output}" ]]; then
+        printf '%s\n' "${output}" >&2
+        return 1
+    fi
+}
+
+sysusers_creates_account() {
+    systemd-sysusers --dry-run --root="${root}" 2>&1 | grep -q "Creating user 'atr-webui'"
+}
+
+printf '[Service]\nType=oneshot\nExecStart=/usr/local/bin/absent\nProtectSystem=sometimes\n' \
+    > "${root}/etc/systemd/system/broken.service"
+if verify_clean broken.service 2> /dev/null; then
+    printf 'FAIL  control: verify accepted a broken unit, so its verdict on the real units means nothing\n'
+    failures=$((failures + 1))
+else
+    printf 'ok    control: verify rejects a broken unit\n'
+fi
+check "systemd-analyze verify accepts ${UNITS[*]}" verify_clean "${UNITS[@]}"
+
+cp "${PACKAGING}/sysusers.d/atr-webui.conf" "${root}/etc/sysusers.d/"
+check "systemd-sysusers creates the atr-webui account" sysusers_creates_account
+
+cp "${PACKAGING}/tmpfiles.d/atr-webui.conf" "${root}/etc/tmpfiles.d/"
+# tmpfiles resolves the group in the scratch root's own group file.
+printf 'root:x:0:\natr-webui:x:990:\n' > "${root}/etc/group"
+systemd-tmpfiles --root="${root}" --create "${root}/etc/tmpfiles.d/atr-webui.conf"
+check "/var/lib/atr-webui is 0750 root:atr-webui" \
+    test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-webui")" = "750 0:990"
+check "/var/lib/atr-webui/snapshots is 2750 root:atr-webui" \
+    test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-webui/snapshots")" = "2750 0:990"
+
+if ((failures > 0)); then
+    printf '%d check(s) failed\n' "${failures}" >&2
+    exit 1
+fi
+printf 'all checks passed\n'
