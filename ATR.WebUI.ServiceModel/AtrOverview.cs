@@ -3,12 +3,12 @@ using ATR.WebUI.ServiceModel.Types;
 namespace ATR.WebUI.ServiceModel;
 
 /// <summary><c>GET /api/overview</c>.</summary>
-public sealed class GetOverview
+public sealed class GetAtrOverview
 {
 }
 
 /// <summary>Every report's summary in the current snapshot.</summary>
-public sealed class GetOverviewResponse
+public sealed class GetAtrOverviewResponse
 {
     /// <summary>The run directory name, <c>yyyyMMddTHHmmssZ</c>; absent when no run was collected.</summary>
     public string? SnapshotId { get; set; }
@@ -19,12 +19,12 @@ public sealed class GetOverviewResponse
     /// <summary>The version line the collector recorded for <c>ai-tools-admin</c>.</summary>
     public string? AtrVersion { get; set; }
 
-    public required List<ReportSummary> Reports { get; set; }
+    public required List<AtrReportSummary> Reports { get; set; }
 }
 
-public sealed class GetOverviewResponseDTO : IHasResponseStatus
+public sealed class GetAtrOverviewResponseDTO : IHasResponseStatus
 {
-    public GetOverviewResponse? Result { get; set; }
+    public GetAtrOverviewResponse? Result { get; set; }
 
     public ResponseStatus? ResponseStatus { get; set; }
 }

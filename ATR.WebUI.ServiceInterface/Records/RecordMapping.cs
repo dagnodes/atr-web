@@ -12,11 +12,11 @@ internal static class RecordMapping
 {
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
-    public static RecordInfo ToInfo(Dictionary<string, byte[]> row)
+    public static AtrRecordInfo ToInfo(Dictionary<string, byte[]> row)
     {
         var (severity, severityRaw) = ParseSeverity(row["severity"]);
         var operatorBytes = row["operator"];
-        return new RecordInfo
+        return new AtrRecordInfo
         {
             ObservedAt = ParseTimestamp(row["observed-at"]) ?? throw new FormatException("empty observed-at"),
             OccurredAt = ParseTimestamp(row["occurred-at"]),
@@ -36,7 +36,7 @@ internal static class RecordMapping
 
     /// <summary>The man page's companion-value rule (COMPATIBILITY): bytes that are not valid UTF-8 travel as base64
     /// beside their lossy text.</summary>
-    public static RawText ToRawText(byte[] bytes) => new()
+    public static AtrRawText ToRawText(byte[] bytes) => new()
     {
         Text = Display(bytes),
         RawBase64 = Utf8.IsValid(bytes) ? null : Convert.ToBase64String(bytes),
@@ -45,14 +45,14 @@ internal static class RecordMapping
     /// <summary>Decodes UTF-8 for display, each invalid sequence replaced by U+FFFD.</summary>
     public static string Display(byte[] bytes) => Encoding.UTF8.GetString(bytes);
 
-    internal static (Severity Severity, string? Raw) ParseSeverity(byte[] token) => Display(token) switch
+    internal static (AtrSeverity Severity, string? Raw) ParseSeverity(byte[] token) => Display(token) switch
     {
-        "ok" => (Severity.Ok, null),
-        "info" => (Severity.Info, null),
-        "attention" => (Severity.Attention, null),
-        "unreadable" => (Severity.Unreadable, null),
+        "ok" => (AtrSeverity.Ok, null),
+        "info" => (AtrSeverity.Info, null),
+        "attention" => (AtrSeverity.Attention, null),
+        "unreadable" => (AtrSeverity.Unreadable, null),
         // ai-tools-records(5), SEVERITY AND EXIT STATUS: an unknown token reads as attention.
-        var unknown => (Severity.Attention, unknown),
+        var unknown => (AtrSeverity.Attention, unknown),
     };
 
     private static DateTimeOffset? ParseTimestamp(byte[] field)

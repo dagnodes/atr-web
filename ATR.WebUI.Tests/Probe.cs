@@ -15,9 +15,9 @@ public sealed class GetProbe
 
 public sealed class GetProbeResponse
 {
-    public required ReportSummary Summary { get; set; }
+    public required AtrReportSummary Summary { get; set; }
 
-    public RecordInfo? Record { get; set; }
+    public AtrRecordInfo? Record { get; set; }
 }
 
 public sealed class GetProbeResponseDTO : IHasResponseStatus
@@ -40,7 +40,7 @@ internal static class Probe
         {
             Result = new GetProbeResponse
             {
-                Summary = new ReportSummary { Name = "post-upgrade", Kind = ReportKind.Records, Verdict = Verdict.NotCollected },
+                Summary = new AtrReportSummary { Name = "post-upgrade", Kind = AtrReportKind.Records, Verdict = AtrVerdict.NotCollected },
             },
         })).ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbe");
         probe.MapGet("/throw", IResult () => throw new InvalidOperationException("bug at " + LeakedPath))

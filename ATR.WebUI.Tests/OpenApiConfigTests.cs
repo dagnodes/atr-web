@@ -35,11 +35,11 @@ public sealed class OpenApiConfigTests
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Schema("Verdict").GetProperty("enum").EnumerateArray().Select(v => v.GetString()), Is.EqualTo(new[]
+            Assert.That(Schema("AtrVerdict").GetProperty("enum").EnumerateArray().Select(v => v.GetString()), Is.EqualTo(new[]
             {
                 "clean", "attention", "unreadable", "usage", "failed", "notCollected", "malformed",
             }));
-            Assert.That(Schema("Severity").GetProperty("enum").EnumerateArray().Select(v => v.GetString()),
+            Assert.That(Schema("AtrSeverity").GetProperty("enum").EnumerateArray().Select(v => v.GetString()),
                 Is.EqualTo(new[] { "ok", "info", "attention", "unreadable" }));
         }
     }
@@ -47,8 +47,8 @@ public sealed class OpenApiConfigTests
     [Test]
     public void ATimestampIsADateTimeStringAndANumberIsAnIntegerAlone()
     {
-        var observedAt = Schema("RecordInfo").GetProperty("properties").GetProperty("observedAt");
-        var ok = Schema("SeverityCounts").GetProperty("properties").GetProperty("ok");
+        var observedAt = Schema("AtrRecordInfo").GetProperty("properties").GetProperty("observedAt");
+        var ok = Schema("AtrSeverityCounts").GetProperty("properties").GetProperty("ok");
         using (Assert.EnterMultipleScope())
         {
             Assert.That((observedAt.GetProperty("type").GetString(), observedAt.GetProperty("format").GetString()),

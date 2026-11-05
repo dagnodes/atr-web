@@ -1,21 +1,21 @@
 namespace ATR.WebUI.ServiceModel.Types;
 
-/// <summary>The <see cref="ReportSummary"/> fields of one report, plus what the single-report endpoint alone serves.</summary>
-public sealed class ReportDetail
+/// <summary>The <see cref="AtrReportSummary"/> fields of one report, plus what the single-report endpoint alone serves.</summary>
+public sealed class AtrReportDetail
 {
     public required string Name { get; set; }
 
-    public required ReportKind Kind { get; set; }
+    public required AtrReportKind Kind { get; set; }
 
     public DateTimeOffset? CollectedAt { get; set; }
 
     public int? ExitCode { get; set; }
 
-    public required Verdict Verdict { get; set; }
+    public required AtrVerdict Verdict { get; set; }
 
     public bool Stale { get; set; }
 
-    public SeverityCounts? Counts { get; set; }
+    public AtrSeverityCounts? Counts { get; set; }
 
     public string? ErrorCode { get; set; }
 
@@ -28,6 +28,6 @@ public sealed class ReportDetail
     /// <summary>The command's standard error, decoded as UTF-8.</summary>
     public string? Stderr { get; set; }
 
-    /// <summary>Standard output of a <see cref="ReportKind.Text"/> report, decoded as UTF-8.</summary>
+    /// <summary>Standard output of a <see cref="AtrReportKind.Text"/> report, decoded as UTF-8.</summary>
     public string? Text { get; set; }
 }

@@ -3,45 +3,45 @@ using ATR.WebUI.ServiceModel.Types;
 namespace ATR.WebUI.ServiceModel;
 
 /// <summary><c>GET /api/reports</c>.</summary>
-public sealed class ListReports
+public sealed class ListAtrReports
 {
 }
 
-public sealed class ListReportsResponse
+public sealed class ListAtrReportsResponse
 {
     public string? SnapshotId { get; set; }
 
-    public required List<ReportSummary> Items { get; set; }
+    public required List<AtrReportSummary> Items { get; set; }
 }
 
-public sealed class ListReportsResponseDTO : IHasResponseStatus
+public sealed class ListAtrReportsResponseDTO : IHasResponseStatus
 {
-    public ListReportsResponse? Result { get; set; }
+    public ListAtrReportsResponse? Result { get; set; }
 
     public ResponseStatus? ResponseStatus { get; set; }
 }
 
 /// <summary><c>GET /api/reports/{report}</c>.</summary>
-public sealed class GetReport
+public sealed class GetAtrReport
 {
     /// <summary>A report identifier: <c>layout</c>, <c>post-upgrade</c>, <c>assets</c>, <c>status</c>, <c>audit</c>.</summary>
     public required string Report { get; set; }
 }
 
-public sealed class GetReportResponse
+public sealed class GetAtrReportResponse
 {
-    public required ReportDetail Report { get; set; }
+    public required AtrReportDetail Report { get; set; }
 }
 
-public sealed class GetReportResponseDTO : IHasResponseStatus
+public sealed class GetAtrReportResponseDTO : IHasResponseStatus
 {
-    public GetReportResponse? Result { get; set; }
+    public GetAtrReportResponse? Result { get; set; }
 
     public ResponseStatus? ResponseStatus { get; set; }
 }
 
 /// <summary><c>GET /api/reports/{report}/records</c>, for a report of kind <c>records</c>.</summary>
-public sealed class QueryReportRecords
+public sealed class QueryAtrReportRecords
 {
     public required string Report { get; set; }
 
@@ -52,17 +52,17 @@ public sealed class QueryReportRecords
     public int Take { get; set; } = 50;
 
     /// <summary>Only records of this severity, after an unknown severity folds to attention.</summary>
-    public Severity? Severity { get; set; }
+    public AtrSeverity? Severity { get; set; }
 }
 
-public sealed class QueryReportRecordsResponse
+public sealed class QueryAtrReportRecordsResponse
 {
     public string? SnapshotId { get; set; }
 
-    public required ReportSummary Report { get; set; }
+    public required AtrReportSummary Report { get; set; }
 
     /// <summary>The page, in stream order.</summary>
-    public required List<RecordInfo> Items { get; set; }
+    public required List<AtrRecordInfo> Items { get; set; }
 
     /// <summary>Records after the severity filter, before paging.</summary>
     public int Total { get; set; }
@@ -72,9 +72,9 @@ public sealed class QueryReportRecordsResponse
     public int Take { get; set; }
 }
 
-public sealed class QueryReportRecordsResponseDTO : IHasResponseStatus
+public sealed class QueryAtrReportRecordsResponseDTO : IHasResponseStatus
 {
-    public QueryReportRecordsResponse? Result { get; set; }
+    public QueryAtrReportRecordsResponse? Result { get; set; }
 
     public ResponseStatus? ResponseStatus { get; set; }
 }

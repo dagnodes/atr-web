@@ -2,7 +2,7 @@ using ATR.WebUI.ServiceModel.Types;
 
 namespace ATR.WebUI.ServiceInterface.Records;
 
-/// <summary>The <c>errorCode</c> values a <see cref="Verdict.Malformed"/> report carries.</summary>
+/// <summary>The <c>errorCode</c> values a <see cref="AtrVerdict.Malformed"/> report carries.</summary>
 public static class ReportErrorCodes
 {
     /// <summary>Standard output is absent, or a records report's output breaks <c>ai-tools-records(5)</c>.</summary>
@@ -20,38 +20,38 @@ public static class ReportErrorCodes
 
 /// <summary>A report's verdict, the code that explains a malformed one, and its counts where the stream was
 /// read.</summary>
-public sealed record ReportOutcome(Verdict Verdict, string? ErrorCode, SeverityCounts? Counts);
+public sealed record ReportOutcome(AtrVerdict Verdict, string? ErrorCode, AtrSeverityCounts? Counts);
 
 /// <summary>Turns a captured exit status and the rows of a stream into a verdict. Pure: no I/O, no clock.</summary>
 public static class Verdicts
 {
-    public static ReportOutcome NotCollected { get; } = new(Verdict.NotCollected, null, null);
+    public static ReportOutcome NotCollected { get; } = new(AtrVerdict.NotCollected, null, null);
 
-    public static ReportOutcome Malformed(string errorCode) => new(Verdict.Malformed, errorCode, null);
+    public static ReportOutcome Malformed(string errorCode) => new(AtrVerdict.Malformed, errorCode, null);
 
     /// <summary>The verdict an exit status states. ATR's 1 and any status it does not document read as failed.</summary>
-    public static Verdict FromExit(int exitCode) => exitCode switch
+    public static AtrVerdict FromExit(int exitCode) => exitCode switch
     {
-        0 => Verdict.Clean,
-        4 => Verdict.Attention,
-        5 => Verdict.Unreadable,
-        2 => Verdict.Usage,
-        _ => Verdict.Failed,
+        0 => AtrVerdict.Clean,
+        4 => AtrVerdict.Attention,
+        5 => AtrVerdict.Unreadable,
+        2 => AtrVerdict.Usage,
+        _ => AtrVerdict.Failed,
     };
 
     /// <summary>The exit a producer reports for these severities (<c>ai-tools-records(5)</c>, SEVERITY AND EXIT
     /// STATUS): 5 when any is unreadable, else 4 when any is attention, else 0.</summary>
-    public static int Fold(IEnumerable<Severity> severities)
+    public static int Fold(IEnumerable<AtrSeverity> severities)
     {
         var status = 0;
         foreach (var severity in severities)
         {
-            if (severity == Severity.Unreadable)
+            if (severity == AtrSeverity.Unreadable)
             {
                 return 5;
             }
 
-            if (severity == Severity.Attention)
+            if (severity == AtrSeverity.Attention)
             {
                 status = 4;
             }
@@ -69,7 +69,7 @@ public static class Verdicts
     /// that could not form a row still exits 4 or 5. Any other exit is not a reading, so its counts are absent rather
     /// than zero.
     /// </summary>
-    public static ReportOutcome ForRecords(int exitCode, IReadOnlyCollection<Severity> severities)
+    public static ReportOutcome ForRecords(int exitCode, IReadOnlyCollection<AtrSeverity> severities)
     {
         ArgumentNullException.ThrowIfNull(severities);
         if (exitCode is not (0 or 4 or 5))
@@ -82,12 +82,12 @@ public static class Verdicts
             return Malformed(ReportErrorCodes.ExitFoldMismatch);
         }
 
-        var counts = new SeverityCounts
+        var counts = new AtrSeverityCounts
         {
-            Ok = severities.Count(s => s == Severity.Ok),
-            Info = severities.Count(s => s == Severity.Info),
-            Attention = severities.Count(s => s == Severity.Attention),
-            Unreadable = severities.Count(s => s == Severity.Unreadable),
+            Ok = severities.Count(s => s == AtrSeverity.Ok),
+            Info = severities.Count(s => s == AtrSeverity.Info),
+            Attention = severities.Count(s => s == AtrSeverity.Attention),
+            Unreadable = severities.Count(s => s == AtrSeverity.Unreadable),
         };
         return new(FromExit(exitCode), null, counts);
     }

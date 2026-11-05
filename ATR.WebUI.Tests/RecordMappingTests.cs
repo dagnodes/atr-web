@@ -41,7 +41,7 @@ public sealed class RecordMappingTests
         {
             Assert.That(info.ObservedAt, Is.EqualTo(new DateTimeOffset(2026, 11, 5, 12, 0, 4, TimeSpan.Zero)));
             Assert.That(info.OccurredAt, Is.Null);
-            Assert.That(info.Severity, Is.EqualTo(Severity.Attention));
+            Assert.That(info.Severity, Is.EqualTo(AtrSeverity.Attention));
             Assert.That(info.SeverityRaw, Is.Null);
             Assert.That(info.Operator, Is.Null, "an empty operator is a host-wide row");
             Assert.That(info.Item, Is.Empty);
@@ -70,7 +70,7 @@ public sealed class RecordMappingTests
     public void AnUnknownSeverityReadsAsAttentionAndKeepsItsToken()
     {
         var info = RecordMapping.ToInfo(Row(("severity", "advisory")));
-        Assert.That((info.Severity, info.SeverityRaw), Is.EqualTo((Severity.Attention, "advisory")));
+        Assert.That((info.Severity, info.SeverityRaw), Is.EqualTo((AtrSeverity.Attention, "advisory")));
     }
 
     [TestCase("observed-at", "")]

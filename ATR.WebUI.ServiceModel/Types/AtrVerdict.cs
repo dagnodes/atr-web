@@ -1,7 +1,7 @@
 namespace ATR.WebUI.ServiceModel.Types;
 
 /// <summary>What one saved report says about the host. Every verdict is a successful response.</summary>
-public enum Verdict
+public enum AtrVerdict
 {
     /// <summary>Exit 0.</summary>
     Clean,

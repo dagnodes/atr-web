@@ -11,8 +11,8 @@ public sealed class ReportNamesTests
     {
         Assert.That(ReportNames.All.Select(r => (r.Name, r.Kind)), Is.EqualTo(new[]
         {
-            ("layout", ReportKind.Records), ("post-upgrade", ReportKind.Records), ("assets", ReportKind.Records),
-            ("status", ReportKind.Text), ("audit", ReportKind.Text),
+            ("layout", AtrReportKind.Records), ("post-upgrade", AtrReportKind.Records), ("assets", AtrReportKind.Records),
+            ("status", AtrReportKind.Text), ("audit", AtrReportKind.Text),
         }));
     }
 

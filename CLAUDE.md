@@ -46,11 +46,11 @@ are `docs/plan.md`; one stage runs per session.
 The envelope, naming and error pipeline:
 
 ```csharp
-public sealed class GetReport { public required string Report { get; set; } }                 // request
-public sealed class GetReportResponse { public required ReportDetail Report { get; set; } }   // payload
-public sealed class GetReportResponseDTO : IHasResponseStatus                                 // envelope
+public sealed class GetAtrReport { public required string Report { get; set; } }                    // request
+public sealed class GetAtrReportResponse { public required AtrReportDetail Report { get; set; } }   // payload
+public sealed class GetAtrReportResponseDTO : IHasResponseStatus                                    // envelope
 {
-    public GetReportResponse? Result { get; set; }      // null on error
+    public GetAtrReportResponse? Result { get; set; }   // null on error
     public ResponseStatus? ResponseStatus { get; set; } // set by the server on error, omitted on success
 }
 ```

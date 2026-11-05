@@ -11,7 +11,7 @@ namespace ATR.WebUI.ServiceInterface.Records;
 /// <summary>
 /// Reads the run that <c>Snapshots:Root/current</c> links to. The directory is root-written and is the one input the
 /// backend trusts, so every file in it is parsed strictly and a file that breaks its form yields a
-/// <see cref="Verdict.Malformed"/> report, never an exception.
+/// <see cref="AtrVerdict.Malformed"/> report, never an exception.
 /// </summary>
 /// <remarks>
 /// <para><c>current</c> is resolved once per call and every file is read under the run directory it names, so one
@@ -21,7 +21,7 @@ namespace ATR.WebUI.ServiceInterface.Records;
 /// reader resolves <c>current</c> once more, and a second failure throws <see cref="SnapshotUnavailableException"/>.
 /// A <c>current</c> that is absent means no run was collected; one that is not a symbolic link to
 /// <c>runs/&lt;yyyyMMddTHHmmssZ&gt;</c> throws <see cref="SnapshotUnavailableException"/> at once.</para>
-/// <para>Within a run, a report with no <c>.exit</c> and no other file is <see cref="Verdict.NotCollected"/>; the run's
+/// <para>Within a run, a report with no <c>.exit</c> and no other file is <see cref="AtrVerdict.NotCollected"/>; the run's
 /// <c>STARTED_AT</c> is each report's <c>collectedAt</c>, the earliest moment any of them can have been read.</para>
 /// </remarks>
 public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, ILogger<SnapshotReader> logger)
@@ -139,7 +139,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 
         var stderrText = stderr is null || stderr.Length == 0 ? null : RecordMapping.Display(stderr);
         var commandText = command is null ? null : RecordMapping.Display(command).TrimEnd('\n');
-        ReportReading Reading(ReportOutcome outcome, int? exitCode, IReadOnlyList<RecordInfo>? records, string? text) =>
+        ReportReading Reading(ReportOutcome outcome, int? exitCode, IReadOnlyList<AtrRecordInfo>? records, string? text) =>
             new(report, outcome, exitCode, collectedAt, records, text, stderrText, commandText);
 
         var exitCode = ParseExit(exitBytes);
@@ -155,7 +155,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
             return Reading(Verdicts.Malformed(ReportErrorCodes.StreamMalformed), exitCode, null, null);
         }
 
-        if (report.Kind == ReportKind.Text)
+        if (report.Kind == AtrReportKind.Text)
         {
             return Reading(Verdicts.ForText(exitCode.Value), exitCode, null, RecordMapping.Display(stdout));
         }
@@ -166,7 +166,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
             return Reading(Verdicts.ForRecords(exitCode.Value, []), exitCode, null, null);
         }
 
-        List<RecordInfo> records;
+        List<AtrRecordInfo> records;
         try
         {
             records = RecordStream.Read(stdout).Select(RecordMapping.ToInfo).ToList();
@@ -178,7 +178,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         }
 
         var outcome = Verdicts.ForRecords(exitCode.Value, records.Select(record => record.Severity).ToList());
-        if (outcome.Verdict == Verdict.Malformed)
+        if (outcome.Verdict == AtrVerdict.Malformed)
         {
             Log.ReportMalformed(logger, report.Name, runId, outcome.ErrorCode!, "the exit status differs from the fold");
             return Reading(outcome, exitCode, null, null);
