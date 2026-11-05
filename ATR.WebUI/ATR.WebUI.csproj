@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Serilog.AspNetCore" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ATR.WebUI.ServiceInterface\ATR.WebUI.ServiceInterface.csproj" />
+    <ProjectReference Include="..\ATR.WebUI.ServiceModel\ATR.WebUI.ServiceModel.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ATR.WebUI.Tests" />
+  </ItemGroup>
+</Project>

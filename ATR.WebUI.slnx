@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="ATR.WebUI/ATR.WebUI.csproj" />
+  <Project Path="ATR.WebUI.ServiceInterface/ATR.WebUI.ServiceInterface.csproj" />
+  <Project Path="ATR.WebUI.ServiceModel/ATR.WebUI.ServiceModel.csproj" />
+  <Project Path="ATR.WebUI.Tests/ATR.WebUI.Tests.csproj" />
+</Solution>

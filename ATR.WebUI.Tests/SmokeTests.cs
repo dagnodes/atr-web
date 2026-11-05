@@ -1,0 +1,28 @@
+using System.Net;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+namespace ATR.WebUI.Tests;
+
+[TestFixture]
+public sealed class SmokeTests
+{
+    private WebApplicationFactory<Program> _factory = null!;
+
+    [OneTimeSetUp]
+    public void StartApp() => _factory = new WebApplicationFactory<Program>();
+
+    [OneTimeTearDown]
+    public void StopApp() => _factory.Dispose();
+
+    [Test]
+    public async Task UpReturnsPlainTextUp()
+    {
+        using var client = _factory.CreateClient();
+
+        using var response = await client.GetAsync(new Uri("/up", UriKind.Relative)).ConfigureAwait(false);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("text/plain"));
+        Assert.That(await response.Content.ReadAsStringAsync().ConfigureAwait(false), Is.EqualTo("up"));
+    }
+}

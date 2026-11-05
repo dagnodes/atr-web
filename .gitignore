@@ -7,4 +7,4 @@ TestResults/
 node_modules/
 .angular/
 # Angular build output; the client's public/ is the source for everything under it.
-AtrWebui/wwwroot/
+ATR.WebUI/wwwroot/

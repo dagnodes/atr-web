@@ -1,0 +1,53 @@
+using ATR.WebUI.Configure;
+using ATR.WebUI.ServiceInterface.Endpoints;
+using Serilog;
+
+namespace ATR.WebUI;
+
+/// <summary>Entry point. Non-static so <c>WebApplicationFactory&lt;Program&gt;</c> can name it.</summary>
+public sealed class Program
+{
+    public static async Task<int> Main(string[] args)
+    {
+        // The bootstrap logger reports a failure that happens before configuration is read.
+        Log.Logger = new LoggerConfiguration().WriteTo.Console().CreateBootstrapLogger();
+        try
+        {
+            var app = Build(WebApplication.CreateBuilder(args));
+            await app.RunAsync().ConfigureAwait(false);
+            return 0;
+        }
+        catch (Exception exception) when (exception is not HostAbortedException)
+        {
+            Log.Fatal(exception, "Host terminated unexpectedly");
+            return 1;
+        }
+        finally
+        {
+            await Log.CloseAndFlushAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Registers the services and builds the pipeline. <paramref name="mapEndpoints"/> runs after the application's
+    /// endpoints and before the <c>/api</c> fallback and the envelope check, so a test host maps probe endpoints that
+    /// pass through the same pipeline.
+    /// </summary>
+    internal static WebApplication Build(WebApplicationBuilder builder, Action<WebApplication>? mapEndpoints = null)
+    {
+        builder.AddLogging();
+        builder.AddJson();
+        builder.AddOpenApiDocument();
+        builder.AddErrors();
+        builder.AddSnapshots();
+
+        var app = builder.Build();
+        app.UseErrors();
+        app.MapHealth();
+        app.MapOpenApiDocument();
+        mapEndpoints?.Invoke(app);
+        app.MapApiFallback();
+        app.VerifyApiEndpoints();
+        return app;
+    }
+}

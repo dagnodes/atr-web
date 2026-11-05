@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ATR.WebUI.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ATR.WebUI.ServiceModel\ATR.WebUI.ServiceModel.csproj" />
+  </ItemGroup>
+</Project>
