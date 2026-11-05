@@ -55,8 +55,10 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
 }
 ```
 
-- Request `{Verb}{Noun}` → payload `{Verb}{Noun}Response` → envelope `{Verb}{Noun}ResponseDTO`. Lists carry
-  `Items`, `Total`, `Skip`, `Take`; `Take` is 1–100 and a value outside that range is a 400, not a clamp.
+- Request `{Verb}{Noun}` → payload `{Verb}{Noun}Response` → envelope `{Verb}{Noun}ResponseDTO`. A paged list
+  takes `limit` (1–100) and an opaque `cursor`, and returns `Items`, `Limit`, `HasMore` and `NextCursor`; a value
+  outside its range is a 400, not a clamp. A cursor reads the snapshot its walk started on. A fixed list returns
+  `Items` alone.
 - ServiceModel classes are `sealed`, without a base class, generics, or an interface other than `IHasResponseStatus`.
   Property types: primitives, `string`, enums, `DateTimeOffset` (UTC), ServiceModel types, `List<…>` of those,
   and `Dictionary<string,string>` for `Meta` alone. `ContractTests` enforces the list.
@@ -83,8 +85,8 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
 
 ## Commands
 
-- Gates: `./verify.sh build`, `test`, `contract`, `client`, `all`; the stage that adds `api` is named in
-  `verify.sh`.
+- Gates: `./verify.sh build`, `test`, `contract`, `client`, `all`. After an API change, `./verify.sh api` rewrites
+  `ATR.WebUI.Client/openapi.json` and regenerates `src/api/`; commit both, since `client` fails on a difference.
 - Run locally: `dotnet run --project ATR.WebUI` and `npm start --prefix ATR.WebUI.Client` (`ng serve` proxies `/api`
   and `/up` to the backend at the address `ATR.WebUI.Client/proxy.conf.json` names).
 
