@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MIT
 # Gate runner for the stages in docs/plan.md. Each argument is one gate, run in the order given:
 #   ./verify.sh build test
-# A gate whose stage has not landed exits 2 and names the stage, so a missing gate is not read as a passing one.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 NG_CLI_ANALYTICS=false
@@ -30,19 +29,27 @@ gate_contract() {
     dotnet test "${SOLUTION}" -v q --nologo --filter "TestCategory=Contract"
 }
 
+# The generated client must match the committed OpenAPI snapshot: regenerating it changes no file under src/api.
 gate_client() {
     install_client
+    npm run --prefix "${CLIENT}" --silent api >/dev/null
+    local drift
+    drift="$(git status --porcelain -- "${CLIENT}/openapi.json" "${CLIENT}/src/api")"
+    if [[ -n "${drift}" ]]; then
+        printf 'verify.sh client: src/api differs from openapi.json; run ./verify.sh api and commit the result\n%s\n' \
+            "${drift}" >&2
+        exit 1
+    fi
     (cd "${CLIENT}" && CI=1 npx ng test --watch=false)
 }
 
-refuse_unlanded_gate() {
-    printf 'verify.sh %s: this gate lands in stage %s of docs/plan.md\n' "$1" "$2" >&2
-    exit 2
+# Rewrites the OpenAPI snapshot from the running application's document, then regenerates the client from it.
+gate_api() {
+    UPDATE_OPENAPI=1 dotnet test "${SOLUTION}" -v q --nologo --filter "FullyQualifiedName~OpenApiSnapshotTests"
+    install_client
+    npm run --prefix "${CLIENT}" --silent api
 }
 
-gate_api() { refuse_unlanded_gate api A2; }
-
-# `all` grows with the stages: A2 adds the OpenAPI client drift check to client.
 gate_all() {
     gate_build
     gate_contract

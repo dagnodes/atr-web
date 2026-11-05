@@ -2,10 +2,20 @@ namespace ATR.WebUI.Configure;
 
 internal static class OpenApi
 {
-    /// <summary>The document is built from the endpoints; each operation's id is its <c>WithName</c>.</summary>
+    /// <summary>
+    /// The document is built from the endpoints; each operation's id is its <c>WithName</c>. The title is fixed and
+    /// the <c>servers</c> list is removed, so the committed snapshot does not depend on the host that served it and the
+    /// generated client calls the API relative to the page's origin.
+    /// </summary>
     public static WebApplicationBuilder AddOpenApiDocument(this WebApplicationBuilder builder)
     {
-        builder.Services.AddOpenApi();
+        builder.Services.AddOpenApi(options => options.AddDocumentTransformer((document, _, _) =>
+        {
+            document.Info.Title = "ATR Web";
+            document.Info.Version = "1";
+            document.Servers = null;
+            return Task.CompletedTask;
+        }));
         return builder;
     }
 
