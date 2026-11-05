@@ -265,6 +265,14 @@
               "maxLength": 256,
               "type": "string"
             }
+          },
+          {
+            "name": "snapshot",
+            "in": "query",
+            "schema": {
+              "pattern": "^[0-9]{8}T[0-9]{6}Z$",
+              "type": "string"
+            }
           }
         ],
         "responses": {

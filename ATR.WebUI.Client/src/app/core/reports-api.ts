@@ -27,7 +27,7 @@ export class ReportsApi {
 
   records(
     report: string,
-    page: { limit: number; severity?: AtrSeverity; cursor?: string },
+    page: { limit: number; snapshot?: string; severity?: AtrSeverity; cursor?: string },
   ): Observable<QueryAtrReportRecordsResponse> {
     return queryAtrReportRecords(this.http, this.rootUrl, { report, ...page }).pipe(
       unwrap<QueryAtrReportRecordsResponse>(),

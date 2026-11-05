@@ -218,6 +218,45 @@ public sealed class EndpointTests
     }
 
     [Test]
+    public async Task AFirstPageReadsTheRunSnapshotNames()
+    {
+        using var root = new TemporaryRoot();
+        const string later = "20261105T121500Z";
+        root.CopyRun("findings", RunId);
+        root.CopyRun("clean", later);
+        root.PointCurrentAt(later);
+        await using var host = await StartAsync(root.Path).ConfigureAwait(false);
+
+        var pinned = await ResultAsync(host, "/api/reports/layout/records?limit=1&snapshot=" + RunId).ConfigureAwait(false);
+        var next = await ResultAsync(host, "/api/reports/layout/records?limit=1&snapshot=" + RunId + "&cursor="
+            + Uri.EscapeDataString(Text(pinned, "nextCursor")!)).ConfigureAwait(false);
+        var fresh = await ResultAsync(host, "/api/reports/layout/records?limit=1").ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Text(pinned, "snapshotId"), Is.EqualTo(RunId));
+            Assert.That(Text(pinned.GetProperty("report"), "verdict"), Is.EqualTo("attention"));
+            Assert.That(Text(next, "snapshotId"), Is.EqualTo(RunId), "the cursor with its own snapshot");
+            Assert.That(Text(fresh, "snapshotId"), Is.EqualTo(later), "control: without snapshot, current");
+        }
+    }
+
+    [Test]
+    public async Task ASnapshotThatIsNotKeptIsGone()
+    {
+        await using var host = await StartAsync(RepositoryPaths.Fixture("findings")).ConfigureAwait(false);
+        var (status, body) = await GetAsync(host, "/api/reports/layout/records?snapshot=20261105T110000Z")
+            .ConfigureAwait(false);
+        var (control, _) = await GetAsync(host, "/api/reports/layout/records?snapshot=" + RunId).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(control, Is.EqualTo(HttpStatusCode.OK), "control: the run the fixture holds");
+            Assert.That(status, Is.EqualTo(HttpStatusCode.Gone));
+            Assert.That(Text(body.GetProperty("responseStatus"), "errorCode"), Is.EqualTo("CursorExpired"));
+        }
+    }
+
+    [Test]
     public async Task ACursorWhoseRunWasPrunedIsGone()
     {
         using var root = new TemporaryRoot();
@@ -256,6 +295,10 @@ public sealed class EndpointTests
     [TestCase("severity=", "severity", "UnknownValue")]
     [TestCase("cursor=garbage", "cursor", "InvalidCursor")]
     [TestCase("cursor=", "cursor", "InvalidCursor")]
+    [TestCase("snapshot=latest", "snapshot", "InvalidSnapshot")]
+    [TestCase("snapshot=", "snapshot", "InvalidSnapshot")]
+    [TestCase("snapshot=..%2F20261105T120000Z", "snapshot", "InvalidSnapshot")]
+    [TestCase("snapshot=20261105T120000Z&snapshot=20261105T120000Z", "snapshot", "InvalidSnapshot")]
     public async Task AnInvalidParameterIsA400NamingIt(string query, string field, string errorCode)
     {
         await using var host = await StartAsync(RepositoryPaths.Fixture("findings")).ConfigureAwait(false);
@@ -286,6 +329,7 @@ public sealed class EndpointTests
 
     [TestCase("/api/reports/post-upgrade/records?cursor={0}", "another report")]
     [TestCase("/api/reports/layout/records?severity=ok&cursor={0}", "another severity")]
+    [TestCase("/api/reports/layout/records?severity=attention&snapshot=20261105T121500Z&cursor={0}", "another snapshot")]
     public async Task ACursorUsedOutsideItsWalkIsRejected(string template, string reason)
     {
         await using var host = await StartAsync(RepositoryPaths.Fixture("findings")).ConfigureAwait(false);

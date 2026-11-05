@@ -28,8 +28,8 @@ public sealed class SnapshotUnavailableException : Exception, IHasStatusCode, IH
 }
 
 /// <summary>
-/// A cursor names a run the collector has pruned, so its walk cannot continue on the run it started on. The client
-/// starts again from the first page.
+/// A cursor or a <c>snapshot</c> parameter names a run the collector has pruned, so the walk cannot continue on the
+/// run it started on. The client starts again from the first page.
 /// </summary>
 public sealed class CursorExpiredException : Exception, IHasStatusCode, IHasErrorCode
 {
@@ -39,7 +39,7 @@ public sealed class CursorExpiredException : Exception, IHasStatusCode, IHasErro
     }
 
     public CursorExpiredException(Exception? innerException)
-        : base("The snapshot this cursor reads is no longer kept; start again from the first page.", innerException)
+        : base("The snapshot this request reads is no longer kept; start again from the first page.", innerException)
     {
     }
 

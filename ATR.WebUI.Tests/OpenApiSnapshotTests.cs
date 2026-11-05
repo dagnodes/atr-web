@@ -76,12 +76,13 @@ public sealed class OpenApiSnapshotTests
             .ToDictionary(p => p.GetProperty("name").GetString()!, p => p.GetProperty("schema"));
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(parameters.Keys, Is.EquivalentTo(new[] { "report", "limit", "severity", "cursor" }));
+            Assert.That(parameters.Keys, Is.EquivalentTo(new[] { "report", "limit", "severity", "cursor", "snapshot" }));
             Assert.That(parameters["limit"].GetProperty("type").GetString(), Is.EqualTo("integer"));
             Assert.That((parameters["limit"].GetProperty("minimum").GetInt32(), parameters["limit"].GetProperty("maximum").GetInt32(),
                 parameters["limit"].GetProperty("default").GetInt32()), Is.EqualTo((1, 100, 50)));
             Assert.That(parameters["severity"].GetProperty("$ref").GetString(), Is.EqualTo("#/components/schemas/AtrSeverity"));
             Assert.That(parameters["cursor"].GetProperty("maxLength").GetInt32(), Is.EqualTo(256));
+            Assert.That(parameters["snapshot"].GetProperty("pattern").GetString(), Is.EqualTo("^[0-9]{8}T[0-9]{6}Z$"));
         }
     }
 }

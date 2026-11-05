@@ -53,6 +53,10 @@ public sealed class QueryAtrReportRecords
 
     /// <summary>Only records of this severity, after an unknown severity folds to attention.</summary>
     public AtrSeverity? Severity { get; set; }
+
+    /// <summary>The <c>snapshotId</c> of a report the service returned: the first page is read from that run, so
+    /// the page describes the same run as that report. Absent: the run <c>current</c> links to.</summary>
+    public string? Snapshot { get; set; }
 }
 
 public sealed class QueryAtrReportRecordsResponse

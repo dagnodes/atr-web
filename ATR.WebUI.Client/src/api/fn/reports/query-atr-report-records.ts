@@ -15,6 +15,7 @@ export interface QueryAtrReportRecords$Params {
   limit?: number;
   severity?: AtrSeverity;
   cursor?: string;
+  snapshot?: string;
 }
 
 export function queryAtrReportRecords(http: HttpClient, rootUrl: string, params: QueryAtrReportRecords$Params, context?: HttpContext): Observable<StrictHttpResponse<QueryAtrReportRecordsResponseDTO>> {
@@ -24,6 +25,7 @@ export function queryAtrReportRecords(http: HttpClient, rootUrl: string, params:
     rb.query('limit', params.limit, {});
     rb.query('severity', params.severity, {});
     rb.query('cursor', params.cursor, {});
+    rb.query('snapshot', params.snapshot, {});
   }
 
   return http.request(

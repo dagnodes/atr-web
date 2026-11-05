@@ -1,13 +1,16 @@
 import { DatePipe } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { GetAtrOverviewResponse } from '../../api/models';
 import { ApiError } from '../core/api-error';
 import { ReportsApi } from '../core/reports-api';
 import { LastChecked } from '../shared/last-checked';
+import { REFRESH } from '../shared/refresh';
 import { VerdictBadge } from '../shared/verdict-badge';
 
-/** One tile per report: verdict, counts and when it was last checked. */
+/** One tile per report: verdict, counts and when it was last checked, read again on every `REFRESH` tick. */
 @Component({
   selector: 'app-overview',
   imports: [DatePipe, RouterLink, VerdictBadge, LastChecked],
@@ -53,7 +56,7 @@ import { VerdictBadge } from '../shared/verdict-badge';
                 <app-last-checked
                   [at]="report.collectedAt"
                   [stale]="report.stale ?? false"
-                  [now]="now"
+                  [now]="now()"
                 />
               </p>
             </a>
@@ -68,17 +71,36 @@ import { VerdictBadge } from '../shared/verdict-badge';
   `,
 })
 export class OverviewPage {
+  private readonly api = inject(ReportsApi);
   protected readonly overview = signal<GetAtrOverviewResponse | undefined>(undefined);
   protected readonly error = signal<string | undefined>(undefined);
-  protected readonly now = Date.now();
+  protected readonly now = signal(Date.now());
+  private request?: Subscription;
 
   constructor() {
-    inject(ReportsApi)
-      .overview()
-      .subscribe({
-        next: (overview) => this.overview.set(overview),
-        error: (error: unknown) =>
-          this.error.set(error instanceof ApiError ? error.message : String(error)),
+    this.load();
+    inject(REFRESH)
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => {
+        this.now.set(Date.now());
+        this.load();
       });
+    inject(DestroyRef).onDestroy(() => this.request?.unsubscribe());
+  }
+
+  /** Reads the overview unless a read is still in flight; the tiles shown stay until the answer arrives. */
+  private load(): void {
+    if (this.request && !this.request.closed) {
+      return;
+    }
+    this.request = this.api.overview().subscribe({
+      next: (overview) => {
+        this.now.set(Date.now());
+        this.overview.set(overview);
+        this.error.set(undefined);
+      },
+      error: (error: unknown) =>
+        this.error.set(error instanceof ApiError ? error.message : String(error)),
+    });
   }
 }

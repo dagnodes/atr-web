@@ -1,4 +1,5 @@
 import { Component, DestroyRef, effect, inject, input, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { AtrReportDetail, AtrSeverity, QueryAtrReportRecordsResponse } from '../../api/models';
@@ -6,15 +7,20 @@ import { ApiError } from '../core/api-error';
 import { ReportsApi } from '../core/reports-api';
 import { LastChecked } from '../shared/last-checked';
 import { RawText } from '../shared/raw-text';
+import { REFRESH } from '../shared/refresh';
 import { VerdictBadge } from '../shared/verdict-badge';
 
 const PAGE_SIZE = 50;
 const SEVERITIES: AtrSeverity[] = ['attention', 'unreadable', 'info', 'ok'];
+const NEWER_SNAPSHOT =
+  'A newer snapshot replaced the one these pages came from; showing its first page.';
 
 /**
- * `/report/:name`. A records report is a table read one page at a time: the page keeps the cursor of every page it
- * has shown, so "previous" re-reads a page of the same snapshot. A cursor the service refuses (400 on `cursor`, or
- * 410 once its snapshot is pruned) restarts the walk at the first page of the current snapshot.
+ * `/report/:name`. A records report is a table read one page at a time from the snapshot of the report shown: every
+ * request names that `snapshot`, and the page keeps the cursor of every page it has shown, so "previous" re-reads
+ * a page of the same snapshot. On a `REFRESH` tick the page reads the report again; a newer snapshot restarts the
+ * walk at its first page, as does a request the service refuses (400 on `cursor` or `snapshot`, or 410 once the
+ * snapshot is pruned).
  */
 @Component({
   selector: 'app-report',
@@ -26,7 +32,10 @@ const SEVERITIES: AtrSeverity[] = ['attention', 'unreadable', 'info', 'ok'];
         <h2 class="text-lg font-semibold text-slate-900">{{ report.name }}</h2>
         <app-verdict-badge [verdict]="report.verdict" />
         <span class="text-sm"
-          ><app-last-checked [at]="report.collectedAt" [stale]="report.stale ?? false" [now]="now"
+          ><app-last-checked
+            [at]="report.collectedAt"
+            [stale]="report.stale ?? false"
+            [now]="now()"
         /></span>
         @if (report.exitCode !== null && report.exitCode !== undefined) {
           <span class="text-sm text-slate-500">exit {{ report.exitCode }}</span>
@@ -136,6 +145,8 @@ const SEVERITIES: AtrSeverity[] = ['attention', 'unreadable', 'info', 'ok'];
               Next
             </button>
           </div>
+        } @else if (!report.snapshotId) {
+          <p class="mt-4 text-slate-500">No records.</p>
         } @else if (!error()) {
           <p class="mt-4 text-slate-500">Loading records…</p>
         }
@@ -152,8 +163,9 @@ export class ReportPage {
   readonly name = input.required<string>();
 
   private readonly api = inject(ReportsApi);
-  protected readonly now = Date.now();
+  protected readonly now = signal(Date.now());
   protected readonly severities = SEVERITIES;
+  /** The report shown; for a records report, it and `page` are always of one snapshot. */
   protected readonly detail = signal<AtrReportDetail | undefined>(undefined);
   protected readonly page = signal<QueryAtrReportRecordsResponse | undefined>(undefined);
   protected readonly severity = signal<AtrSeverity | undefined>(undefined);
@@ -161,15 +173,25 @@ export class ReportPage {
   protected readonly trail = signal<(string | undefined)[]>([]);
   protected readonly notice = signal<string | undefined>(undefined);
   protected readonly error = signal<string | undefined>(undefined);
+  /** The cursor the page shown was read with; undefined for a first page. */
   private cursor: string | undefined;
   private detailRequest?: Subscription;
   private pageRequest?: Subscription;
 
   constructor() {
+    // Angular reuses the component from one report to the next; a new name opens that report.
     effect(() => {
-      const name = this.name();
-      untracked(() => this.open(name));
+      this.name();
+      untracked(() => this.open());
     });
+    inject(REFRESH)
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => {
+        this.now.set(Date.now());
+        if (!this.detailRequest || this.detailRequest.closed) {
+          this.readDetail(undefined);
+        }
+      });
     inject(DestroyRef).onDestroy(() => {
       this.detailRequest?.unsubscribe();
       this.pageRequest?.unsubscribe();
@@ -179,67 +201,98 @@ export class ReportPage {
   protected filter(event: Event): void {
     const value = (event.target as HTMLSelectElement).value;
     this.severity.set(value === '' ? undefined : (value as AtrSeverity));
-    this.restart(undefined);
+    const report = this.detail();
+    if (report) {
+      this.load(report, undefined, [], undefined);
+    }
   }
 
   protected next(page: QueryAtrReportRecordsResponse): void {
-    if (page.nextCursor) {
-      this.trail.update((trail) => [...trail, this.cursor]);
-      this.load(page.nextCursor);
+    const report = this.detail();
+    if (report && page.nextCursor) {
+      this.load(report, page.nextCursor, [...this.trail(), this.cursor], this.notice());
     }
   }
 
   protected previous(): void {
+    const report = this.detail();
     const trail = this.trail();
-    if (trail.length > 0) {
-      this.trail.set(trail.slice(0, -1));
-      this.load(trail[trail.length - 1]);
+    if (report && trail.length > 0) {
+      this.load(report, trail[trail.length - 1], trail.slice(0, -1), this.notice());
     }
   }
 
-  private open(name: string): void {
+  private open(): void {
+    this.detailRequest?.unsubscribe();
+    this.pageRequest?.unsubscribe();
     this.detail.set(undefined);
     this.page.set(undefined);
     this.error.set(undefined);
     this.severity.set(undefined);
+    this.trail.set([]);
+    this.notice.set(undefined);
+    this.readDetail(undefined);
+  }
+
+  /**
+   * Reads the report from the run `current` links to. A records report of another snapshot than the one shown
+   * replaces it once its first page arrives; `restart` restarts the walk even on the same snapshot, with that notice.
+   */
+  private readDetail(restart: string | undefined): void {
     this.detailRequest?.unsubscribe();
-    this.detailRequest = this.api.report(name).subscribe({
+    this.detailRequest = this.api.report(this.name()).subscribe({
       next: ({ report }) => {
-        this.detail.set(report);
-        if (report.kind === 'records') {
-          this.restart(undefined);
+        this.now.set(Date.now());
+        const shown = this.detail();
+        if (report.kind !== 'records' || !report.snapshotId) {
+          this.pageRequest?.unsubscribe();
+          this.page.set(undefined);
+          this.trail.set([]);
+          this.detail.set(report);
+        } else if (restart !== undefined || shown?.snapshotId !== report.snapshotId) {
+          this.load(
+            report,
+            undefined,
+            [],
+            restart ?? (shown?.snapshotId ? NEWER_SNAPSHOT : undefined),
+          );
+        } else {
+          this.detail.set(report);
         }
       },
       error: (error: unknown) => this.fail(error),
     });
   }
 
-  private restart(notice: string | undefined): void {
-    this.trail.set([]);
-    this.notice.set(notice);
-    this.load(undefined);
-  }
-
-  private load(cursor: string | undefined): void {
-    this.cursor = cursor;
+  /** Reads one page of `report`'s snapshot; the page, `report` and the walk's state are shown together. */
+  private load(
+    report: AtrReportDetail,
+    cursor: string | undefined,
+    trail: (string | undefined)[],
+    notice: string | undefined,
+  ): void {
     this.pageRequest?.unsubscribe();
     this.pageRequest = this.api
-      .records(this.name(), {
+      .records(report.name, {
         limit: PAGE_SIZE,
+        snapshot: report.snapshotId ?? undefined,
         severity: cursor ? undefined : this.severity(),
         cursor,
       })
       .subscribe({
-        next: (page) => this.page.set(page),
+        next: (page) => {
+          this.detail.set(report);
+          this.cursor = cursor;
+          this.trail.set(trail);
+          this.notice.set(notice);
+          this.page.set(page);
+        },
         error: (error: unknown) => {
           if (
             error instanceof ApiError &&
-            cursor !== undefined &&
-            (error.status === 410 || error.fieldError('cursor'))
+            (error.status === 410 || error.fieldError('cursor') || error.fieldError('snapshot'))
           ) {
-            this.restart(
-              'A newer snapshot replaced the one these pages came from; showing its first page.',
-            );
+            this.readDetail(NEWER_SNAPSHOT);
             return;
           }
           this.fail(error);

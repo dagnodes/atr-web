@@ -6,15 +6,22 @@ import {
 } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { Subject } from 'rxjs';
+import { REFRESH } from '../shared/refresh';
 import { ReportPage } from './report';
 
-const detail = { report: { name: 'layout', kind: 'records', verdict: 'attention', stale: false } };
+const FIRST = '20261105T120000Z';
+const NEWER = '20261105T121500Z';
 
-function page(recordId: string, nextCursor?: string) {
+function detail(snapshotId = FIRST, verdict = 'attention') {
+  return { report: { name: 'layout', kind: 'records', verdict, stale: false, snapshotId } };
+}
+
+function page(recordId: string, nextCursor?: string, snapshotId = FIRST) {
   return {
     result: {
-      snapshotId: '20261105T120000Z',
-      report: detail.report,
+      snapshotId,
+      report: detail(snapshotId).report,
       items: [
         {
           recordId,
@@ -37,24 +44,33 @@ function page(recordId: string, nextCursor?: string) {
 
 describe('ReportPage', () => {
   let backend: HttpTestingController;
+  let ticks: Subject<void>;
 
   async function open() {
+    ticks = new Subject<void>();
     TestBed.configureTestingModule({
       imports: [ReportPage],
-      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: REFRESH, useValue: ticks },
+      ],
     });
     backend = TestBed.inject(HttpTestingController);
     const fixture = TestBed.createComponent(ReportPage);
     fixture.componentRef.setInput('name', 'layout');
     await fixture.whenStable();
-    backend.expectOne('/api/reports/layout').flush({ result: detail });
+    backend.expectOne('/api/reports/layout').flush({ result: detail() });
     await fixture.whenStable();
     return fixture;
   }
 
+  const reports = () => backend.expectOne('/api/reports/layout');
   const records = () =>
     backend.expectOne((request) => request.url === '/api/reports/layout/records');
   const cursorOf = (request: TestRequest) => request.request.params.get('cursor');
+  const snapshotOf = (request: TestRequest) => request.request.params.get('snapshot');
   const text = (element: HTMLElement) => element.textContent ?? '';
   const button = (element: HTMLElement, label: string) =>
     Array.from(element.querySelectorAll('button')).find((b) => b.textContent?.trim() === label)!;
@@ -66,6 +82,7 @@ describe('ReportPage', () => {
     const element = fixture.nativeElement as HTMLElement;
     const first = records();
     expect(cursorOf(first)).toBeNull();
+    expect(snapshotOf(first)).toBe(FIRST);
     expect(first.request.params.get('limit')).toBe('50');
     first.flush(page('r1', 'c1'));
     await fixture.whenStable();
@@ -83,6 +100,7 @@ describe('ReportPage', () => {
     button(element, 'Previous').click();
     const back = records();
     expect(cursorOf(back)).toBeNull();
+    expect(snapshotOf(back)).toBe(FIRST);
     back.flush(page('r1', 'c1'));
     await fixture.whenStable();
     expect(text(element)).toContain('page 1');
@@ -108,10 +126,13 @@ describe('ReportPage', () => {
       button(element, 'Next').click();
       records().flush({ responseStatus }, { status, statusText: 'refused' });
       await fixture.whenStable();
+      reports().flush({ result: detail(NEWER) });
+      await fixture.whenStable();
 
       const restart = records();
       expect(cursorOf(restart)).toBeNull();
-      restart.flush(page('r9', 'c9'));
+      expect(snapshotOf(restart)).toBe(NEWER);
+      restart.flush(page('r9', 'c9', NEWER));
       await fixture.whenStable();
       expect(text(element)).toContain('A newer snapshot replaced');
       expect(text(element)).toContain('page 1');
@@ -130,6 +151,7 @@ describe('ReportPage', () => {
     select.dispatchEvent(new Event('change'));
     const filtered = records();
     expect(filtered.request.params.get('severity')).toBe('unreadable');
+    expect(snapshotOf(filtered)).toBe(FIRST);
     filtered.flush(page('r5', 'c5'));
     await fixture.whenStable();
 
@@ -138,5 +160,61 @@ describe('ReportPage', () => {
     expect(next.request.params.get('severity')).toBeNull();
     expect(cursorOf(next)).toBe('c5');
     next.flush(page('r6'));
+  });
+
+  it('reads the report again on a refresh and keeps the walk on its snapshot', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1', 'c1'));
+    await fixture.whenStable();
+    button(element, 'Next').click();
+    records().flush(page('r2'));
+    await fixture.whenStable();
+
+    ticks.next();
+    reports().flush({ result: detail() });
+    await fixture.whenStable();
+    // backend.verify() in afterEach fails on a records request the refresh would have made.
+    expect(text(element)).toContain('page 2');
+    expect(text(element)).toContain('/opt/r2');
+  });
+
+  it('shows a newer snapshot from a refresh once its first page arrives', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1', 'c1'));
+    await fixture.whenStable();
+    button(element, 'Next').click();
+    records().flush(page('r2'));
+    await fixture.whenStable();
+
+    ticks.next();
+    reports().flush({ result: detail(NEWER, 'clean') });
+    await fixture.whenStable();
+    expect(text(element)).toContain('/opt/r2');
+    expect(element.querySelector('app-verdict-badge')?.textContent).toContain('Needs attention');
+
+    const restart = records();
+    expect(snapshotOf(restart)).toBe(NEWER);
+    expect(cursorOf(restart)).toBeNull();
+    restart.flush(page('r9', undefined, NEWER));
+    await fixture.whenStable();
+    expect(text(element)).toContain('/opt/r9');
+    expect(text(element)).toContain('page 1');
+    expect(text(element)).toContain('A newer snapshot replaced');
+    expect(element.querySelector('app-verdict-badge')?.textContent).toContain('Clean');
+  });
+
+  it('cancels the records request in flight when the route opens another report', async () => {
+    const fixture = await open();
+    const pending = records();
+    fixture.componentRef.setInput('name', 'assets');
+    await fixture.whenStable();
+    expect(pending.cancelled).toBe(true);
+    backend.expectOne('/api/reports/assets').flush({
+      result: { report: { name: 'assets', kind: 'records', verdict: 'clean', stale: false } },
+    });
+    await fixture.whenStable();
+    expect(text(fixture.nativeElement as HTMLElement)).toContain('No records.');
   });
 });
