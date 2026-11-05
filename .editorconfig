@@ -387,3 +387,7 @@ dotnet_naming_style.s_camelcase.required_suffix =
 dotnet_naming_style.s_camelcase.word_separator = 
 dotnet_naming_style.s_camelcase.capitalization = camel_case
 
+
+# Tests pass literal arrays to assertions once per case; CA1861's allocation concern is for code on a request path.
+[AtrWebui.Tests/**.cs]
+dotnet_diagnostic.CA1861.severity = none

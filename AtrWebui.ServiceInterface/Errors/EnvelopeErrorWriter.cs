@@ -1,0 +1,70 @@
+using System.Diagnostics;
+using AtrWebui.ServiceInterface.Endpoints;
+using AtrWebui.ServiceModel.Types;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Json;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace AtrWebui.ServiceInterface.Errors;
+
+/// <summary>
+/// The one writer of an error response. It instantiates the envelope the endpoint declared through
+/// <see cref="EndpointConventions.ProducesEnvelope{TEnvelope}"/>, or <see cref="ErrorResponse"/> for a request that
+/// matched no endpoint, sets <c>Meta.traceId</c>, logs at Warning for 4xx and Error for 5xx, and writes JSON with
+/// <c>Cache-Control: no-store</c>. The exception handler clears the response headers before it calls a handler, so
+/// the header is set here as well as on the success path.
+/// </summary>
+public static partial class EnvelopeErrorWriter
+{
+    public static async Task WriteAsync(HttpContext context, int statusCode, ResponseStatus status, Exception? exception)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(status);
+        var services = context.RequestServices;
+        var development = services.GetRequiredService<IHostEnvironment>().IsDevelopment();
+        // The exception handler clears the endpoint from the context and keeps it on its feature.
+        var endpoint = context.Features.Get<IExceptionHandlerFeature>()?.Endpoint ?? context.GetEndpoint();
+        var envelopeType = endpoint?.Metadata.GetMetadata<EnvelopeMetadata>()?.EnvelopeType ?? typeof(ErrorResponse);
+        var envelope = (IHasResponseStatus)Activator.CreateInstance(envelopeType)!;
+
+        var traceId = Activity.Current?.Id ?? context.TraceIdentifier;
+        status.Meta ??= [];
+        status.Meta["traceId"] = traceId;
+        if (development && exception is not null)
+        {
+            status.StackTrace = exception.ToString();
+        }
+
+        envelope.ResponseStatus = status;
+
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(EnvelopeErrorWriter));
+        var level = statusCode >= StatusCodes.Status500InternalServerError ? LogLevel.Error : LogLevel.Warning;
+        Log.ErrorResponse(logger, level, exception, context.Request.Method, context.Request.Path, statusCode,
+            status.ErrorCode, traceId);
+
+        context.Response.StatusCode = statusCode;
+        context.Response.Headers.CacheControl = "no-store";
+        var serializerOptions = services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+        await context.Response.WriteAsJsonAsync(envelope, envelopeType, serializerOptions, context.RequestAborted)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>The status's reason phrase without spaces: 404 is <c>NotFound</c>, 503 <c>ServiceUnavailable</c>.</summary>
+    public static string ErrorCodeFor(int statusCode)
+    {
+        var reason = ReasonPhrases.GetReasonPhrase(statusCode).Replace(" ", "", StringComparison.Ordinal);
+        return reason.Length > 0 ? reason : "Error";
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(Message = "{Method} {Path} returned {StatusCode} {ErrorCode}, trace {TraceId}")]
+        public static partial void ErrorResponse(ILogger logger, LogLevel level, Exception? exception, string method,
+            PathString path, int statusCode, string errorCode, string traceId);
+    }
+}

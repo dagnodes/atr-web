@@ -25,6 +25,11 @@ gate_test() {
     dotnet test "${SOLUTION}" -v q --nologo
 }
 
+# ContractTests and the OpenAPI tests carry the NUnit category Contract.
+gate_contract() {
+    dotnet test "${SOLUTION}" -v q --nologo --filter "TestCategory=Contract"
+}
+
 gate_client() {
     install_client
     (cd "${CLIENT}" && CI=1 npx ng test --watch=false)
@@ -35,12 +40,12 @@ refuse_unlanded_gate() {
     exit 2
 }
 
-gate_contract() { refuse_unlanded_gate contract A1; }
 gate_api() { refuse_unlanded_gate api A2; }
 
-# `all` grows with the stages: A1 adds contract, A2 adds the OpenAPI client drift check to client.
+# `all` grows with the stages: A2 adds the OpenAPI client drift check to client.
 gate_all() {
     gate_build
+    gate_contract
     gate_test
     gate_client
 }

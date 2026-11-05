@@ -1,0 +1,3 @@
+observed-at	occurred-at	code	record-id	severity	finding	subject-type	operator	item	subject	detail
+2026-11-05T12:00:04Z		MSG-Q6A4	87977e8defd5c7c4	unreadable	unreadable	directory			/var/log/ai-tools	the directory could not be read
+2026-11-05T12:00:04Z		MSG-P7W4	235b7014826dbc9b	ok	ok	file			/etc/sudoers.d/ai-tools	matches the layout table

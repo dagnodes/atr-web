@@ -3,6 +3,9 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="AtrWebui.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\AtrWebui.ServiceModel\AtrWebui.ServiceModel.csproj" />
   </ItemGroup>
 </Project>

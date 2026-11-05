@@ -1,0 +1,2 @@
+# Fixture streams are bytes: a CR or a byte that is not UTF-8 in them is the case under test.
+tests/fixtures/** -text

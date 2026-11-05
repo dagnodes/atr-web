@@ -1,0 +1,2 @@
+observed-at	occurred-at	code	record-id	severity	finding	subject-type	operator	item	subject	detail
+2026-11-05T12:00:04Z		MSG-W8F8	4468d5c465f2c2b3	info	copy-kept	file			/etc/ai-tools/operator.conf	the edited copy is kept

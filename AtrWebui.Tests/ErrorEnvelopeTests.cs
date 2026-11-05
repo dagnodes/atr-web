@@ -1,0 +1,175 @@
+using System.Net;
+using System.Text.Json;
+using AtrWebui.ServiceInterface.Endpoints;
+using AtrWebui.ServiceInterface.Errors;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+
+namespace AtrWebui.Tests;
+
+/// <summary>Every path of the error pipeline writes the envelope, in Production and in Development.</summary>
+[TestFixture("Production")]
+[TestFixture("Development")]
+public sealed class ErrorEnvelopeTests(string environment)
+{
+    private TestHost _host = null!;
+
+    private bool Development => environment == "Development";
+
+    [OneTimeSetUp]
+    public async Task StartAsync() => _host = await TestHost.StartAsync(environment, Probe.Map).ConfigureAwait(false);
+
+    [OneTimeTearDown]
+    public async Task StopAsync() => await _host.DisposeAsync().ConfigureAwait(false);
+
+    private async Task<(HttpResponseMessage Response, JsonElement Body)> SendAsync(HttpMethod method, string path)
+    {
+        using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
+        var response = await _host.Client.SendAsync(request).ConfigureAwait(false);
+        var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        using var document = JsonDocument.Parse(text);
+        return (response, document.RootElement.Clone());
+    }
+
+    private static void AssertError(HttpResponseMessage response, JsonElement body, HttpStatusCode status, string errorCode)
+    {
+        Assert.That(response.StatusCode, Is.EqualTo(status));
+        Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("application/json"));
+        Assert.That(response.Headers.CacheControl?.NoStore, Is.True, "Cache-Control: no-store");
+        Assert.That(body.EnumerateObject().Select(p => p.Name), Is.EqualTo(new[] { "responseStatus" }),
+            "the envelope carries responseStatus and no result");
+        var responseStatus = body.GetProperty("responseStatus");
+        Assert.That(responseStatus.GetProperty("errorCode").GetString(), Is.EqualTo(errorCode));
+        Assert.That(responseStatus.GetProperty("meta").GetProperty("traceId").GetString(), Is.Not.Empty);
+    }
+
+    [Test]
+    public async Task ASuccessIsTheEnvelopeWithResultAlone()
+    {
+        var (response, body) = await SendAsync(HttpMethod.Get, "/api/probe/ok").ConfigureAwait(false);
+        using var _ = response;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(body.EnumerateObject().Select(p => p.Name), Is.EqualTo(new[] { "result" }));
+            var summary = body.GetProperty("result").GetProperty("summary");
+            Assert.That(summary.GetProperty("verdict").GetString(), Is.EqualTo("notCollected"), "enums are camelCase strings");
+            Assert.That(summary.GetProperty("kind").GetString(), Is.EqualTo("records"));
+            Assert.That(summary.GetProperty("name").GetString(), Is.EqualTo("post-upgrade"));
+            Assert.That(summary.TryGetProperty("counts", out var _), Is.False, "a null is omitted");
+            Assert.That(summary.GetProperty("stale").GetBoolean(), Is.False, "a false is written");
+        }
+    }
+
+    [Test]
+    public async Task AnUnhandledExceptionIsA500WhoseDetailStaysInTheLogOutsideDevelopment()
+    {
+        var (response, body) = await SendAsync(HttpMethod.Get, "/api/probe/throw").ConfigureAwait(false);
+        using var _ = response;
+        var status = body.GetProperty("responseStatus");
+        using (Assert.EnterMultipleScope())
+        {
+            AssertError(response, body, HttpStatusCode.InternalServerError, "InternalServerError");
+            if (Development)
+            {
+                Assert.That(status.GetProperty("stackTrace").GetString(), Does.Contain(nameof(InvalidOperationException)));
+            }
+            else
+            {
+                Assert.That(status.GetProperty("message").GetString(), Is.EqualTo(ExceptionMapper.GenericMessage));
+                Assert.That(status.TryGetProperty("stackTrace", out var _), Is.False);
+                Assert.That(body.GetRawText(), Does.Not.Contain(Probe.LeakedPath));
+            }
+        }
+    }
+
+    [Test]
+    public async Task AnUnavailableSnapshotIsA503WithItsOwnMessageAndWithoutThePath()
+    {
+        var (response, body) = await SendAsync(HttpMethod.Get, "/api/probe/unavailable").ConfigureAwait(false);
+        using var _ = response;
+        using (Assert.EnterMultipleScope())
+        {
+            AssertError(response, body, HttpStatusCode.ServiceUnavailable, "SnapshotUnavailable");
+            Assert.That(body.GetProperty("responseStatus").GetProperty("message").GetString(),
+                Is.EqualTo("The report snapshot could not be read."));
+            if (!Development)
+            {
+                Assert.That(body.GetRawText(), Does.Not.Contain(Probe.LeakedPath));
+            }
+        }
+    }
+
+    [Test]
+    public async Task AValidationResultIsA400WithOneErrorPerField()
+    {
+        var (response, body) = await SendAsync(HttpMethod.Get, "/api/probe/validation").ConfigureAwait(false);
+        using var _ = response;
+        using (Assert.EnterMultipleScope())
+        {
+            AssertError(response, body, HttpStatusCode.BadRequest, "ValidationException");
+            var error = body.GetProperty("responseStatus").GetProperty("errors").EnumerateArray().Single();
+            Assert.That(error.GetProperty("fieldName").GetString(), Is.EqualTo("take"));
+            Assert.That(error.GetProperty("errorCode").GetString(), Is.EqualTo("OutOfRange"));
+        }
+    }
+
+    [Test]
+    public async Task ANotFoundResultIsA404()
+    {
+        var (response, body) = await SendAsync(HttpMethod.Get, "/api/probe/missing").ConfigureAwait(false);
+        using var _ = response;
+        AssertError(response, body, HttpStatusCode.NotFound, "NotFound");
+    }
+
+    [Test]
+    public async Task AParameterTheFrameworkCannotBindIsA400Envelope()
+    {
+        // Development throws BadHttpRequestException into the exception handler; Production returns an empty 400
+        // that the status-code pages hand to the problem-details writer.
+        var (response, body) = await SendAsync(HttpMethod.Get, "/api/probe/bind?take=abc").ConfigureAwait(false);
+        using var _ = response;
+        AssertError(response, body, HttpStatusCode.BadRequest, "BadRequest");
+    }
+
+    [TestCase("GET", "/api/x")]
+    [TestCase("GET", "/api")]
+    [TestCase("POST", "/api/probe/ok")]
+    [TestCase("DELETE", "/api/reports/layout")]
+    public async Task AnApiRouteWithoutAnEndpointIsA404ErrorResponse(string method, string path)
+    {
+        var (response, body) = await SendAsync(new HttpMethod(method), path).ConfigureAwait(false);
+        using var _ = response;
+        AssertError(response, body, HttpStatusCode.NotFound, "NotFound");
+    }
+}
+
+/// <summary>The host refuses to start with an <c>/api</c> endpoint that would answer an error outside the
+/// envelope.</summary>
+[TestFixture]
+public sealed class EnvelopeStartupCheckTests
+{
+    [Test]
+    public void AnApiEndpointWithoutProducesEnvelopeStopsTheBuild()
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/api/bare", () => "x").WithName("GetBare")));
+        Assert.That(thrown!.Message, Does.Contain("/api/bare"));
+    }
+
+    [Test]
+    public void AnApiEndpointWithoutANameStopsTheBuild()
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/api/anonymous", () => TypedResults.Ok(new GetProbeResponseDTO()))
+                .ProducesEnvelope<GetProbeResponseDTO>()));
+        Assert.That(thrown!.Message, Does.Contain("/api/anonymous"));
+    }
+
+    [Test]
+    public async Task AnEndpointOutsideApiIsNotChecked()
+    {
+        await using var app = TestHost.Build("Production", app => app.MapGet("/elsewhere", () => "x"));
+        Assert.That(app, Is.Not.Null);
+    }
+}

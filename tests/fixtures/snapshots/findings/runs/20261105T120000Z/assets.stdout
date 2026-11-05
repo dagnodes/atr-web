@@ -1,0 +1,2 @@
+observed-at	occurred-at	code	record-id	severity	finding	subject-type	operator	item	subject	detail
+2026-11-05T12:00:04Z		MSG-N9S4	abdd40e10f7563da	attention	asset-unlinked	link	op	core	/home/op/.config/ai-tools/assets/core	the asset set core is enabled and not linked

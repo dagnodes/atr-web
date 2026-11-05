@@ -1,0 +1,1762 @@
+{
+ "provenance": {
+  "decoder": "ai-tools-records(5), the block between records-decoder-begin and records-decoder-end",
+  "inputs": "tests/unit/records.sh known answers and stream cases, plus the cases this backend adds",
+  "atrCommit": "4e53d93ae806a5fd8d27d202519731f51d8de4e5",
+  "pageSha256": "30e8ff2674fc8391ccde4b9148f7b7740751613ce970108f31576148f94c8bc9",
+  "generator": "tests/vectors/generate.sh",
+  "encoding": "every input and output is hex; a null output is a rejection"
+ },
+ "fields": [
+  {
+   "input": "5c783031",
+   "output": "01",
+   "error": null
+  },
+  {
+   "input": "5c783032",
+   "output": "02",
+   "error": null
+  },
+  {
+   "input": "5c783033",
+   "output": "03",
+   "error": null
+  },
+  {
+   "input": "5c783034",
+   "output": "04",
+   "error": null
+  },
+  {
+   "input": "5c783035",
+   "output": "05",
+   "error": null
+  },
+  {
+   "input": "5c783036",
+   "output": "06",
+   "error": null
+  },
+  {
+   "input": "5c783037",
+   "output": "07",
+   "error": null
+  },
+  {
+   "input": "5c783038",
+   "output": "08",
+   "error": null
+  },
+  {
+   "input": "5c74",
+   "output": "09",
+   "error": null
+  },
+  {
+   "input": "5c6e",
+   "output": "0a",
+   "error": null
+  },
+  {
+   "input": "5c783062",
+   "output": "0b",
+   "error": null
+  },
+  {
+   "input": "5c783063",
+   "output": "0c",
+   "error": null
+  },
+  {
+   "input": "5c72",
+   "output": "0d",
+   "error": null
+  },
+  {
+   "input": "5c783065",
+   "output": "0e",
+   "error": null
+  },
+  {
+   "input": "5c783066",
+   "output": "0f",
+   "error": null
+  },
+  {
+   "input": "5c783130",
+   "output": "10",
+   "error": null
+  },
+  {
+   "input": "5c783131",
+   "output": "11",
+   "error": null
+  },
+  {
+   "input": "5c783132",
+   "output": "12",
+   "error": null
+  },
+  {
+   "input": "5c783133",
+   "output": "13",
+   "error": null
+  },
+  {
+   "input": "5c783134",
+   "output": "14",
+   "error": null
+  },
+  {
+   "input": "5c783135",
+   "output": "15",
+   "error": null
+  },
+  {
+   "input": "5c783136",
+   "output": "16",
+   "error": null
+  },
+  {
+   "input": "5c783137",
+   "output": "17",
+   "error": null
+  },
+  {
+   "input": "5c783138",
+   "output": "18",
+   "error": null
+  },
+  {
+   "input": "5c783139",
+   "output": "19",
+   "error": null
+  },
+  {
+   "input": "5c783161",
+   "output": "1a",
+   "error": null
+  },
+  {
+   "input": "5c783162",
+   "output": "1b",
+   "error": null
+  },
+  {
+   "input": "5c783163",
+   "output": "1c",
+   "error": null
+  },
+  {
+   "input": "5c783164",
+   "output": "1d",
+   "error": null
+  },
+  {
+   "input": "5c783165",
+   "output": "1e",
+   "error": null
+  },
+  {
+   "input": "5c783166",
+   "output": "1f",
+   "error": null
+  },
+  {
+   "input": "20",
+   "output": "20",
+   "error": null
+  },
+  {
+   "input": "21",
+   "output": "21",
+   "error": null
+  },
+  {
+   "input": "22",
+   "output": "22",
+   "error": null
+  },
+  {
+   "input": "23",
+   "output": "23",
+   "error": null
+  },
+  {
+   "input": "24",
+   "output": "24",
+   "error": null
+  },
+  {
+   "input": "25",
+   "output": "25",
+   "error": null
+  },
+  {
+   "input": "26",
+   "output": "26",
+   "error": null
+  },
+  {
+   "input": "27",
+   "output": "27",
+   "error": null
+  },
+  {
+   "input": "28",
+   "output": "28",
+   "error": null
+  },
+  {
+   "input": "29",
+   "output": "29",
+   "error": null
+  },
+  {
+   "input": "2a",
+   "output": "2a",
+   "error": null
+  },
+  {
+   "input": "2b",
+   "output": "2b",
+   "error": null
+  },
+  {
+   "input": "2c",
+   "output": "2c",
+   "error": null
+  },
+  {
+   "input": "2d",
+   "output": "2d",
+   "error": null
+  },
+  {
+   "input": "2e",
+   "output": "2e",
+   "error": null
+  },
+  {
+   "input": "2f",
+   "output": "2f",
+   "error": null
+  },
+  {
+   "input": "30",
+   "output": "30",
+   "error": null
+  },
+  {
+   "input": "31",
+   "output": "31",
+   "error": null
+  },
+  {
+   "input": "32",
+   "output": "32",
+   "error": null
+  },
+  {
+   "input": "33",
+   "output": "33",
+   "error": null
+  },
+  {
+   "input": "34",
+   "output": "34",
+   "error": null
+  },
+  {
+   "input": "35",
+   "output": "35",
+   "error": null
+  },
+  {
+   "input": "36",
+   "output": "36",
+   "error": null
+  },
+  {
+   "input": "37",
+   "output": "37",
+   "error": null
+  },
+  {
+   "input": "38",
+   "output": "38",
+   "error": null
+  },
+  {
+   "input": "39",
+   "output": "39",
+   "error": null
+  },
+  {
+   "input": "3a",
+   "output": "3a",
+   "error": null
+  },
+  {
+   "input": "3b",
+   "output": "3b",
+   "error": null
+  },
+  {
+   "input": "3c",
+   "output": "3c",
+   "error": null
+  },
+  {
+   "input": "3d",
+   "output": "3d",
+   "error": null
+  },
+  {
+   "input": "3e",
+   "output": "3e",
+   "error": null
+  },
+  {
+   "input": "3f",
+   "output": "3f",
+   "error": null
+  },
+  {
+   "input": "40",
+   "output": "40",
+   "error": null
+  },
+  {
+   "input": "41",
+   "output": "41",
+   "error": null
+  },
+  {
+   "input": "42",
+   "output": "42",
+   "error": null
+  },
+  {
+   "input": "43",
+   "output": "43",
+   "error": null
+  },
+  {
+   "input": "44",
+   "output": "44",
+   "error": null
+  },
+  {
+   "input": "45",
+   "output": "45",
+   "error": null
+  },
+  {
+   "input": "46",
+   "output": "46",
+   "error": null
+  },
+  {
+   "input": "47",
+   "output": "47",
+   "error": null
+  },
+  {
+   "input": "48",
+   "output": "48",
+   "error": null
+  },
+  {
+   "input": "49",
+   "output": "49",
+   "error": null
+  },
+  {
+   "input": "4a",
+   "output": "4a",
+   "error": null
+  },
+  {
+   "input": "4b",
+   "output": "4b",
+   "error": null
+  },
+  {
+   "input": "4c",
+   "output": "4c",
+   "error": null
+  },
+  {
+   "input": "4d",
+   "output": "4d",
+   "error": null
+  },
+  {
+   "input": "4e",
+   "output": "4e",
+   "error": null
+  },
+  {
+   "input": "4f",
+   "output": "4f",
+   "error": null
+  },
+  {
+   "input": "50",
+   "output": "50",
+   "error": null
+  },
+  {
+   "input": "51",
+   "output": "51",
+   "error": null
+  },
+  {
+   "input": "52",
+   "output": "52",
+   "error": null
+  },
+  {
+   "input": "53",
+   "output": "53",
+   "error": null
+  },
+  {
+   "input": "54",
+   "output": "54",
+   "error": null
+  },
+  {
+   "input": "55",
+   "output": "55",
+   "error": null
+  },
+  {
+   "input": "56",
+   "output": "56",
+   "error": null
+  },
+  {
+   "input": "57",
+   "output": "57",
+   "error": null
+  },
+  {
+   "input": "58",
+   "output": "58",
+   "error": null
+  },
+  {
+   "input": "59",
+   "output": "59",
+   "error": null
+  },
+  {
+   "input": "5a",
+   "output": "5a",
+   "error": null
+  },
+  {
+   "input": "5b",
+   "output": "5b",
+   "error": null
+  },
+  {
+   "input": "5c5c",
+   "output": "5c",
+   "error": null
+  },
+  {
+   "input": "5d",
+   "output": "5d",
+   "error": null
+  },
+  {
+   "input": "5e",
+   "output": "5e",
+   "error": null
+  },
+  {
+   "input": "5f",
+   "output": "5f",
+   "error": null
+  },
+  {
+   "input": "60",
+   "output": "60",
+   "error": null
+  },
+  {
+   "input": "61",
+   "output": "61",
+   "error": null
+  },
+  {
+   "input": "62",
+   "output": "62",
+   "error": null
+  },
+  {
+   "input": "63",
+   "output": "63",
+   "error": null
+  },
+  {
+   "input": "64",
+   "output": "64",
+   "error": null
+  },
+  {
+   "input": "65",
+   "output": "65",
+   "error": null
+  },
+  {
+   "input": "66",
+   "output": "66",
+   "error": null
+  },
+  {
+   "input": "67",
+   "output": "67",
+   "error": null
+  },
+  {
+   "input": "68",
+   "output": "68",
+   "error": null
+  },
+  {
+   "input": "69",
+   "output": "69",
+   "error": null
+  },
+  {
+   "input": "6a",
+   "output": "6a",
+   "error": null
+  },
+  {
+   "input": "6b",
+   "output": "6b",
+   "error": null
+  },
+  {
+   "input": "6c",
+   "output": "6c",
+   "error": null
+  },
+  {
+   "input": "6d",
+   "output": "6d",
+   "error": null
+  },
+  {
+   "input": "6e",
+   "output": "6e",
+   "error": null
+  },
+  {
+   "input": "6f",
+   "output": "6f",
+   "error": null
+  },
+  {
+   "input": "70",
+   "output": "70",
+   "error": null
+  },
+  {
+   "input": "71",
+   "output": "71",
+   "error": null
+  },
+  {
+   "input": "72",
+   "output": "72",
+   "error": null
+  },
+  {
+   "input": "73",
+   "output": "73",
+   "error": null
+  },
+  {
+   "input": "74",
+   "output": "74",
+   "error": null
+  },
+  {
+   "input": "75",
+   "output": "75",
+   "error": null
+  },
+  {
+   "input": "76",
+   "output": "76",
+   "error": null
+  },
+  {
+   "input": "77",
+   "output": "77",
+   "error": null
+  },
+  {
+   "input": "78",
+   "output": "78",
+   "error": null
+  },
+  {
+   "input": "79",
+   "output": "79",
+   "error": null
+  },
+  {
+   "input": "7a",
+   "output": "7a",
+   "error": null
+  },
+  {
+   "input": "7b",
+   "output": "7b",
+   "error": null
+  },
+  {
+   "input": "7c",
+   "output": "7c",
+   "error": null
+  },
+  {
+   "input": "7d",
+   "output": "7d",
+   "error": null
+  },
+  {
+   "input": "7e",
+   "output": "7e",
+   "error": null
+  },
+  {
+   "input": "5c783766",
+   "output": "7f",
+   "error": null
+  },
+  {
+   "input": "5c783830",
+   "output": "80",
+   "error": null
+  },
+  {
+   "input": "5c783831",
+   "output": "81",
+   "error": null
+  },
+  {
+   "input": "5c783832",
+   "output": "82",
+   "error": null
+  },
+  {
+   "input": "5c783833",
+   "output": "83",
+   "error": null
+  },
+  {
+   "input": "5c783834",
+   "output": "84",
+   "error": null
+  },
+  {
+   "input": "5c783835",
+   "output": "85",
+   "error": null
+  },
+  {
+   "input": "5c783836",
+   "output": "86",
+   "error": null
+  },
+  {
+   "input": "5c783837",
+   "output": "87",
+   "error": null
+  },
+  {
+   "input": "5c783838",
+   "output": "88",
+   "error": null
+  },
+  {
+   "input": "5c783839",
+   "output": "89",
+   "error": null
+  },
+  {
+   "input": "5c783861",
+   "output": "8a",
+   "error": null
+  },
+  {
+   "input": "5c783862",
+   "output": "8b",
+   "error": null
+  },
+  {
+   "input": "5c783863",
+   "output": "8c",
+   "error": null
+  },
+  {
+   "input": "5c783864",
+   "output": "8d",
+   "error": null
+  },
+  {
+   "input": "5c783865",
+   "output": "8e",
+   "error": null
+  },
+  {
+   "input": "5c783866",
+   "output": "8f",
+   "error": null
+  },
+  {
+   "input": "5c783930",
+   "output": "90",
+   "error": null
+  },
+  {
+   "input": "5c783931",
+   "output": "91",
+   "error": null
+  },
+  {
+   "input": "5c783932",
+   "output": "92",
+   "error": null
+  },
+  {
+   "input": "5c783933",
+   "output": "93",
+   "error": null
+  },
+  {
+   "input": "5c783934",
+   "output": "94",
+   "error": null
+  },
+  {
+   "input": "5c783935",
+   "output": "95",
+   "error": null
+  },
+  {
+   "input": "5c783936",
+   "output": "96",
+   "error": null
+  },
+  {
+   "input": "5c783937",
+   "output": "97",
+   "error": null
+  },
+  {
+   "input": "5c783938",
+   "output": "98",
+   "error": null
+  },
+  {
+   "input": "5c783939",
+   "output": "99",
+   "error": null
+  },
+  {
+   "input": "5c783961",
+   "output": "9a",
+   "error": null
+  },
+  {
+   "input": "5c783962",
+   "output": "9b",
+   "error": null
+  },
+  {
+   "input": "5c783963",
+   "output": "9c",
+   "error": null
+  },
+  {
+   "input": "5c783964",
+   "output": "9d",
+   "error": null
+  },
+  {
+   "input": "5c783965",
+   "output": "9e",
+   "error": null
+  },
+  {
+   "input": "5c783966",
+   "output": "9f",
+   "error": null
+  },
+  {
+   "input": "5c786130",
+   "output": "a0",
+   "error": null
+  },
+  {
+   "input": "5c786131",
+   "output": "a1",
+   "error": null
+  },
+  {
+   "input": "5c786132",
+   "output": "a2",
+   "error": null
+  },
+  {
+   "input": "5c786133",
+   "output": "a3",
+   "error": null
+  },
+  {
+   "input": "5c786134",
+   "output": "a4",
+   "error": null
+  },
+  {
+   "input": "5c786135",
+   "output": "a5",
+   "error": null
+  },
+  {
+   "input": "5c786136",
+   "output": "a6",
+   "error": null
+  },
+  {
+   "input": "5c786137",
+   "output": "a7",
+   "error": null
+  },
+  {
+   "input": "5c786138",
+   "output": "a8",
+   "error": null
+  },
+  {
+   "input": "5c786139",
+   "output": "a9",
+   "error": null
+  },
+  {
+   "input": "5c786161",
+   "output": "aa",
+   "error": null
+  },
+  {
+   "input": "5c786162",
+   "output": "ab",
+   "error": null
+  },
+  {
+   "input": "5c786163",
+   "output": "ac",
+   "error": null
+  },
+  {
+   "input": "5c786164",
+   "output": "ad",
+   "error": null
+  },
+  {
+   "input": "5c786165",
+   "output": "ae",
+   "error": null
+  },
+  {
+   "input": "5c786166",
+   "output": "af",
+   "error": null
+  },
+  {
+   "input": "5c786230",
+   "output": "b0",
+   "error": null
+  },
+  {
+   "input": "5c786231",
+   "output": "b1",
+   "error": null
+  },
+  {
+   "input": "5c786232",
+   "output": "b2",
+   "error": null
+  },
+  {
+   "input": "5c786233",
+   "output": "b3",
+   "error": null
+  },
+  {
+   "input": "5c786234",
+   "output": "b4",
+   "error": null
+  },
+  {
+   "input": "5c786235",
+   "output": "b5",
+   "error": null
+  },
+  {
+   "input": "5c786236",
+   "output": "b6",
+   "error": null
+  },
+  {
+   "input": "5c786237",
+   "output": "b7",
+   "error": null
+  },
+  {
+   "input": "5c786238",
+   "output": "b8",
+   "error": null
+  },
+  {
+   "input": "5c786239",
+   "output": "b9",
+   "error": null
+  },
+  {
+   "input": "5c786261",
+   "output": "ba",
+   "error": null
+  },
+  {
+   "input": "5c786262",
+   "output": "bb",
+   "error": null
+  },
+  {
+   "input": "5c786263",
+   "output": "bc",
+   "error": null
+  },
+  {
+   "input": "5c786264",
+   "output": "bd",
+   "error": null
+  },
+  {
+   "input": "5c786265",
+   "output": "be",
+   "error": null
+  },
+  {
+   "input": "5c786266",
+   "output": "bf",
+   "error": null
+  },
+  {
+   "input": "5c786330",
+   "output": "c0",
+   "error": null
+  },
+  {
+   "input": "5c786331",
+   "output": "c1",
+   "error": null
+  },
+  {
+   "input": "5c786332",
+   "output": "c2",
+   "error": null
+  },
+  {
+   "input": "5c786333",
+   "output": "c3",
+   "error": null
+  },
+  {
+   "input": "5c786334",
+   "output": "c4",
+   "error": null
+  },
+  {
+   "input": "5c786335",
+   "output": "c5",
+   "error": null
+  },
+  {
+   "input": "5c786336",
+   "output": "c6",
+   "error": null
+  },
+  {
+   "input": "5c786337",
+   "output": "c7",
+   "error": null
+  },
+  {
+   "input": "5c786338",
+   "output": "c8",
+   "error": null
+  },
+  {
+   "input": "5c786339",
+   "output": "c9",
+   "error": null
+  },
+  {
+   "input": "5c786361",
+   "output": "ca",
+   "error": null
+  },
+  {
+   "input": "5c786362",
+   "output": "cb",
+   "error": null
+  },
+  {
+   "input": "5c786363",
+   "output": "cc",
+   "error": null
+  },
+  {
+   "input": "5c786364",
+   "output": "cd",
+   "error": null
+  },
+  {
+   "input": "5c786365",
+   "output": "ce",
+   "error": null
+  },
+  {
+   "input": "5c786366",
+   "output": "cf",
+   "error": null
+  },
+  {
+   "input": "5c786430",
+   "output": "d0",
+   "error": null
+  },
+  {
+   "input": "5c786431",
+   "output": "d1",
+   "error": null
+  },
+  {
+   "input": "5c786432",
+   "output": "d2",
+   "error": null
+  },
+  {
+   "input": "5c786433",
+   "output": "d3",
+   "error": null
+  },
+  {
+   "input": "5c786434",
+   "output": "d4",
+   "error": null
+  },
+  {
+   "input": "5c786435",
+   "output": "d5",
+   "error": null
+  },
+  {
+   "input": "5c786436",
+   "output": "d6",
+   "error": null
+  },
+  {
+   "input": "5c786437",
+   "output": "d7",
+   "error": null
+  },
+  {
+   "input": "5c786438",
+   "output": "d8",
+   "error": null
+  },
+  {
+   "input": "5c786439",
+   "output": "d9",
+   "error": null
+  },
+  {
+   "input": "5c786461",
+   "output": "da",
+   "error": null
+  },
+  {
+   "input": "5c786462",
+   "output": "db",
+   "error": null
+  },
+  {
+   "input": "5c786463",
+   "output": "dc",
+   "error": null
+  },
+  {
+   "input": "5c786464",
+   "output": "dd",
+   "error": null
+  },
+  {
+   "input": "5c786465",
+   "output": "de",
+   "error": null
+  },
+  {
+   "input": "5c786466",
+   "output": "df",
+   "error": null
+  },
+  {
+   "input": "5c786530",
+   "output": "e0",
+   "error": null
+  },
+  {
+   "input": "5c786531",
+   "output": "e1",
+   "error": null
+  },
+  {
+   "input": "5c786532",
+   "output": "e2",
+   "error": null
+  },
+  {
+   "input": "5c786533",
+   "output": "e3",
+   "error": null
+  },
+  {
+   "input": "5c786534",
+   "output": "e4",
+   "error": null
+  },
+  {
+   "input": "5c786535",
+   "output": "e5",
+   "error": null
+  },
+  {
+   "input": "5c786536",
+   "output": "e6",
+   "error": null
+  },
+  {
+   "input": "5c786537",
+   "output": "e7",
+   "error": null
+  },
+  {
+   "input": "5c786538",
+   "output": "e8",
+   "error": null
+  },
+  {
+   "input": "5c786539",
+   "output": "e9",
+   "error": null
+  },
+  {
+   "input": "5c786561",
+   "output": "ea",
+   "error": null
+  },
+  {
+   "input": "5c786562",
+   "output": "eb",
+   "error": null
+  },
+  {
+   "input": "5c786563",
+   "output": "ec",
+   "error": null
+  },
+  {
+   "input": "5c786564",
+   "output": "ed",
+   "error": null
+  },
+  {
+   "input": "5c786565",
+   "output": "ee",
+   "error": null
+  },
+  {
+   "input": "5c786566",
+   "output": "ef",
+   "error": null
+  },
+  {
+   "input": "5c786630",
+   "output": "f0",
+   "error": null
+  },
+  {
+   "input": "5c786631",
+   "output": "f1",
+   "error": null
+  },
+  {
+   "input": "5c786632",
+   "output": "f2",
+   "error": null
+  },
+  {
+   "input": "5c786633",
+   "output": "f3",
+   "error": null
+  },
+  {
+   "input": "5c786634",
+   "output": "f4",
+   "error": null
+  },
+  {
+   "input": "5c786635",
+   "output": "f5",
+   "error": null
+  },
+  {
+   "input": "5c786636",
+   "output": "f6",
+   "error": null
+  },
+  {
+   "input": "5c786637",
+   "output": "f7",
+   "error": null
+  },
+  {
+   "input": "5c786638",
+   "output": "f8",
+   "error": null
+  },
+  {
+   "input": "5c786639",
+   "output": "f9",
+   "error": null
+  },
+  {
+   "input": "5c786661",
+   "output": "fa",
+   "error": null
+  },
+  {
+   "input": "5c786662",
+   "output": "fb",
+   "error": null
+  },
+  {
+   "input": "5c786663",
+   "output": "fc",
+   "error": null
+  },
+  {
+   "input": "5c786664",
+   "output": "fd",
+   "error": null
+  },
+  {
+   "input": "5c786665",
+   "output": "fe",
+   "error": null
+  },
+  {
+   "input": "5c786666",
+   "output": "ff",
+   "error": null
+  },
+  {
+   "input": "5c783431",
+   "output": null,
+   "error": "escape for a byte with a shorter form"
+  },
+  {
+   "input": "5c783061",
+   "output": null,
+   "error": "escape for a byte with a shorter form"
+  },
+  {
+   "input": "5c783039",
+   "output": null,
+   "error": "escape for a byte with a shorter form"
+  },
+  {
+   "input": "5c783064",
+   "output": null,
+   "error": "escape for a byte with a shorter form"
+  },
+  {
+   "input": "5c783030",
+   "output": null,
+   "error": "escape for a byte with a shorter form"
+  },
+  {
+   "input": "5c784333",
+   "output": null,
+   "error": "unknown or truncated escape"
+  },
+  {
+   "input": "5c7863",
+   "output": null,
+   "error": "unknown or truncated escape"
+  },
+  {
+   "input": "5c78",
+   "output": null,
+   "error": "unknown or truncated escape"
+  },
+  {
+   "input": "5c71",
+   "output": null,
+   "error": "unknown or truncated escape"
+  },
+  {
+   "input": "615c",
+   "output": null,
+   "error": "unknown or truncated escape"
+  },
+  {
+   "input": "615c74625c5c635c7863335c786139",
+   "output": "6109625c63c3a9",
+   "error": null
+  },
+  {
+   "input": "706c61696e",
+   "output": "706c61696e",
+   "error": null
+  },
+  {
+   "input": "",
+   "output": "",
+   "error": null
+  },
+  {
+   "input": "615c5c5c5c62",
+   "output": "615c5c62",
+   "error": null
+  },
+  {
+   "input": "610962",
+   "output": null,
+   "error": "raw byte outside 0x20-0x7e"
+  },
+  {
+   "input": "01",
+   "output": null,
+   "error": "raw byte outside 0x20-0x7e"
+  },
+  {
+   "input": "1b5b33316d",
+   "output": null,
+   "error": "raw byte outside 0x20-0x7e"
+  },
+  {
+   "input": "636166c3a9",
+   "output": null,
+   "error": "raw byte outside 0x20-0x7e"
+  }
+ ],
+ "items": [
+  {
+   "input": "",
+   "components": [],
+   "error": null
+  },
+  {
+   "input": "6b6579",
+   "components": [
+    "6b6579"
+   ],
+   "error": null
+  },
+  {
+   "input": "615c5c74625c7463",
+   "components": [
+    "610962",
+    "63"
+   ],
+   "error": null
+  },
+  {
+   "input": "615c74625c5c7463",
+   "components": [
+    "61",
+    "620963"
+   ],
+   "error": null
+  },
+  {
+   "input": "686f6f6b735c7478",
+   "components": [
+    "686f6f6b73",
+    "78"
+   ],
+   "error": null
+  },
+  {
+   "input": "6361665c5c786333",
+   "components": [
+    "636166c3"
+   ],
+   "error": null
+  },
+  {
+   "input": "5c74",
+   "components": null,
+   "error": "empty item component"
+  },
+  {
+   "input": "615c74",
+   "components": null,
+   "error": "empty item component"
+  },
+  {
+   "input": "5c7461",
+   "components": null,
+   "error": "empty item component"
+  },
+  {
+   "input": "615c5c71",
+   "components": null,
+   "error": "unknown or truncated escape"
+  },
+  {
+   "input": "610962",
+   "components": null,
+   "error": "raw byte outside 0x20-0x7e"
+  }
+ ],
+ "streams": [
+  {
+   "label": "empty stdout is the clean result",
+   "input": "",
+   "rows": [],
+   "exit": 0,
+   "error": null
+  },
+  {
+   "label": "an appended unknown column is kept",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0965787472610a74090963096909696e666f09660966696c65096f7009092f70096409780a",
+   "rows": [
+    {
+     "observed-at": "74",
+     "occurred-at": "",
+     "code": "63",
+     "record-id": "69",
+     "severity": "696e666f",
+     "finding": "66",
+     "subject-type": "66696c65",
+     "operator": "6f70",
+     "item": "",
+     "subject": "2f70",
+     "detail": "64",
+     "extra": "78"
+    }
+   ],
+   "exit": 0,
+   "error": null
+  },
+  {
+   "label": "a missing canonical column rejects the stream",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740a74090963096909696e666f09660966696c65096f7009092f700a",
+   "rows": null,
+   "exit": null,
+   "error": "missing canonical column"
+  },
+  {
+   "label": "a duplicate column rejects the stream",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c09636f64650a",
+   "rows": null,
+   "exit": null,
+   "error": "duplicate column"
+  },
+  {
+   "label": "a first row that is not a header rejects the stream",
+   "input": "780979097a0a",
+   "rows": null,
+   "exit": null,
+   "error": "missing canonical column"
+  },
+  {
+   "label": "a row whose field count differs from the header's rejects the stream",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a6109620a",
+   "rows": null,
+   "exit": null,
+   "error": "field count differs from the header"
+  },
+  {
+   "label": "a truncated final line rejects the stream",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c",
+   "rows": null,
+   "exit": null,
+   "error": "truncated final line"
+  },
+  {
+   "label": "leading, adjacent and trailing empty fields keep their positions",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a0909097209696e666f0909090909090a",
+   "rows": [
+    {
+     "observed-at": "",
+     "occurred-at": "",
+     "code": "",
+     "record-id": "72",
+     "severity": "696e666f",
+     "finding": "",
+     "subject-type": "",
+     "operator": "",
+     "item": "",
+     "subject": "",
+     "detail": ""
+    }
+   ],
+   "exit": 0,
+   "error": null
+  },
+  {
+   "label": "a raw byte in a row rejects the row",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a74090963096909696e666f09660966696c65096f7009092f700109640a",
+   "rows": null,
+   "exit": null,
+   "error": "raw byte outside 0x20-0x7e"
+  },
+  {
+   "label": "an unknown severity reads as attention",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a74090963096909776569726409660966696c65096f7009092f7009640a",
+   "rows": [
+    {
+     "observed-at": "74",
+     "occurred-at": "",
+     "code": "63",
+     "record-id": "69",
+     "severity": "7765697264",
+     "finding": "66",
+     "subject-type": "66696c65",
+     "operator": "6f70",
+     "item": "",
+     "subject": "2f70",
+     "detail": "64"
+    }
+   ],
+   "exit": 4,
+   "error": null
+  },
+  {
+   "label": "a known unreadable wins over an unknown severity",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a74090963096909776569726409660966696c65096f7009092f7009640a74090963096909756e7265616461626c6509660966696c65096f7009092f7009640a",
+   "rows": [
+    {
+     "observed-at": "74",
+     "occurred-at": "",
+     "code": "63",
+     "record-id": "69",
+     "severity": "7765697264",
+     "finding": "66",
+     "subject-type": "66696c65",
+     "operator": "6f70",
+     "item": "",
+     "subject": "2f70",
+     "detail": "64"
+    },
+    {
+     "observed-at": "74",
+     "occurred-at": "",
+     "code": "63",
+     "record-id": "69",
+     "severity": "756e7265616461626c65",
+     "finding": "66",
+     "subject-type": "66696c65",
+     "operator": "6f70",
+     "item": "",
+     "subject": "2f70",
+     "detail": "64"
+    }
+   ],
+   "exit": 5,
+   "error": null
+  },
+  {
+   "label": "a header-only stream has no rows",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a",
+   "rows": [],
+   "exit": 0,
+   "error": null
+  },
+  {
+   "label": "a CR in the header rejects the stream",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0d0a",
+   "rows": null,
+   "exit": null,
+   "error": "no header"
+  },
+  {
+   "label": "a CR at the end of a row rejects the row",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a74090963096909257309660966696c65096f7009092f7009640d0a",
+   "rows": null,
+   "exit": null,
+   "error": "raw byte outside 0x20-0x7e"
+  },
+  {
+   "label": "a blank line after the header rejects the stream",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a0a",
+   "rows": null,
+   "exit": null,
+   "error": "field count differs from the header"
+  },
+  {
+   "label": "a lone line feed rejects the stream",
+   "input": "0a",
+   "rows": null,
+   "exit": null,
+   "error": "missing canonical column"
+  },
+  {
+   "label": "a non-UTF-8 operator decodes to its bytes",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a74090963096909696e666f09660966696c65096f705c78666609092f7009640a",
+   "rows": [
+    {
+     "observed-at": "74",
+     "occurred-at": "",
+     "code": "63",
+     "record-id": "69",
+     "severity": "696e666f",
+     "finding": "66",
+     "subject-type": "66696c65",
+     "operator": "6f70ff",
+     "item": "",
+     "subject": "2f70",
+     "detail": "64"
+    }
+   ],
+   "exit": 0,
+   "error": null
+  },
+  {
+   "label": "a non-UTF-8 item component decodes to its bytes",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a74090963096909696e666f09660966696c65096f70096361665c5c7863335c746b092f7009640a",
+   "rows": [
+    {
+     "observed-at": "74",
+     "occurred-at": "",
+     "code": "63",
+     "record-id": "69",
+     "severity": "696e666f",
+     "finding": "66",
+     "subject-type": "66696c65",
+     "operator": "6f70",
+     "item": "6361665c786333096b",
+     "subject": "2f70",
+     "detail": "64"
+    }
+   ],
+   "exit": 0,
+   "error": null
+  },
+  {
+   "label": "a subject holding a tab and a line feed decodes to its bytes",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a740909630969096f6b09660966696c650909092f615c74625c6e6309640a",
+   "rows": [
+    {
+     "observed-at": "74",
+     "occurred-at": "",
+     "code": "63",
+     "record-id": "69",
+     "severity": "6f6b",
+     "finding": "66",
+     "subject-type": "66696c65",
+     "operator": "",
+     "item": "",
+     "subject": "2f6109620a63",
+     "detail": "64"
+    }
+   ],
+   "exit": 0,
+   "error": null
+  },
+  {
+   "label": "an attention row and an ok row fold to 4",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a740909630969096f6b09660966696c65096f7009092f7009640a74090963096909617474656e74696f6e09660966696c65096f7009092f7009640a",
+   "rows": [
+    {
+     "observed-at": "74",
+     "occurred-at": "",
+     "code": "63",
+     "record-id": "69",
+     "severity": "6f6b",
+     "finding": "66",
+     "subject-type": "66696c65",
+     "operator": "6f70",
+     "item": "",
+     "subject": "2f70",
+     "detail": "64"
+    },
+    {
+     "observed-at": "74",
+     "occurred-at": "",
+     "code": "63",
+     "record-id": "69",
+     "severity": "617474656e74696f6e",
+     "finding": "66",
+     "subject-type": "66696c65",
+     "operator": "6f70",
+     "item": "",
+     "subject": "2f70",
+     "detail": "64"
+    }
+   ],
+   "exit": 4,
+   "error": null
+  },
+  {
+   "label": "ok and info rows fold to 0",
+   "input": "6f627365727665642d6174096f636375727265642d617409636f6465097265636f72642d69640973657665726974790966696e64696e67097375626a6563742d74797065096f70657261746f72096974656d097375626a6563740964657461696c0a740909630969096f6b09660966696c65096f7009092f7009640a74090963096909696e666f09660966696c65096f7009092f7009640a",
+   "rows": [
+    {
+     "observed-at": "74",
+     "occurred-at": "",
+     "code": "63",
+     "record-id": "69",
+     "severity": "6f6b",
+     "finding": "66",
+     "subject-type": "66696c65",
+     "operator": "6f70",
+     "item": "",
+     "subject": "2f70",
+     "detail": "64"
+    },
+    {
+     "observed-at": "74",
+     "occurred-at": "",
+     "code": "63",
+     "record-id": "69",
+     "severity": "696e666f",
+     "finding": "66",
+     "subject-type": "66696c65",
+     "operator": "6f70",
+     "item": "",
+     "subject": "2f70",
+     "detail": "64"
+    }
+   ],
+   "exit": 0,
+   "error": null
+  }
+ ]
+}

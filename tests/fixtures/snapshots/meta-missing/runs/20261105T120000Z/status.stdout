@@ -1,0 +1,6 @@
+Agent Tools Restricted — host status
+
+  SELinux        enforcing, ai_tools module loaded
+  Operators      op, null.pointer
+  Agents         acme (enabled)
+  Sessions       none running

@@ -1,0 +1,2 @@
+observed-at	occurred-at	code	record-id	severity	finding	subject-type	operator	item	subject	detail
+2026-11-05T12:00:04Z		MSG-Y3J5	f5e668b9ba9c2592	unreadable	error	file			/usr/local/lib/ai-tools/assets-bindings.d	rpm -Vv could not be parsed

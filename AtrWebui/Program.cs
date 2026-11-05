@@ -1,4 +1,5 @@
 using AtrWebui.Configure;
+using AtrWebui.ServiceInterface.Endpoints;
 using Serilog;
 
 namespace AtrWebui;
@@ -12,12 +13,7 @@ public sealed class Program
         Log.Logger = new LoggerConfiguration().WriteTo.Console().CreateBootstrapLogger();
         try
         {
-            var builder = WebApplication.CreateBuilder(args);
-            builder.AddLogging();
-
-            var app = builder.Build();
-            app.MapHealth();
-
+            var app = Build(WebApplication.CreateBuilder(args));
             await app.RunAsync().ConfigureAwait(false);
             return 0;
         }
@@ -30,5 +26,28 @@ public sealed class Program
         {
             await Log.CloseAndFlushAsync().ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Registers the services and builds the pipeline. <paramref name="mapEndpoints"/> runs after the application's
+    /// endpoints and before the <c>/api</c> fallback and the envelope check, so a test host maps probe endpoints that
+    /// pass through the same pipeline.
+    /// </summary>
+    internal static WebApplication Build(WebApplicationBuilder builder, Action<WebApplication>? mapEndpoints = null)
+    {
+        builder.AddLogging();
+        builder.AddJson();
+        builder.AddOpenApiDocument();
+        builder.AddErrors();
+        builder.AddSnapshots();
+
+        var app = builder.Build();
+        app.UseErrors();
+        app.MapHealth();
+        app.MapOpenApiDocument();
+        mapEndpoints?.Invoke(app);
+        app.MapApiFallback();
+        app.VerifyApiEndpoints();
+        return app;
     }
 }

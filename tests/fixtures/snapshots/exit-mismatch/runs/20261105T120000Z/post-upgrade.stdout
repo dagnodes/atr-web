@@ -1,0 +1,2 @@
+observed-at	occurred-at	code	record-id	severity	finding	subject-type	operator	item	subject	detail
+2026-11-05T12:00:04Z		MSG-Y3J5	e5a0b6c502b1f645	unreadable	error	file			/etc/ai-tools/operator.conf	the file could not be read

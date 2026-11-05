@@ -1,0 +1,5 @@
+observed-at	occurred-at	code	record-id	severity	finding	subject-type	operator	item	subject	detail
+2026-11-05T12:00:04Z		MSG-A7Z4	e5478a38a588f53f	attention	mode-drift	directory			/opt/ai-tools/bin	mode 0775, the table states 0755
+2026-11-05T12:00:04Z		MSG-K7Y7	3cec9ff0c45fd49c	attention	owner-drift	file	op		/home/op/projects/caf\xe9/.claude/settings.json	owner ai-tools, the table states op
+2026-11-05T12:00:04Z		MSG-P3W4	ccc6b44b930cca18	advisory	acl-drift	directory	null\xff.pointer		/srv/a\tb	an unknown severity reads as attention
+2026-11-05T12:00:04Z		MSG-P7W4	235b7014826dbc9b	ok	ok	file			/etc/sudoers.d/ai-tools	matches the layout table
