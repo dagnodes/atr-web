@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Request, payload and envelope types only. References nothing, so the REST contract cannot depend on server code. -->
+</Project>
