@@ -51,11 +51,14 @@ systemctl start atr-webui-snapshot.service
 
 The last command saves the first snapshot at once; the timer saves one every 15 minutes after that, into
 `/var/lib/atr-webui/snapshots`. `systemd-sysusers` creates the `atr-webui` account the backend runs as, and
-`systemd-tmpfiles` creates the snapshot directory with the setgid bit, so every run the root collector writes there
-is readable by root and the `atr-webui` group alone.
+`systemd-tmpfiles` creates the snapshot directory with the setgid bit, so the files of every run the root collector
+writes there are readable by root and the `atr-webui` group alone.
 
-The backend listens on `127.0.0.1:8080`. From another machine, forward the port over SSH and open
-`http://127.0.0.1:8080`:
+The backend listens on `127.0.0.1:8080` without authentication, so a local process that may connect to that port reads
+the reports, stderr and subjects included. For an ATR agent session that is decided by the port's SELinux type: the
+`ai_tools_t` policy allows connecting to `http_port_t`, and its `localipc` group to unlabeled, unreserved and ephemeral
+ports, so a `Listen:Url` port of one of those types is open to agent sessions. From another machine, forward the port
+over SSH and open `http://127.0.0.1:8080`:
 
 ```bash
 ssh -L 8080:127.0.0.1:8080 admin@host
@@ -71,6 +74,7 @@ as `Environment=` lines:
 |---|---|---|
 | `Listen:Url` | `http://127.0.0.1:8080` | `http://` with `localhost` or an IP literal and a port; the service does not start on another form |
 | `Listen:AllowNonLoopback` | `false` | accept an address outside loopback; the API has no authentication |
+| `AllowedHosts` | `localhost;127.0.0.1;[::1]` | the `Host` names a request may carry; a listener on another address needs its name here, and another name is a 400 |
 | `Snapshots:Root` | `/var/lib/atr-webui/snapshots` | the directory that holds `current` and `runs/` |
 | `Snapshots:StaleAfter` | `00:45:00` | a report whose run started longer ago than this shows as stale |
 | `Serilog:MinimumLevel:Default` | `Information` | log level; the log goes to the journal as compact JSON |
