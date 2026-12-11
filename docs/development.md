@@ -109,12 +109,15 @@ ATR.WebUI: deleting 59 files another account left in bin/ and obj/, so the opera
   generated `.editorconfig`); the other account's next build replaces those alone. A design-time build does not run
   the target.
 - The directories stay, since a directory named `bin` or `obj` carries the build label an agent session needs.
-- Restore's own files in `obj/` are left to restore: `obj/` records the path of the NuGet cache of the account that
-  restored last, each account has its own, and `dotnet build`, `test` and `publish` restore first.
+- Restore's files are kept apart. `project.assets.json` and `*.nuget.g.props` name the NuGet cache of the account
+  that restored, and each account has its own. `Directory.Build.props` gives an account whose home directory does
+  not hold the checkout the directory `obj/restore-<account>/` (`MSBuildProjectExtensionsPath`), so an agent session
+  writes `obj/restore-ai-tools/` and leaves `obj/project.assets.json` to the operator. Before this, an agent's build
+  left its own cache path in `obj/`, and Rider showed every package as missing until its next rebuild.
 - The two accounts do not run a full build at the same time: each would delete what the other wrote.
 
-By hand, for a build that passes `--no-restore` or for another symptom of a shared tree (`CS0006`, `NETSDK1064`,
-`MSB3021`; `libs-ndf`'s `.claude/rules/shared-tree.rule.md` lists them):
+By hand, for another symptom of a shared tree (`CS0006`, `NETSDK1064`, `MSB3021`; `libs-ndf`'s
+`.claude/rules/shared-tree.rule.md` lists them):
 
 ```bash
 find ATR.WebUI*/bin ATR.WebUI*/obj -type f -delete

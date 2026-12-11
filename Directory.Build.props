@@ -13,6 +13,26 @@
          fails on one it cannot read. Passing this file alone keeps the analyzer settings inside the repository. -->
     <DiscoverEditorConfigFiles>false</DiscoverEditorConfigFiles>
   </PropertyGroup>
+  <!--
+    Restore writes project.assets.json and *.nuget.g.props into obj/, and both name the NuGet cache of the account
+    that restored. The operator and an ATR agent session build this tree from two accounts, each with its own cache
+    (docs/development.md): after an agent's build an IDE read the agent's cache path from obj/, could not read that
+    cache, and showed every package as missing until its own rebuild.
+
+    An account whose home directory does not hold the checkout keeps its restore files in obj/restore-<account>/, so
+    it leaves the files in obj/ to the account that owns the checkout. For that account nothing changes, and an IDE
+    finds the assets where it expects them. The directory lies under obj/, which the SDK leaves out of the compile
+    items and which carries the label an agent session's build needs.
+  -->
+  <PropertyGroup Condition="'$(OS)' != 'Windows_NT'">
+    <SharedTreeHome>$([MSBuild]::EnsureTrailingSlash('$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))'))</SharedTreeHome>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(SharedTreeHome)' != '' and '$(SharedTreeHome)' != '/' and !$(MSBuildProjectDirectory.StartsWith('$(SharedTreeHome)'))">
+    <MSBuildProjectExtensionsPath>$(MSBuildProjectDirectory)/obj/restore-$([System.Environment]::UserName)/</MSBuildProjectExtensionsPath>
+    <!-- MSB3539 reports that NuGet's files no longer go to obj/ itself, which is the purpose here; the build
+         treats warnings as errors. -->
+    <EnableBaseIntermediateOutputPathMismatchWarning>false</EnableBaseIntermediateOutputPathMismatchWarning>
+  </PropertyGroup>
   <ItemGroup>
     <EditorConfigFiles Include="$(MSBuildThisFileDirectory).editorconfig" />
   </ItemGroup>
