@@ -9,11 +9,12 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Ondřej Nedomlel <tools@dagnodes.org>"
 SPDX-License-Identifier = "MIT"
 
-# The SELinux policy module. It is loaded into the system policy beside the distribution's modules, which are
-# GPL-2.0-or-later, and it is usable by any service that labels a port with its type, so it carries that licence
-# and not the project's. The file states the licence in its own header; this annotation supplies the copyright.
+# The SELinux policy sources, in a directory of their own as in tools-agent-tools-restricted. A module is loaded
+# into the system policy beside the distribution's modules, which are GPL-2.0-or-later, and is usable by any service
+# that labels a port with its type, so the directory carries that licence and not the project's. A file states the
+# licence in its own header; this annotation supplies the copyright, and the licence of a file without a header.
 [[annotations]]
-path = "packaging/selinux/**"
+path = "selinux/policy/**"
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Ondřej Nedomlel <tools@dagnodes.org>"
 SPDX-License-Identifier = "GPL-2.0-or-later"

@@ -57,7 +57,7 @@ a connection of its own.
 
 ### The port's SELinux type
 
-`nginx_upstream_port_t` is not part of Red Hat's policy: the module `packaging/selinux/nginx_upstream.cil` declares
+`nginx_upstream_port_t` is not part of Red Hat's policy: the module `selinux/policy/nginx_upstream.cil` declares
 it, with one rule, that nginx (`httpd_t`) may connect. `install.sh` loads the module before anything else when
 `semodule -l` does not list `nginx_upstream`, and then labels the port. A host that already has the module, loaded
 for another service that labels its port with the type, keeps it. The file's header states what each of its five

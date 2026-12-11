@@ -125,8 +125,8 @@ STUB
     : > "${scratch}/modules"
     : > "${scratch}/semodule-fails"
     check "a module that does not load stops install.sh" fails host_run
-    check "the missing module is loaded from packaging/selinux" \
-        grep -q -- '-i .*/packaging/selinux/nginx_upstream.cil' "${scratch}/semodule-calls"
+    check "the missing module is loaded from selinux/policy" \
+        grep -q -- '-i .*/selinux/policy/nginx_upstream.cil' "${scratch}/semodule-calls"
     check "that refusal says that nothing was installed" grep -q 'nothing was installed' "${scratch}/out"
     check "that refused run ran no host step" absent "${scratch}/host-step-ran"
 else

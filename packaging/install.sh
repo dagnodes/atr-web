@@ -16,7 +16,7 @@
 #   - gives TCP port 28626, the socket unit's ListenStream, the SELinux type nginx_upstream_port_t: nginx may connect
 #     to that type and an ATR agent session may not, where an unlabeled port in that range is unreserved_port_t,
 #     which ATR's localipc group opens to agent sessions. No Red Hat package defines the type, so the script first
-#     loads the module that declares it, packaging/selinux/nginx_upstream.cil, where the host has no module of that
+#     loads the module that declares it, selinux/policy/nginx_upstream.cil, where the host has no module of that
 #     name. Both are the first changes it makes: when either fails, the script stops before it installs a file
 #   - restores the SELinux label of every path it installs (restorecon -RF), since a copied file takes its directory's
 #     label and a file moved into place keeps the one it had
@@ -89,7 +89,7 @@ port_type() {
 # A host that already has a module of this name keeps it: it is the one loaded by hand on the first host, and its
 # content is this file's.
 if [[ -z "${root}" && "${label_port}" == yes ]]; then
-    readonly MODULE_FILE="${checkout}/packaging/selinux/${PORT_MODULE}.cil"
+    readonly MODULE_FILE="${checkout}/selinux/policy/${PORT_MODULE}.cil"
     if semodule -l | grep -qx -- "${PORT_MODULE}"; then
         printf 'install.sh: the SELinux module %s is already loaded\n' "${PORT_MODULE}"
     else
