@@ -1,19 +1,22 @@
 # SPDX-License-Identifier: MIT
-# ATR Web backend: serves the saved snapshots and the SPA on 127.0.0.1:8080 as the unprivileged atr-webui account.
+# ATR Web backend: serves the saved snapshots and the SPA as the unprivileged atr-webui account, on the socket
+# atr-webui.socket passes it.
 # It only reads /var/lib/atr-webui/snapshots; every other path is read-only or hidden. Configuration overrides go in
-# a drop-in as Environment= lines, such as Environment=Listen__Url=http://127.0.0.1:8081 (README.md).
+# a drop-in as Environment= lines (README.md); the address is the socket unit's ListenStream.
 #
-# The sandbox keeps what the backend does: read files, answer on one loopback port, log to the journal. It does not
-# start a process, write a file, or open an outbound connection, so the unit takes away every capability, kernel
-# interface, namespace and address outside loopback. tests/packaging/units.sh holds the unit to an exposure ceiling
-# under `systemd-analyze security`.
+# The sandbox keeps what the backend does: read files, answer on the passed socket, log to the journal. It does not
+# start a process, write a file, or open a connection, so the unit takes away every capability, kernel interface,
+# namespace and network: PrivateNetwork=yes leaves the service a loopback device of its own, and the passed socket,
+# opened by systemd in the host's namespace, is how a client reaches it. tests/packaging/units.sh holds the unit to
+# an exposure ceiling under `systemd-analyze security`.
 #
 # MemoryDenyWriteExecute is not set: the .NET JIT creates executable mappings at run time, which that filter refuses.
 # ProcSubset=pid is not set: the runtime reads /proc/meminfo for the GC's memory figures.
 [Unit]
 Description=ATR Web: read-only web view of ATR's reports
 Documentation=https://github.com/dagnodes/atr-webui
-After=network.target
+Requires=atr-webui.socket
+After=atr-webui.socket
 
 [Service]
 Type=exec
@@ -63,15 +66,13 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged
 SystemCallErrorNumber=EPERM
 
-# Network: the listener and its clients are on loopback. A Listen:Url outside loopback (Listen:AllowNonLoopback)
-# also needs IPAddressAllow= for its clients in the same drop-in.
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Network: the passed socket is already bound, so the service creates Unix sockets alone, as user lookups through
+# nss-systemd do.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
 IPAddressDeny=any
 IPAddressAllow=localhost
 
 # Resources: the backend reads each report file whole per request (docs/plan.md, backlog).
 MemoryMax=512M
 TasksMax=256
-
-[Install]
-WantedBy=multi-user.target

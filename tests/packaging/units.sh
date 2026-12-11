@@ -9,7 +9,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly PACKAGING="${here}/../../packaging"
-readonly UNITS=(atr-webui-snapshot.service atr-webui-snapshot.timer atr-webui.service)
+readonly UNITS=(atr-webui-snapshot.service atr-webui-snapshot.timer atr-webui.socket atr-webui.service)
 root="$(mktemp -d)"
 readonly root
 trap 'rm -rf -- "${root}"' EXIT
@@ -70,7 +70,7 @@ exposure_within() {
     systemd-analyze security --offline=yes --root="${root}" --threshold="$2" "$1" > /dev/null 2>&1
 }
 
-readonly WEB_CEILING=15 SNAPSHOT_CEILING=80
+readonly WEB_CEILING=8 SNAPSHOT_CEILING=80
 printf '[Service]\nExecStart=/usr/bin/dotnet\n' > "${root}/etc/systemd/system/unsandboxed.service"
 if exposure_within unsandboxed.service "${WEB_CEILING}"; then
     printf 'FAIL  control: an unsandboxed unit rated within the ceiling, so the ceiling checks mean nothing\n'

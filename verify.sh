@@ -50,14 +50,15 @@ gate_api() {
     npm run --prefix "${CLIENT}" --silent api
 }
 
-# ShellCheck over every tracked shell script, the systemd files through systemd's own tools, and a collector dry run
-# against stub ATR commands. Needs shellcheck and systemd-analyze; root is not required.
+# ShellCheck over every tracked shell script, the systemd files through systemd's own tools, a collector dry run against
+# stub ATR commands, and install.sh against a scratch root. Needs shellcheck and systemd-analyze; root is not required.
 gate_packaging() {
     local -a scripts
     mapfile -t scripts < <(git ls-files '*.sh')
     shellcheck "${scripts[@]}"
     tests/packaging/units.sh
     tests/packaging/collector.sh
+    tests/packaging/install.sh
 }
 
 gate_all() {

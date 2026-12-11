@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# install.sh: installs or updates ATR Web on an EL host from a checkout whose client and backend are built
+# (README.md). Run as root from the checkout:
+#
+#     sudo bash packaging/install.sh
+#
+# What it does:
+#
+#   - replaces /usr/local/lib/atr-webui with publish/, so a file a previous build shipped and this one does not is gone
+#   - installs the collector, the units, and the sysusers.d and tmpfiles.d files, then creates the atr-webui account
+#     and the snapshot directory from them
+#   - gives TCP port 28610, the socket unit's ListenStream, the SELinux type nginx_upstream_port_t: nginx may connect
+#     to that type and an ATR agent session may not, where an unlabeled port in that range is unreserved_port_t,
+#     which ATR's localipc group opens to agent sessions
+#   - restores the SELinux label of every path it installs (restorecon -RF), since a copied file takes its directory's
+#     label and a file moved into place keeps the one it had
+#   - reloads systemd
+#
+# Every step leaves a path in the state it names whether or not a previous run already did, so the script runs again
+# after every update of the checkout. It does not enable, start or restart a unit, and it ends with the steps that
+# remain for this host.
+#
+# --root DIR installs the files under DIR and skips the steps that act on the running host (sysusers, tmpfiles,
+# semanage, restorecon, systemctl), so tests/packaging/install.sh runs it without root. --publish DIR names the
+# backend's publish directory; the default is the checkout's publish/.
+set -euo pipefail
+umask 022
+
+checkout="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly checkout
+readonly PORT=28610 PORT_TYPE=nginx_upstream_port_t
+readonly UNITS=(atr-webui.socket atr-webui.service atr-webui-snapshot.service atr-webui-snapshot.timer)
+
+die() {
+    printf 'install.sh: %s\n' "$1" >&2
+    exit 1
+}
+
+root=""
+publish="${checkout}/publish"
+while (($# > 0)); do
+    case "$1" in
+        --root)
+            [[ $# -ge 2 && -n "$2" ]] || die "--root needs a directory"
+            root="$2"
+            shift 2
+            ;;
+        --publish)
+            [[ $# -ge 2 && -n "$2" ]] || die "--publish needs a directory"
+            publish="$2"
+            shift 2
+            ;;
+        *) die "unknown argument $1; usage: install.sh [--root DIR] [--publish DIR]" ;;
+    esac
+done
+readonly root publish
+
+if [[ -z "${root}" ]]; then
+    ((EUID == 0)) || die "run as root (sudo bash packaging/install.sh), or with --root DIR for a scratch install"
+    for tool in semanage restorecon systemd-sysusers systemd-tmpfiles systemctl; do
+        command -v "${tool}" > /dev/null || die "${tool} not found; nothing was changed"
+    done
+fi
+[[ -f "${publish}/ATR.WebUI.dll" ]] || die "${publish}/ATR.WebUI.dll not found; run dotnet publish first (README.md)"
+[[ -f "${publish}/wwwroot/index.html" ]] \
+    || die "${publish}/wwwroot/index.html not found; build the client before dotnet publish (README.md)"
+
+readonly APP="${root}/usr/local/lib/atr-webui"
+readonly LIBEXEC="${root}/usr/local/libexec/atr-webui"
+readonly UNIT_DIR="${root}/etc/systemd/system"
+
+# The application directory is rebuilt beside the installed one and swapped in, so a failed copy leaves the
+# previous build in place.
+install -d -m 0755 "${root}/usr/local/lib"
+staging="$(mktemp -d "${root}/usr/local/lib/.atr-webui.XXXXXX")"
+trap 'rm -rf -- "${staging}"' EXIT
+cp -R --no-preserve=all -- "${publish}/." "${staging}/"
+find "${staging}" -type d -exec chmod 0755 {} +
+find "${staging}" -type f -exec chmod 0644 {} +
+chmod 0755 "${staging}"
+rm -rf -- "${APP}"
+mv -T -- "${staging}" "${APP}"
+trap - EXIT
+
+install -D -m 0755 "${checkout}/packaging/atr-webui-snapshot.sh" "${LIBEXEC}/atr-webui-snapshot.sh"
+install -d -m 0755 "${UNIT_DIR}"
+for unit in "${UNITS[@]}"; do
+    install -m 0644 "${checkout}/packaging/${unit}" "${UNIT_DIR}/${unit}"
+done
+# EL10 does not ship /etc/sysusers.d, so install -D creates it.
+install -D -m 0644 "${checkout}/packaging/sysusers.d/atr-webui.conf" "${root}/etc/sysusers.d/atr-webui.conf"
+install -D -m 0644 "${checkout}/packaging/tmpfiles.d/atr-webui.conf" "${root}/etc/tmpfiles.d/atr-webui.conf"
+
+if [[ -n "${root}" ]]; then
+    printf 'install.sh: installed under %s; host steps skipped\n' "${root}"
+    exit 0
+fi
+
+systemd-sysusers /etc/sysusers.d/atr-webui.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/atr-webui.conf
+
+# port_type: the type a local customization gives the port, or nothing when the port has none.
+port_type() {
+    semanage port -l -C | awk -v port="${PORT}" '
+        $2 == "tcp" { for (i = 3; i <= NF; i++) { item = $i; sub(",", "", item); if (item == port) print $1 } }'
+}
+case "$(port_type)" in
+    "${PORT_TYPE}") printf 'install.sh: tcp/%s is already %s\n' "${PORT}" "${PORT_TYPE}" ;;
+    "") semanage port -a -t "${PORT_TYPE}" -p tcp "${PORT}" \
+        || semanage port -m -t "${PORT_TYPE}" -p tcp "${PORT}" ;;
+    *) semanage port -m -t "${PORT_TYPE}" -p tcp "${PORT}" ;;
+esac
+
+restorecon -RF -- "${APP}" "${LIBEXEC}" /etc/sysusers.d/atr-webui.conf /etc/tmpfiles.d/atr-webui.conf \
+    /var/lib/atr-webui
+for unit in "${UNITS[@]}"; do
+    restorecon -F -- "${UNIT_DIR}/${unit}"
+done
+systemctl daemon-reload
+
+printf '\nInstalled. Remaining steps:\n'
+# Before A7 the service started at boot on its own; the socket starts it now.
+if [[ -L /etc/systemd/system/multi-user.target.wants/atr-webui.service ]]; then
+    printf '  systemctl disable atr-webui.service\n'
+fi
+printf '  systemctl enable --now atr-webui.socket atr-webui-snapshot.timer\n'
+if systemctl is-active --quiet atr-webui.service; then
+    printf '  systemctl restart atr-webui.service      # loads this build\n'
+fi
+if [[ ! -e /var/lib/atr-webui/snapshots/current ]]; then
+    printf '  systemctl start atr-webui-snapshot.service  # the first snapshot\n'
+fi
+printf '  curl -s http://127.0.0.1:%s/up\n' "${PORT}"
