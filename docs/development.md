@@ -22,9 +22,14 @@ at `tests/packaging/units.sh: Permission denied`, and running its scripts throug
 inputs:
 
 - `tests/packaging/units.sh` copies `/usr/lib/systemd/system`, which `ai_tools_t` does not read, and
-  `systemd-analyze verify` checks that each `ExecStart` stub in its scratch root under `/tmp` is executable, which
-  `ai_tools_t` is not allowed there.
-- `tests/packaging/collector.sh` runs `packaging/atr-webui-snapshot.sh` and stub ATR commands from `/tmp`.
+  `systemd-analyze verify` checks that each `ExecStart` stub in its scratch root is executable. The gate puts the
+  scratch roots under `.scratch/` in the checkout, since `/tmp` is mounted `noexec` on the EL10 host; files there
+  carry `ai_tools_project_t`, which `ai_tools_t` does not execute.
+- `tests/packaging/collector.sh` runs `packaging/atr-webui-snapshot.sh` and stub ATR commands from the same scratch
+  directory.
+
+Run as the operator, the gate needs no root: without it `units.sh` checks the tmpfiles modes and prints `skip` for
+their owner.
 
 ShellCheck and `systemd-analyze security --offline=yes packaging/<unit>` run in an agent session.
 
@@ -33,7 +38,7 @@ ShellCheck and `systemd-analyze security --offline=yes packaging/<unit>` run in 
 `dotnet run --project ATR.WebUI` listens on `127.0.0.1:38610`, which `ATR.WebUI/Properties/launchSettings.json`
 sets, and `ng serve` forwards `/api` and `/up` there (`ATR.WebUI.Client/proxy.conf.json`). `ai_tools_t` binds
 ephemeral ports alone, from 32768: a bind to an unlabeled port under 32768, such as 28611, fails with
-`Permission denied`. The installed service's port, 28610, carries `nginx_upstream_port_t`, which `ai_tools_t` does
+`Permission denied`. The installed service's port, 28626, carries `nginx_upstream_port_t`, which `ai_tools_t` does
 not connect to, so an agent session does not reach the installed service either.
 
 ## Native code in `node_modules`
