@@ -29,24 +29,33 @@ npm ci --prefix ATR.WebUI.Client && npm run --prefix ATR.WebUI.Client build
 dotnet publish ATR.WebUI -c Release -o publish
 ```
 
+`publish/wwwroot/index.html` exists only when the client build ran before `dotnet publish`; without it the backend
+serves the API and no pages:
+
 ```bash
-install -d /usr/local/lib/atr-webui && cp -r publish/. /usr/local/lib/atr-webui/
-install -D -m 0755 packaging/atr-webui-snapshot.sh /usr/local/libexec/atr-webui/atr-webui-snapshot.sh
-install -m 0644 packaging/atr-webui.service packaging/atr-webui-snapshot.service packaging/atr-webui-snapshot.timer /etc/systemd/system/
-install -m 0644 packaging/sysusers.d/atr-webui.conf /etc/sysusers.d/
-install -m 0644 packaging/tmpfiles.d/atr-webui.conf /etc/tmpfiles.d/
+test -f publish/wwwroot/index.html
 ```
 
 ```bash
-systemd-sysusers && systemd-tmpfiles --create /etc/tmpfiles.d/atr-webui.conf
+sudo install -d /usr/local/lib/atr-webui && sudo cp -r publish/. /usr/local/lib/atr-webui/
+sudo install -D -m 0755 packaging/atr-webui-snapshot.sh /usr/local/libexec/atr-webui/atr-webui-snapshot.sh
+sudo install -m 0644 packaging/atr-webui.service packaging/atr-webui-snapshot.service packaging/atr-webui-snapshot.timer /etc/systemd/system/
+sudo install -D -m 0644 packaging/sysusers.d/atr-webui.conf /etc/sysusers.d/atr-webui.conf
+sudo install -D -m 0644 packaging/tmpfiles.d/atr-webui.conf /etc/tmpfiles.d/atr-webui.conf
+```
+
+EL10 does not ship `/etc/sysusers.d`, so `install -D` with the full file name creates it.
+
+```bash
+sudo systemd-sysusers && sudo systemd-tmpfiles --create /etc/tmpfiles.d/atr-webui.conf
 ```
 
 ```bash
-systemctl daemon-reload && systemctl enable --now atr-webui-snapshot.timer atr-webui.service
+sudo systemctl daemon-reload && sudo systemctl enable --now atr-webui-snapshot.timer atr-webui.service
 ```
 
 ```bash
-systemctl start atr-webui-snapshot.service
+sudo systemctl start atr-webui-snapshot.service
 ```
 
 The last command saves the first snapshot at once; the timer saves one every 15 minutes after that, into
