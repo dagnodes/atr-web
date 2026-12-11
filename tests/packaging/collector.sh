@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Dry run of packaging/atr-webui-snapshot.sh against stub ATR commands that print the `findings` fixture's streams and
 # exit 4, 5 and 1. Asserts the exit capture, the saved bytes, `meta` written last, the `current` swap, the group the
-# setgid root hands down, the prune's newest-three rule and grace, and a failed run leaving `current` alone. Runs
+# setgid snapshot root hands down, the prune's newest-three rule and grace, and a failed run leaving `current` alone. Runs
 # without root; the group check then needs a supplementary group, and prints `skip` without one.
 #
 #   tests/packaging/collector.sh
@@ -67,9 +67,14 @@ else
     done
 fi
 
-# make_root <dir>: the tmpfiles mode on a snapshot root, set before runs/ exists as on a host.
+# make_root <dir>: the tmpfiles mode on a snapshot root, set before runs/ exists as on a host. Where setfacl exists
+# the root also gets a default ACL that opens new files to everyone: under a default ACL a new file takes its mode
+# from the ACL and not from the umask, so the mode checks below hold only if the collector sets its modes itself.
 make_root() {
     mkdir "$1"
+    if command -v setfacl > /dev/null; then
+        setfacl -d -m u::rwx,g::rwx,o::rwx "$1"
+    fi
     chgrp "${group}" "$1"
     chmod 2750 "$1"
     mkdir "$1/runs"
@@ -98,8 +103,9 @@ ln -s "runs/${previous}" "${root}/current"
 export ATR_WEBUI_ROOT="${root}" ATR_WEBUI_ADMIN="${work}/bin/admin" ATR_WEBUI_CLI="${work}/bin/cli"
 export ATR_WEBUI_NOW="${now}"
 
+# The collector runs under an open umask, which its own umask and its chmod calls have to override.
 status=0
-"${COLLECTOR}" || status=$?
+(umask 000 && "${COLLECTOR}") || status=$?
 check "the collector exits 0 when reports exit 4, 5 and 1" test "${status}" -eq 0
 
 current="$(readlink "${root}/current")"
@@ -128,12 +134,14 @@ AI_TOOLS_VERSION=ai-tools-admin 9.9.9
 COLLECTOR_VERSION=1
 $' "${run}/meta"
 
+check "runs/ is 2750" test "$(stat -c '%a' "${root}/runs")" = 2750
 check "a run directory is 2750" test "$(stat -c '%a' "${run}")" = 2750
-check "a saved file is 0640" test "$(stat -c '%a' "${run}/layout.stdout")" = 640
+# Every file of the run, meta included: none is left at the mode the umask or the default ACL would give.
+check "every saved file is 0640" test -z "$(find "${run}" -type f ! -perm 0640 -print -quit)"
 if [[ "${group}" == "${primary}" ]]; then
-    printf 'skip  a run and its files keep the root group (the caller has no group besides %s)\n' "${primary}"
+    printf 'skip  a run and its files take the group of the snapshot root (the caller has no group besides %s)\n' "${primary}"
 else
-    check "a run and its files keep the root group" \
+    check "a run and its files take the group of the snapshot root" \
         test "$(stat -c '%G' "${run}") $(stat -c '%G' "${run}/layout.stdout")" = "${group} ${group}"
 fi
 

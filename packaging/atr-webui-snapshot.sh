@@ -28,10 +28,23 @@ readonly KEEP_SECONDS=3600
 
 utc_now() { date -u +"$1"; }
 
+# Modes are set, not left to the umask: under a default ACL on the snapshot root a new file takes its mode from the
+# ACL and the umask is not applied. The umask above still holds a file between its creation and its chmod.
+readonly DIR_MODE=2750 FILE_MODE=0640
+
+# new_file <path>: an empty file of FILE_MODE, which a later redirection into it keeps.
+new_file() {
+    : > "$1"
+    chmod "${FILE_MODE}" -- "$1"
+}
+
 # collect <run> <report> <argv...>: run the command and save .cmd, .stdout, .stderr and .exit.
 collect() {
-    local run="$1" report="$2" status=0
+    local run="$1" report="$2" status=0 suffix
     shift 2
+    for suffix in cmd stdout stderr exit; do
+        new_file "${run}/${report}.${suffix}"
+    done
     printf '%s\n' "$*" > "${run}/${report}.cmd"
     "$@" < /dev/null > "${run}/${report}.stdout" 2> "${run}/${report}.stderr" || status=$?
     printf '%s\n' "${status}" > "${run}/${report}.exit"
@@ -72,9 +85,11 @@ main() {
     id="$(utc_now '%Y%m%dT%H%M%SZ')"
     started="$(utc_now '%Y-%m-%dT%H:%M:%SZ')"
     mkdir -p "${ROOT}/runs"
+    chmod "${DIR_MODE}" -- "${ROOT}/runs"
     run="${ROOT}/runs/${id}"
     # No -p: a second run in the same second fails here instead of writing into the first.
     mkdir "${run}"
+    chmod "${DIR_MODE}" -- "${run}"
 
     collect "${run}" layout "${ADMIN}" system layout --check --all --format tsv
     collect "${run}" post-upgrade "${ADMIN}" system post-upgrade --check --all --format tsv
@@ -82,6 +97,7 @@ main() {
     collect "${run}" status "${ADMIN}" status
     collect "${run}" audit "${CLI}" audit
 
+    new_file "${run}/.meta.tmp"
     printf 'STARTED_AT=%s\nFINISHED_AT=%s\nAI_TOOLS_VERSION=%s\nCOLLECTOR_VERSION=%s\n' \
         "${started}" "$(utc_now '%Y-%m-%dT%H:%M:%SZ')" "$(version_line)" "${COLLECTOR_VERSION}" > "${run}/.meta.tmp"
     mv -f -- "${run}/.meta.tmp" "${run}/meta"

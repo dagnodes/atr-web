@@ -7,6 +7,8 @@
 #
 # What it does:
 #
+#   - sets the mode of every path it installs, and as root its owner, so the host's umask, a setgid parent or
+#     a default ACL does not decide them
 #   - replaces /usr/local/lib/atr-webui with publish/ in one atomic swap, so a file a previous build shipped and this
 #     one does not is gone, and the path never lacks a build
 #   - installs the collector, the units, and the sysusers.d and tmpfiles.d files, then creates the atr-webui account
@@ -26,6 +28,7 @@
 # semanage, restorecon, systemctl), so tests/packaging/install.sh runs it without root. --publish DIR names the
 # backend's publish directory; the default is the checkout's publish/.
 set -euo pipefail
+# The script's own umask, whatever the host or the invoking shell sets; the modes that matter are set explicitly below.
 umask 022
 
 checkout="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -71,17 +74,46 @@ readonly APP="${root}/usr/local/lib/atr-webui"
 readonly LIBEXEC="${root}/usr/local/libexec/atr-webui"
 readonly UNIT_DIR="${root}/etc/systemd/system"
 
+# Every mode and owner below is set, not inherited: the host's umask, a setgid parent directory, a default ACL or the
+# group of the invoking shell does not decide what an installed path allows. A scratch install (--root) runs without
+# root and keeps the caller as owner.
+owner=()
+if ((EUID == 0)); then
+    owner=(-o root -g root)
+fi
+readonly owner
+
+# own_dir <dir>: a directory of this install, 0755 after every run. The five-digit mode clears a set-group-ID bit
+# the directory took from its parent, which `install -m 0755` and `chmod 0755` leave set.
+own_dir() {
+    install -d "${owner[@]}" -m 0755 -- "$1"
+    chmod 00755 -- "$1"
+}
+
+# host_dir <dir>: a directory the host owns. It is created like own_dir when it is missing, and left as the host
+# has it otherwise.
+host_dir() {
+    [[ -d "$1" ]] || own_dir "$1"
+}
+
+# install_file <mode> <source> <destination>
+install_file() {
+    install "${owner[@]}" -m "$1" -- "$2" "$3"
+}
+
 # The application directory is rebuilt beside the installed one and swapped in, so a failed copy leaves the
 # previous build in place. `mv --exchange` swaps the two names in one rename (renameat2 RENAME_EXCHANGE), so the
 # path always holds a whole build: a running service that loads an assembly during the update finds the old build or
 # the new one, never a missing directory. The staging name then holds the old build, which the trap removes.
-install -d -m 0755 "${root}/usr/local/lib"
+host_dir "${root}/usr/local/lib"
 staging="$(mktemp -d "${root}/usr/local/lib/.atr-webui.XXXXXX")"
 trap 'rm -rf -- "${staging}"' EXIT
 cp -R --no-preserve=all -- "${publish}/." "${staging}/"
-find "${staging}" -type d -exec chmod 0755 {} +
+find "${staging}" -type d -exec chmod 00755 {} +
 find "${staging}" -type f -exec chmod 0644 {} +
-chmod 0755 "${staging}"
+if ((EUID == 0)); then
+    chown -R root:root -- "${staging}"
+fi
 if [[ -d "${APP}" ]]; then
     mv --exchange -T -- "${staging}" "${APP}"
 else
@@ -90,14 +122,18 @@ fi
 rm -rf -- "${staging}"
 trap - EXIT
 
-install -D -m 0755 "${checkout}/packaging/atr-webui-snapshot.sh" "${LIBEXEC}/atr-webui-snapshot.sh"
-install -d -m 0755 "${UNIT_DIR}"
+host_dir "${root}/usr/local/libexec"
+own_dir "${LIBEXEC}"
+install_file 0755 "${checkout}/packaging/atr-webui-snapshot.sh" "${LIBEXEC}/atr-webui-snapshot.sh"
+host_dir "${UNIT_DIR}"
 for unit in "${UNITS[@]}"; do
-    install -m 0644 "${checkout}/packaging/${unit}" "${UNIT_DIR}/${unit}"
+    install_file 0644 "${checkout}/packaging/${unit}" "${UNIT_DIR}/${unit}"
 done
-# EL10 does not ship /etc/sysusers.d, so install -D creates it.
-install -D -m 0644 "${checkout}/packaging/sysusers.d/atr-webui.conf" "${root}/etc/sysusers.d/atr-webui.conf"
-install -D -m 0644 "${checkout}/packaging/tmpfiles.d/atr-webui.conf" "${root}/etc/tmpfiles.d/atr-webui.conf"
+# EL10 does not ship /etc/sysusers.d, so it is created here.
+host_dir "${root}/etc/sysusers.d"
+host_dir "${root}/etc/tmpfiles.d"
+install_file 0644 "${checkout}/packaging/sysusers.d/atr-webui.conf" "${root}/etc/sysusers.d/atr-webui.conf"
+install_file 0644 "${checkout}/packaging/tmpfiles.d/atr-webui.conf" "${root}/etc/tmpfiles.d/atr-webui.conf"
 
 if [[ -n "${root}" ]]; then
     printf 'install.sh: installed under %s; host steps skipped\n' "${root}"
