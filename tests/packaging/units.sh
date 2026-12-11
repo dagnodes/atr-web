@@ -112,7 +112,7 @@ else
     systemd-tmpfiles --root="${root}" --create "${TMPFILES}"
     check "/var/lib/atr-webui is 0750" test "$(stat -c '%a' "${root}/var/lib/atr-webui")" = "750"
     check "/var/lib/atr-webui/snapshots is 2750" test "$(stat -c '%a' "${root}/var/lib/atr-webui/snapshots")" = "2750"
-    printf 'skip  the owner root:atr-webui of both directories: needs root\n'
+    printf 'skip  owner check (root:atr-webui) of the scratch directories: expected without root; sudo ./verify.sh packaging runs it\n'
 fi
 
 if ((failures > 0)); then
