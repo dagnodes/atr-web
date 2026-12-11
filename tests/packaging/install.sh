@@ -86,12 +86,20 @@ check "a second run removes a file the build no longer ships" absent "${app}/Ret
 check "a second run leaves no staging directory" \
     test -z "$(find "${root}/usr/local/lib" -maxdepth 1 -name '.atr-webui.*' -print -quit)"
 
-# A host whose policy does not define the port type: semanage refuses it, and install.sh has to stop before it
-# installs a file or runs a host step. A user namespace gives the script the root it asks for and no way to write the
-# real host; as real root the check is skipped, since a stub that failed to take effect would install for real.
+# The two steps that depend on the host's policy, the module and the port label, against stubs: each has to stop
+# install.sh before it installs a file or runs another host step. A user namespace gives the script the root it asks
+# for and no way to write the real host; as real root the checks are skipped, since a stub that failed to take effect
+# would install for real.
 if ((EUID != 0)) && unshare -r true 2> /dev/null; then
     stubs="${scratch}/stubs"
     mkdir "${stubs}"
+    # semodule -l lists what ${scratch}/modules holds; semodule -i records the call and fails when told to.
+    cat > "${stubs}/semodule" <<STUB
+#!/usr/bin/env bash
+if [[ "\$1" == -l ]]; then cat "${scratch}/modules"; exit 0; fi
+printf '%s\\n' "\$*" >> "${scratch}/semodule-calls"
+[[ ! -e "${scratch}/semodule-fails" ]]
+STUB
     cat > "${stubs}/semanage" <<'STUB'
 #!/usr/bin/env bash
 [[ "$*" == "port -l -C" ]] && exit 0
@@ -102,14 +110,27 @@ STUB
         printf '#!/usr/bin/env bash\n: > "%s/host-step-ran"\n' "${scratch}" > "${stubs}/${tool}"
     done
     chmod 755 "${stubs}"/*
-    refused="$(PATH="${stubs}:${PATH}" unshare -r bash "${INSTALL}" --publish "${publish}" 2>&1)" && refused_status=0 \
-        || refused_status=$?
-    check "a host without the port type is refused" test "${refused_status}" -ne 0
-    check "the refusal says that nothing was installed" grep -q 'nothing was installed' <<< "${refused}"
-    check "the refusal names --no-port-label" grep -q -- '--no-port-label' <<< "${refused}"
+    # host_run: install.sh as the namespace's root with the stubs first on PATH; its output goes to ${scratch}/out.
+    host_run() {
+        PATH="${stubs}:${PATH}" unshare -r bash "${INSTALL}" --publish "${publish}" > "${scratch}/out" 2>&1
+    }
+
+    printf 'nginx_upstream\n' > "${scratch}/modules"
+    check "a port label semanage refuses stops install.sh" fails host_run
+    check "the refusal says that no file was installed" grep -q 'no file was installed' "${scratch}/out"
+    check "the refusal names --no-port-label" grep -q -- '--no-port-label' "${scratch}/out"
+    check "a module that is already loaded is not loaded again" absent "${scratch}/semodule-calls"
     check "the refused run ran no host step" absent "${scratch}/host-step-ran"
+
+    : > "${scratch}/modules"
+    : > "${scratch}/semodule-fails"
+    check "a module that does not load stops install.sh" fails host_run
+    check "the missing module is loaded from packaging/selinux" \
+        grep -q -- '-i .*/packaging/selinux/nginx_upstream.cil' "${scratch}/semodule-calls"
+    check "that refusal says that nothing was installed" grep -q 'nothing was installed' "${scratch}/out"
+    check "that refused run ran no host step" absent "${scratch}/host-step-ran"
 else
-    printf 'skip  a host without the port type is refused: needs a user namespace and a non-root caller\n'
+    printf 'skip  the module and port-label refusals: need a user namespace and a non-root caller\n'
 fi
 check "--no-port-label is accepted" bash "${INSTALL}" --root "${scratch}/unlabelled" --publish "${publish}" --no-port-label
 

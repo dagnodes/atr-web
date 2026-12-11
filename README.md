@@ -38,7 +38,8 @@ sudo bash packaging/install.sh
 `install.sh` stops before it changes the host when `publish/wwwroot/index.html` is missing, which happens when
 the client build did not run before `dotnet publish`. It installs the backend in `/usr/local/lib/atr-webui`,
 the collector, the units, and the `sysusers.d` and `tmpfiles.d` files; creates the `atr-webui` account and
-the snapshot directory; gives TCP port 28626 the SELinux type `nginx_upstream_port_t`; restores the SELinux label of
+the snapshot directory; loads the SELinux module `nginx_upstream` where the host lacks it and gives TCP port 28626
+its type, `nginx_upstream_port_t`; restores the SELinux label of
 every path it installs; and reloads systemd. It runs again after every update and does not start a unit: it ends with
 the steps that remain, which on a first install are:
 
@@ -53,6 +54,22 @@ the first one at once. The snapshot directory carries the setgid bit, so the fil
 writes there are readable by root and the `atr-webui` group alone. systemd starts the backend on the first connection
 to `127.0.0.1:28626` and passes it the open socket; the backend runs with `PrivateNetwork=yes` and does not open
 a connection of its own.
+
+### The port's SELinux type
+
+`nginx_upstream_port_t` is not part of Red Hat's policy: the module `packaging/selinux/nginx_upstream.cil` declares
+it, with one rule, that nginx (`httpd_t`) may connect. `install.sh` loads the module before anything else when
+`semodule -l` does not list `nginx_upstream`, and then labels the port. A host that already has the module, loaded
+for another service that labels its port with the type, keeps it. The file's header states what each of its five
+statements gives.
+
+```bash
+sudo semodule -l | grep -x nginx_upstream     # the module is loaded
+sudo semanage port -l -C | grep -w 28626      # the port carries the type
+```
+
+`sudo bash packaging/install.sh --no-port-label` installs without the module and the label. The port then keeps the
+type the host gives it, `unreserved_port_t` when it has none, which an ATR agent session may connect to.
 
 The backend has no authentication, so a local process that may connect to port 28626 reads the reports, stderr and
 subjects included. For an ATR agent session the port's SELinux type decides: `ai_tools_t` may connect to

@@ -1,0 +1,28 @@
+; SPDX-License-Identifier: MIT
+; nginx_upstream: declares the port type nginx_upstream_port_t, for a loopback port that a local service listens on
+; and that nginx alone, among the confined programs, is meant to reach.
+;
+; No Red Hat policy package defines this type. This is the module loaded by hand on an operator's host, extracted there
+; with `semodule --cil -E nginx_upstream` on 2026-12-12 and kept under the same name, so a host that has it and a host
+; that gets it from packaging/install.sh hold one module. Other services on the same hosts label their ports with the
+; type as well (a container registry, an LLM proxy), and each needs this module loaded first.
+;
+;   semodule -i nginx_upstream.cil        load, as root
+;   semodule -l | grep -x nginx_upstream  is it loaded?
+;   semodule -r nginx_upstream            remove, after no port carries the type (semanage port -l -C)
+;
+; What each statement gives:
+;   type, roletype          the type, usable on an object
+;   port_type               semanage accepts it as a port type, and rules written for every port cover it
+;   unreserved_port_type    rules written for every port above 1023 cover it, as they did while the port was
+;                           unlabeled, so the program that bound the port before still binds it
+;   allow httpd_t           nginx, which runs as httpd_t, may connect
+;
+; Who does not connect: a confined domain whose rule names port types instead of the attribute. ATR's agent domain
+; ai_tools_t is one: it connects to port_t, unreserved_port_t and ephemeral_port_t (corenet_tcp_connect_generic_port),
+; and nginx_upstream_port_t is none of the three.
+(type nginx_upstream_port_t)
+(roletype object_r nginx_upstream_port_t)
+(typeattributeset port_type (nginx_upstream_port_t))
+(typeattributeset unreserved_port_type (nginx_upstream_port_t))
+(allow httpd_t nginx_upstream_port_t (tcp_socket (name_connect)))

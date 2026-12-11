@@ -15,8 +15,9 @@
 #     and the snapshot directory from them
 #   - gives TCP port 28626, the socket unit's ListenStream, the SELinux type nginx_upstream_port_t: nginx may connect
 #     to that type and an ATR agent session may not, where an unlabeled port in that range is unreserved_port_t,
-#     which ATR's localipc group opens to agent sessions. This is the first change it makes: a host whose policy
-#     has no such type stops the script before it installs a file
+#     which ATR's localipc group opens to agent sessions. No Red Hat package defines the type, so the script first
+#     loads the module that declares it, packaging/selinux/nginx_upstream.cil, where the host has no module of that
+#     name. Both are the first changes it makes: when either fails, the script stops before it installs a file
 #   - restores the SELinux label of every path it installs (restorecon -RF), since a copied file takes its directory's
 #     label and a file moved into place keeps the one it had
 #   - reloads systemd
@@ -28,14 +29,14 @@
 # --root DIR installs the files under DIR and skips the steps that act on the running host (sysusers, tmpfiles,
 # semanage, restorecon, systemctl), so tests/packaging/install.sh runs it without root. --publish DIR names the
 # backend's publish directory; the default is the checkout's publish/. --no-port-label leaves the port's SELinux
-# type as the host has it, for a host whose policy does not define nginx_upstream_port_t.
+# type as the host has it and loads no module.
 set -euo pipefail
 # The script's own umask, whatever the host or the invoking shell sets; the modes that matter are set explicitly below.
 umask 022
 
 checkout="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly checkout
-readonly PORT=28626 PORT_TYPE=nginx_upstream_port_t
+readonly PORT=28626 PORT_TYPE=nginx_upstream_port_t PORT_MODULE=nginx_upstream
 readonly UNITS=(atr-webui.socket atr-webui.service atr-webui-snapshot.service atr-webui-snapshot.timer)
 
 die() {
@@ -69,7 +70,7 @@ readonly root publish label_port
 
 if [[ -z "${root}" ]]; then
     ((EUID == 0)) || die "run as root (sudo bash packaging/install.sh), or with --root DIR for a scratch install"
-    for tool in semanage restorecon systemd-sysusers systemd-tmpfiles systemctl; do
+    for tool in semanage semodule restorecon systemd-sysusers systemd-tmpfiles systemctl; do
         command -v "${tool}" > /dev/null || die "${tool} not found; nothing was changed"
     done
 fi
@@ -83,18 +84,30 @@ port_type() {
         $2 == "tcp" { for (i = 3; i <= NF; i++) { item = $i; sub(",", "", item); if (item == port) print $1 } }'
 }
 
-# The port label comes before every other change, since it is the step that depends on the host's policy: semanage
-# refuses a type the policy does not define, and the script then stops with nothing installed.
+# The module and the port label come before every other change, since they are the steps that depend on the host's
+# policy: semanage refuses a type the policy does not define, and the script then stops with no file installed.
+# A host that already has a module of this name keeps it: it is the one loaded by hand on the first host, and its
+# content is this file's.
 if [[ -z "${root}" && "${label_port}" == yes ]]; then
+    readonly MODULE_FILE="${checkout}/packaging/selinux/${PORT_MODULE}.cil"
+    if semodule -l | grep -qx -- "${PORT_MODULE}"; then
+        printf 'install.sh: the SELinux module %s is already loaded\n' "${PORT_MODULE}"
+    else
+        [[ -f "${MODULE_FILE}" ]] || die "${MODULE_FILE} not found; nothing was changed"
+        printf 'install.sh: loading the SELinux module %s, which declares %s\n' "${PORT_MODULE}" "${PORT_TYPE}"
+        semodule -i "${MODULE_FILE}" \
+            || die "the SELinux module ${PORT_MODULE} could not be loaded from ${MODULE_FILE}; nothing was installed.
+  Run install.sh with --no-port-label to install without the module and the port label."
+    fi
     case "$(port_type)" in
         "${PORT_TYPE}") printf 'install.sh: tcp/%s is already %s\n' "${PORT}" "${PORT_TYPE}" ;;
         *)
             semanage port -a -t "${PORT_TYPE}" -p tcp "${PORT}" 2> /dev/null \
                 || semanage port -m -t "${PORT_TYPE}" -p tcp "${PORT}" \
-                || die "tcp/${PORT} could not be given the SELinux type ${PORT_TYPE}; nothing was installed.
-  When semanage reports the type as invalid, this host's policy does not define it. Either load the policy module
-  that defines ${PORT_TYPE} and run install.sh again, or run it with --no-port-label: the port then keeps the type
-  the host gives it (unreserved_port_t when unlabeled), which ATR's localipc group lets an agent session connect to."
+                || die "tcp/${PORT} could not be given the SELinux type ${PORT_TYPE}; no file was installed.
+  The module ${PORT_MODULE} is loaded and stays; semodule -r ${PORT_MODULE} removes it. Run install.sh with
+  --no-port-label to install without the label: the port then keeps the type the host gives it (unreserved_port_t
+  when unlabeled), which ATR's localipc group lets an agent session connect to."
             ;;
     esac
 fi
