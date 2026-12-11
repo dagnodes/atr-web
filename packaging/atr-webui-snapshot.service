@@ -6,6 +6,11 @@
 # A oneshot unit has no start timeout by default, and the timer does not start a unit that is still active, so a hung
 # report command would stop every later run. TimeoutStartSec stops the run instead: it fails without `meta`, and
 # `current` stays on the previous run.
+#
+# The sandbox is narrower than atr-webui.service's because the report commands are ATR's: they switch users with sudo
+# and runuser, transition into rpm's and semodule's SELinux domains, and the entrypoint check fetches a release
+# manifest with curl. NoNewPrivileges, a capability bounding set, a system-call filter or an address restriction would
+# turn one of those into a report that fails, so the unit sets only protections those commands do not use.
 [Unit]
 Description=ATR Web: save a snapshot of ATR's reports
 Documentation=https://github.com/dagnodes/atr-webui
@@ -19,3 +24,12 @@ UMask=0027
 ProtectSystem=full
 PrivateTmp=yes
 ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+LimitCORE=0

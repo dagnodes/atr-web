@@ -64,6 +64,24 @@ else
 fi
 check "systemd-analyze verify accepts ${UNITS[*]}" verify_clean "${UNITS[@]}"
 
+# exposure_within <unit> <ceiling>: `systemd-analyze security` rates the unit at or below the ceiling, on its 0-100
+# scale (exposure 1.2 is 12). A unit change that drops a sandboxing setting raises the rating past its ceiling.
+exposure_within() {
+    systemd-analyze security --offline=yes --root="${root}" --threshold="$2" "$1" > /dev/null 2>&1
+}
+
+readonly WEB_CEILING=15 SNAPSHOT_CEILING=80
+printf '[Service]\nExecStart=/usr/bin/dotnet\n' > "${root}/etc/systemd/system/unsandboxed.service"
+if exposure_within unsandboxed.service "${WEB_CEILING}"; then
+    printf 'FAIL  control: an unsandboxed unit rated within the ceiling, so the ceiling checks mean nothing\n'
+    failures=$((failures + 1))
+else
+    printf 'ok    control: an unsandboxed unit rates above the ceiling\n'
+fi
+check "atr-webui.service exposure is at most ${WEB_CEILING}" exposure_within atr-webui.service "${WEB_CEILING}"
+check "atr-webui-snapshot.service exposure is at most ${SNAPSHOT_CEILING}" \
+    exposure_within atr-webui-snapshot.service "${SNAPSHOT_CEILING}"
+
 cp "${PACKAGING}/sysusers.d/atr-webui.conf" "${root}/etc/sysusers.d/"
 check "systemd-sysusers creates the atr-webui account" sysusers_creates_account
 
