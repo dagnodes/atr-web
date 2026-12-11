@@ -28,13 +28,16 @@ check() {
 
 mkdir -p "${root}/etc/systemd/system" "${root}/usr/lib/systemd" "${root}/etc/sysusers.d" "${root}/etc/tmpfiles.d"
 cp -a /usr/lib/systemd/system "${root}/usr/lib/systemd/"
-# A unit installed as an absolute symbolic link (EL's dracut units) points nowhere inside the scratch root, and verify
-# reports each one it cannot open. Its target file is copied to the same path in the root.
-while IFS= read -r -d '' target; do
-    if [[ -f "${target}" && ! -e "${root}${target}" ]]; then
-        install -D -m 644 "${target}" "${root}${target}"
+# EL's dracut units are symbolic links into /usr/lib/dracut, which the scratch root does not hold, so verify reports
+# each one it cannot open. A link whose host target is a regular file outside the unit directory becomes a copy of
+# that file, whether the link is absolute or relative. Aliases within the directory and masks (/dev/null) stay links.
+readonly HOST_UNITS=/usr/lib/systemd/system
+while IFS= read -r -d '' link; do
+    target="$(realpath -e -- "${HOST_UNITS}/${link##*/}" 2> /dev/null)" || continue
+    if [[ -f "${target}" && "${target}" != "${HOST_UNITS}/"* ]]; then
+        cp --remove-destination -- "${target}" "${link}"
     fi
-done < <(find "${root}/usr/lib/systemd/system" -type l -lname '/*' -printf '%l\0')
+done < <(find "${root}${HOST_UNITS}" -maxdepth 1 -type l -print0)
 for unit in "${UNITS[@]}"; do
     cp "${PACKAGING}/${unit}" "${root}/etc/systemd/system/"
 done
