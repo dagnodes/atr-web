@@ -75,7 +75,7 @@ as `Environment=` lines. The address the installed service answers on is the soc
 |---|---|---|
 | `Listen:Url` | `http://127.0.0.1:28626` | `http://` with `localhost` or an IP literal and a port; the service does not start on another form |
 | `Listen:AllowNonLoopback` | `false` | accept an address outside loopback for `Listen:Url`; the API has no authentication |
-| `AllowedHosts` | `localhost;127.0.0.1;[::1]` | the `Host` names a request may carry; a listener on another address needs its name here, and another name is a 400 |
+| `AllowedHosts` | `localhost;127.0.0.1;[::1];atr.localhost` | the `Host` names a request may carry (`atr.localhost` needs `127.0.0.1 atr.localhost` in `/etc/hosts`); a listener on another address needs its name here, and another name is a 400 |
 | `Snapshots:Root` | `/var/lib/atr-webui/snapshots` | the directory that holds `current` and `runs/` |
 | `Snapshots:StaleAfter` | `00:45:00` | a report whose run started longer ago than this shows as stale |
 | `Serilog:MinimumLevel:Default` | `Information` | log level; the log goes to the journal as compact JSON |

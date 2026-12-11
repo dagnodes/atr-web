@@ -100,10 +100,13 @@ public sealed class ListenTests
     }
 
     /// <summary>Host filtering reads <c>AllowedHosts</c> from the shipped appsettings.json: every loopback name the
-    /// listen guard accepts by default passes, and another name is refused before routing.</summary>
+    /// listen guard accepts by default passes, as does <c>atr.localhost</c>, the browser's name for the service, and
+    /// another name is refused before routing.</summary>
     [TestCase("localhost:8080", HttpStatusCode.OK)]
     [TestCase("127.0.0.1:8080", HttpStatusCode.OK)]
     [TestCase("[::1]:8080", HttpStatusCode.OK)]
+    [TestCase("atr.localhost:28626", HttpStatusCode.OK)]
+    [TestCase("atr.localhost.example:28626", HttpStatusCode.BadRequest)]
     [TestCase("attacker.example:8080", HttpStatusCode.BadRequest)]
     public async Task HostFilteringAcceptsTheLoopbackNames(string host, HttpStatusCode status)
     {

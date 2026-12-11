@@ -7,7 +7,8 @@
 #
 # What it does:
 #
-#   - replaces /usr/local/lib/atr-webui with publish/, so a file a previous build shipped and this one does not is gone
+#   - replaces /usr/local/lib/atr-webui with publish/ in one atomic swap, so a file a previous build shipped and this
+#     one does not is gone, and the path never lacks a build
 #   - installs the collector, the units, and the sysusers.d and tmpfiles.d files, then creates the atr-webui account
 #     and the snapshot directory from them
 #   - gives TCP port 28626, the socket unit's ListenStream, the SELinux type nginx_upstream_port_t: nginx may connect
@@ -71,7 +72,9 @@ readonly LIBEXEC="${root}/usr/local/libexec/atr-webui"
 readonly UNIT_DIR="${root}/etc/systemd/system"
 
 # The application directory is rebuilt beside the installed one and swapped in, so a failed copy leaves the
-# previous build in place.
+# previous build in place. `mv --exchange` swaps the two names in one rename (renameat2 RENAME_EXCHANGE), so the
+# path always holds a whole build: a running service that loads an assembly during the update finds the old build or
+# the new one, never a missing directory. The staging name then holds the old build, which the trap removes.
 install -d -m 0755 "${root}/usr/local/lib"
 staging="$(mktemp -d "${root}/usr/local/lib/.atr-webui.XXXXXX")"
 trap 'rm -rf -- "${staging}"' EXIT
@@ -79,8 +82,12 @@ cp -R --no-preserve=all -- "${publish}/." "${staging}/"
 find "${staging}" -type d -exec chmod 0755 {} +
 find "${staging}" -type f -exec chmod 0644 {} +
 chmod 0755 "${staging}"
-rm -rf -- "${APP}"
-mv -T -- "${staging}" "${APP}"
+if [[ -d "${APP}" ]]; then
+    mv --exchange -T -- "${staging}" "${APP}"
+else
+    mv -T -- "${staging}" "${APP}"
+fi
+rm -rf -- "${staging}"
 trap - EXIT
 
 install -D -m 0755 "${checkout}/packaging/atr-webui-snapshot.sh" "${LIBEXEC}/atr-webui-snapshot.sh"
@@ -131,4 +138,9 @@ fi
 if [[ ! -e /var/lib/atr-webui/snapshots/current ]]; then
     printf '  systemctl start atr-webui-snapshot.service  # the first snapshot\n'
 fi
-printf '  curl -s http://127.0.0.1:%s/up\n' "${PORT}"
+printf '\nThen check the host run:\n'
+printf '  curl -s http://atr.localhost:%s/up          # needs "127.0.0.1 atr.localhost" in /etc/hosts\n' "${PORT}"
+printf '  systemd-analyze security atr-webui.service    # the exposure rating, about 0.5\n'
+printf '  journalctl -b -p warning -u atr-webui.socket -u atr-webui.service -u atr-webui-snapshot.service\n'
+printf '                                                 # nothing at warning or above, no EPERM\n'
+printf '  ausearch -m AVC -ts recent                     # no denial for atr-webui or dotnet\n'
