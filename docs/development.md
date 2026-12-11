@@ -85,6 +85,30 @@ With the label in place, `ng build` and `ng test` pass.
 `node_modules` to `ai_tools_project_build_t`, as `ai_tools_dotnet.te` declares for `bin`, and a manifest entry so
 `relabel.lib.sh` labels an existing `node_modules` in a claimed project.
 
+## The operator and the agent build one tree
+
+Both accounts write the same `bin/` and `obj/`, and a build by one fails on the files the other left:
+
+```
+error MSB3374: The last access/last write time on file "obj/Debug/net10.0/ATR.WebUI.MvcApplicationPartsAssemblyInfo.cache" cannot be set. Access to the path '…' is denied.
+```
+
+The file is group-writable, and POSIX still lets only a file's owner set an arbitrary timestamp, which MSBuild's
+`Touch` does. The account that builds after the other one first deletes the files and keeps the directories, since
+a directory named `bin` or `obj` carries the build label an agent session needs:
+
+```bash
+find ATR.WebUI*/bin ATR.WebUI*/obj -type f -delete
+dotnet restore ATR.WebUI.slnx
+```
+
+The restore is part of the switch: `obj/` records the path of the NuGet cache of the account that restored last,
+and each account has its own. The two accounts do not build at the same time. `libs-ndf`'s
+`.claude/rules/shared-tree.rule.md` has the other symptoms of a shared tree (`CS0006`, `NETSDK1064`, `MSB3021`).
+
+`ng build` writes `ATR.WebUI/wwwroot`, which `dotnet publish` copies, so a client build by either account serves the
+other's publish.
+
 ## Compiler error CS1504 on an `.editorconfig` in a parent directory
 
 Without the setting in `Directory.Build.props`, `dotnet build ATR.WebUI.slnx` fails in every project with:
