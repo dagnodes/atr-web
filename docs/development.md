@@ -1,0 +1,99 @@
+# Developing inside the ATR sandbox
+
+An agent session runs as the `ai-tools` service account in the `ai_tools_t` SELinux domain. Inside a project, that
+domain runs a program or loads a native library from a file labelled `ai_tools_project_build_t`, while ATR's
+`buildexec` group is loaded, and from no other project file. These commands build this repository in that domain:
+
+```bash
+npm ci --prefix ATR.WebUI.Client --no-audit --no-fund
+sudo chcon -R -t ai_tools_project_build_t ATR.WebUI.Client/node_modules
+bash verify.sh build
+```
+
+The operator runs the `chcon` line; the agent session runs the other lines.
+
+## Gates run through `bash`
+
+`./verify.sh` fails with `Permission denied`, because `verify.sh` carries the project label `ai_tools_project_t` and
+the domain does not execute it. `bash verify.sh <gate>` runs every gate except `packaging`.
+
+**Open:** `bash verify.sh packaging` exits 126 at `tests/packaging/units.sh: Permission denied`, because
+`gate_packaging` calls `tests/packaging/units.sh` and `tests/packaging/collector.sh` directly. Calling them through
+`bash` in `verify.sh` makes the gate runnable here.
+
+## Native code in `node_modules`
+
+`npm ci` fails in esbuild's `postinstall` with `spawnSync …/node_modules/esbuild/bin/esbuild EACCES` while ATR's
+`buildexec` group is disabled, and rolls the install back. The group allows `ai_tools_t` to execute and memory-map
+files labelled `ai_tools_project_build_t`.
+
+With the group loaded, `npm ci` succeeds, but `npm run --prefix ATR.WebUI.Client build` fails with
+`Cannot find module '../lightningcss.linux-x64-gnu.node'`, raised from `@tailwindcss/node`. The file is present;
+lightningcss reports a failed native load as a missing module. Loading the addon directly shows the real error:
+
+```bash
+node -e "require('./ATR.WebUI.Client/node_modules/lightningcss-linux-x64-gnu/lightningcss.linux-x64-gnu.node')"
+```
+
+```
+Error: …/lightningcss.linux-x64-gnu.node: failed to map segment from shared object
+```
+
+ATR's .NET layout module (`ai_tools_dotnet.te`) labels a new directory named `bin`, `obj` or `artifacts` inside
+a project `ai_tools_project_build_t`, and every other new directory inherits `ai_tools_project_t`. esbuild's program
+lies under `node_modules/@esbuild/linux-x64/bin/`, so it receives the build label and runs. The native addons
+(`*.node`) of `lightningcss-linux-x64-gnu`, `@lmdb/lmdb-linux-x64` and `@msgpackr-extract/msgpackr-extract-linux-x64`
+do not lie under a `bin` directory, so `ai_tools_t` cannot map them for execution.
+
+**Workaround:** the operator relabels the installed tree:
+
+```bash
+sudo chcon -R -t ai_tools_project_build_t ATR.WebUI.Client/node_modules
+```
+
+`chcon` labels the files under that one path and does not add a file-context rule, so no other path on the host
+changes. With `-R` it does not follow the symlinks in `node_modules/.bin`. The label holds for:
+
+- a package `npm install` adds later, since a new file inherits the label of `node_modules`;
+- until `npm ci` or `ng update`, which delete and recreate `node_modules` with `ai_tools_project_t`;
+- until `restorecon` or ATR's relabel of the project, which apply the policy's rules.
+
+Repeat the `chcon` after `npm ci`, `ng update`, `restorecon` or a relabel.
+With the label in place, `ng build` and `ng test` pass.
+
+**Open:** a Node layout in ATR's policy replaces the workaround: a name-based type transition for a directory named
+`node_modules` to `ai_tools_project_build_t`, as `ai_tools_dotnet.te` declares for `bin`, and a manifest entry so
+`relabel.lib.sh` labels an existing `node_modules` in a claimed project.
+
+## Compiler error CS1504 on an `.editorconfig` in a parent directory
+
+Without the setting in `Directory.Build.props`, `dotnet build ATR.WebUI.slnx` fails in every project with:
+
+```
+CSC : error CS1504: Source file '/home/operator/src/.editorconfig' could not be opened -- Access to the path '/home/operator/src/.editorconfig' is denied.
+```
+
+MSBuild passes the compiler every `.editorconfig` from the project directory up to the file-system root, and `csc`
+opens each one it receives. The repository's `.editorconfig` sets `root = true`, which stops the compiler applying
+the files in its parent directories but does not stop MSBuild passing them. The `.editorconfig` files in
+`/home/operator/src` and `/home/operator/src/projects` carry `user_home_t`, which `ai_tools_t` does not read.
+
+`Directory.Build.props` sets `DiscoverEditorConfigFiles` to `false` and passes the repository's `.editorconfig` as the
+one `EditorConfigFiles` item, so the build reads its analyzer settings from the repository alone. The property without
+the item drops the repository's file too, and `ATR.WebUI.Tests` then fails on CA1861, which that file sets to `none`
+for tests.
+
+## NUnit run stops on a parent directory
+
+With `NUnit3TestAdapter` 6.3.1, `dotnet test` does not run any test and reports:
+
+```
+An exception occurred while invoking executor 'executor://nunit3testexecutor/': Access to the path '/home/operator/src/projects' is denied. Access denied while trying to create "TestResults" folder in mentioned location.
+```
+
+The `TestResults` text is vstest's wording for any `UnauthorizedAccessException`, and `--results-directory` does not
+change the outcome. NUnit engine 3.22, which adapter 6.3.1 ships, lists every parent directory of the test output up to
+the file-system root while it looks for `NUnit.Extension.*/**/tools/`, and an `.addins` file in the output does not stop
+that walk ([nunit-console#1966](https://github.com/nunit/nunit-console/issues/1966)). The sandbox denies `ai_tools_t`
+listing a project's parent directories, so the walk throws at the repository's parent. Engine 3.23, which adapter 6.4.0
+ships, skips a directory it cannot read, and `Directory.Packages.props` pins adapter 6.4.0.

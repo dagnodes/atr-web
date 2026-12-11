@@ -14,7 +14,8 @@ The backend reads report snapshots that a root timer saves from ATR, so it runs 
 to loopback, and does not run ATR itself. The design and the stages that build it are in
 [docs/plan.md](docs/plan.md).
 
-Requirements: .NET SDK 10.0, Node.js 22.22.3 or later.
+Requirements: .NET SDK 10.0, Node.js 22.22.3 or later. An ATR agent session builds the repository with the steps in
+[docs/development.md](docs/development.md).
 
 ## Install on an EL9 or EL10 host with ATR
 
