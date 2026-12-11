@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# The ATR Web listener. systemd opens 127.0.0.1:28610 in the host's network namespace and starts atr-webui.service on
+# The ATR Web listener. systemd opens 127.0.0.1:28626 in the host's network namespace and starts atr-webui.service on
 # the first connection, passing it the open socket; the service runs with PrivateNetwork=yes and does not open
 # a socket of its own.
 #
@@ -11,7 +11,7 @@ Description=ATR Web: listener for the read-only web view of ATR's reports
 Documentation=https://github.com/dagnodes/atr-webui
 
 [Socket]
-ListenStream=127.0.0.1:28610
+ListenStream=127.0.0.1:28626
 IPAddressDeny=any
 IPAddressAllow=localhost
 

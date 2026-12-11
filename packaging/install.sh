@@ -10,7 +10,7 @@
 #   - replaces /usr/local/lib/atr-webui with publish/, so a file a previous build shipped and this one does not is gone
 #   - installs the collector, the units, and the sysusers.d and tmpfiles.d files, then creates the atr-webui account
 #     and the snapshot directory from them
-#   - gives TCP port 28610, the socket unit's ListenStream, the SELinux type nginx_upstream_port_t: nginx may connect
+#   - gives TCP port 28626, the socket unit's ListenStream, the SELinux type nginx_upstream_port_t: nginx may connect
 #     to that type and an ATR agent session may not, where an unlabeled port in that range is unreserved_port_t,
 #     which ATR's localipc group opens to agent sessions
 #   - restores the SELinux label of every path it installs (restorecon -RF), since a copied file takes its directory's
@@ -29,7 +29,7 @@ umask 022
 
 checkout="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly checkout
-readonly PORT=28610 PORT_TYPE=nginx_upstream_port_t
+readonly PORT=28626 PORT_TYPE=nginx_upstream_port_t
 readonly UNITS=(atr-webui.socket atr-webui.service atr-webui-snapshot.service atr-webui-snapshot.timer)
 
 die() {
