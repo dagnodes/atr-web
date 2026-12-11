@@ -3,7 +3,7 @@
 # Checks packaging/'s systemd files with systemd's own tools, inside a scratch root that holds the host's unit
 # directory and executable stubs at each ExecStart path: `systemd-analyze verify` over the units, beside a broken unit
 # it has to reject; `systemd-sysusers --dry-run` over sysusers.d; `systemd-tmpfiles --create` over tmpfiles.d, whose
-# modes it then reads back. Changes nothing outside the scratch root.
+# modes it then reads back, with their owner when run as root. Changes nothing outside the scratch root.
 #
 #   tests/packaging/units.sh
 set -euo pipefail
@@ -28,6 +28,13 @@ check() {
 
 mkdir -p "${root}/etc/systemd/system" "${root}/usr/lib/systemd" "${root}/etc/sysusers.d" "${root}/etc/tmpfiles.d"
 cp -a /usr/lib/systemd/system "${root}/usr/lib/systemd/"
+# A unit installed as an absolute symbolic link (EL's dracut units) points nowhere inside the scratch root, and verify
+# reports each one it cannot open. Its target file is copied to the same path in the root.
+while IFS= read -r -d '' target; do
+    if [[ -f "${target}" && ! -e "${root}${target}" ]]; then
+        install -D -m 644 "${target}" "${root}${target}"
+    fi
+done < <(find "${root}/usr/lib/systemd/system" -type l -lname '/*' -printf '%l\0')
 for unit in "${UNITS[@]}"; do
     cp "${PACKAGING}/${unit}" "${root}/etc/systemd/system/"
 done
@@ -85,14 +92,25 @@ check "atr-webui-snapshot.service exposure is at most ${SNAPSHOT_CEILING}" \
 cp "${PACKAGING}/sysusers.d/atr-webui.conf" "${root}/etc/sysusers.d/"
 check "systemd-sysusers creates the atr-webui account" sysusers_creates_account
 
-cp "${PACKAGING}/tmpfiles.d/atr-webui.conf" "${root}/etc/tmpfiles.d/"
-# tmpfiles resolves the group in the scratch root's own group file.
-printf 'root:x:0:\natr-webui:x:990:\n' > "${root}/etc/group"
-systemd-tmpfiles --root="${root}" --create "${root}/etc/tmpfiles.d/atr-webui.conf"
-check "/var/lib/atr-webui is 0750 root:atr-webui" \
-    test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-webui")" = "750 0:990"
-check "/var/lib/atr-webui/snapshots is 2750 root:atr-webui" \
-    test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-webui/snapshots")" = "2750 0:990"
+readonly TMPFILES="${root}/etc/tmpfiles.d/atr-webui.conf"
+if ((EUID == 0)); then
+    cp "${PACKAGING}/tmpfiles.d/atr-webui.conf" "${TMPFILES}"
+    # tmpfiles resolves the group in the scratch root's own group file.
+    printf 'root:x:0:\natr-webui:x:990:\n' > "${root}/etc/group"
+    systemd-tmpfiles --root="${root}" --create "${TMPFILES}"
+    check "/var/lib/atr-webui is 0750 root:atr-webui" \
+        test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-webui")" = "750 0:990"
+    check "/var/lib/atr-webui/snapshots is 2750 root:atr-webui" \
+        test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-webui/snapshots")" = "2750 0:990"
+else
+    # Only root can give a directory to root:atr-webui. Without it the copy's owner and group become "-", the invoking
+    # user's, and the modes are checked alone.
+    awk '$1 == "d" { $4 = "-"; $5 = "-" } { print }' "${PACKAGING}/tmpfiles.d/atr-webui.conf" > "${TMPFILES}"
+    systemd-tmpfiles --root="${root}" --create "${TMPFILES}"
+    check "/var/lib/atr-webui is 0750" test "$(stat -c '%a' "${root}/var/lib/atr-webui")" = "750"
+    check "/var/lib/atr-webui/snapshots is 2750" test "$(stat -c '%a' "${root}/var/lib/atr-webui/snapshots")" = "2750"
+    printf 'skip  the owner root:atr-webui of both directories: needs root\n'
+fi
 
 if ((failures > 0)); then
     printf '%d check(s) failed\n' "${failures}" >&2

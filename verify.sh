@@ -51,14 +51,23 @@ gate_api() {
 }
 
 # ShellCheck over every tracked shell script, the systemd files through systemd's own tools, a collector dry run against
-# stub ATR commands, and install.sh against a scratch root. Needs shellcheck and systemd-analyze; root is not required.
+# stub ATR commands, and install.sh against a scratch root. Needs shellcheck and systemd-analyze. Root is not required;
+# without it units.sh skips its ownership checks.
 gate_packaging() {
     local -a scripts
     mapfile -t scripts < <(git ls-files '*.sh')
     shellcheck "${scripts[@]}"
-    tests/packaging/units.sh
-    tests/packaging/collector.sh
-    tests/packaging/install.sh
+    # The tests execute stubs from their mktemp directories, and /tmp can be mounted noexec: TMPDIR moves those
+    # directories into the checkout.
+    mkdir -p .scratch
+    (
+        TMPDIR="$(mktemp -d "${PWD}/.scratch/packaging.XXXXXX")"
+        export TMPDIR
+        trap 'rm -rf -- "${TMPDIR}"' EXIT
+        tests/packaging/units.sh
+        tests/packaging/collector.sh
+        tests/packaging/install.sh
+    )
 }
 
 gate_all() {
