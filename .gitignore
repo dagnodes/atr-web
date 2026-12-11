@@ -8,3 +8,5 @@ node_modules/
 .angular/
 # Angular build output; the client's public/ is the source for everything under it.
 ATR.WebUI/wwwroot/
+# dotnet publish output, as the README builds it.
+publish/
