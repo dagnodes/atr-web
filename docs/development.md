@@ -28,6 +28,14 @@ inputs:
 
 ShellCheck and `systemd-analyze security --offline=yes packaging/<unit>` run in an agent session.
 
+## Development port
+
+`dotnet run --project ATR.WebUI` listens on `127.0.0.1:38610`, which `ATR.WebUI/Properties/launchSettings.json`
+sets, and `ng serve` forwards `/api` and `/up` there (`ATR.WebUI.Client/proxy.conf.json`). `ai_tools_t` binds
+ephemeral ports alone, from 32768: a bind to an unlabeled port under 32768, such as 28611, fails with
+`Permission denied`. The installed service's port, 28610, carries `nginx_upstream_port_t`, which `ai_tools_t` does
+not connect to, so an agent session does not reach the installed service either.
+
 ## Native code in `node_modules`
 
 `npm ci` fails in esbuild's `postinstall` with `spawnSync …/node_modules/esbuild/bin/esbuild EACCES` while ATR's
