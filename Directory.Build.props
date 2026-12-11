@@ -9,5 +9,11 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- The repository's .editorconfig is root = true, yet MSBuild still hands csc every .editorconfig up to /, and csc
+         fails on one it cannot read. Passing this file alone keeps the analyzer settings inside the repository. -->
+    <DiscoverEditorConfigFiles>false</DiscoverEditorConfigFiles>
   </PropertyGroup>
+  <ItemGroup>
+    <EditorConfigFiles Include="$(MSBuildThisFileDirectory).editorconfig" />
+  </ItemGroup>
 </Project>
