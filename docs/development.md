@@ -94,17 +94,32 @@ error MSB3374: The last access/last write time on file "obj/Debug/net10.0/ATR.We
 ```
 
 The file is group-writable, and POSIX still lets only a file's owner set an arbitrary timestamp, which MSBuild's
-`Touch` does. The account that builds after the other one first deletes the files and keeps the directories, since
-a directory named `bin` or `obj` carries the build label an agent session needs:
+`Touch` does.
+
+`Directory.Build.targets` clears this before every project's build: the target `DropOutputsOfAnotherAccount` deletes
+the files of another account from the project's `obj/<configuration>/<framework>` and `bin/<configuration>/<framework>`,
+and MSBuild writes them again, owned by the account that builds. It prints one line per project when it deletes:
+
+```
+ATR.WebUI: deleting 59 files another account left in bin/ and obj/, so the operator owns what this build writes.
+```
+
+- A build after the same account's build deletes nothing and stays incremental.
+- An IDE open on the solution writes a few files into `obj/` from its design-time builds (`*.assets.cache`, the
+  generated `.editorconfig`); the other account's next build replaces those alone. A design-time build does not run
+  the target.
+- The directories stay, since a directory named `bin` or `obj` carries the build label an agent session needs.
+- Restore's own files in `obj/` are left to restore: `obj/` records the path of the NuGet cache of the account that
+  restored last, each account has its own, and `dotnet build`, `test` and `publish` restore first.
+- The two accounts do not run a full build at the same time: each would delete what the other wrote.
+
+By hand, for a build that passes `--no-restore` or for another symptom of a shared tree (`CS0006`, `NETSDK1064`,
+`MSB3021`; `libs-ndf`'s `.claude/rules/shared-tree.rule.md` lists them):
 
 ```bash
 find ATR.WebUI*/bin ATR.WebUI*/obj -type f -delete
 dotnet restore ATR.WebUI.slnx
 ```
-
-The restore is part of the switch: `obj/` records the path of the NuGet cache of the account that restored last,
-and each account has its own. The two accounts do not build at the same time. `libs-ndf`'s
-`.claude/rules/shared-tree.rule.md` has the other symptoms of a shared tree (`CS0006`, `NETSDK1064`, `MSB3021`).
 
 `ng build` writes `ATR.WebUI/wwwroot`, which `dotnet publish` copies, so a client build by either account serves the
 other's publish.

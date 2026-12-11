@@ -1,0 +1,44 @@
+<Project>
+  <!--
+    The operator and an ATR agent session build this tree from two accounts (docs/development.md). A build fails on
+    what the other account left in bin/ and obj/: MSBuild's Touch sets a timestamp, which POSIX lets only a file's
+    owner do whatever the mode says (MSB3374), and a copy cannot replace an output whose mode omits group write
+    (MSB3021).
+
+    Before a project builds, this target deletes the files of another account from the project's intermediate and
+    output directories. MSBuild then sees those outputs as missing and writes them again, owned by the account that
+    builds, and what that account built before stays, so its build is still incremental.
+
+    - Only the other account's files go, not the whole directory: an IDE open on the solution writes a few files
+      (assets.cache, the generated .editorconfig) from its design-time builds between two builds of the other
+      account, and those alone are replaced.
+    - Directories stay: a directory named bin or obj carries the SELinux label an agent session's build needs.
+    - Restore's files in obj/ itself are not touched: restore rewrites them when the other account's NuGet cache
+      path is in them.
+    - A design-time build does not run this target, so an IDE deletes nothing in the background.
+    - The two accounts still do not run a full build at the same time: each would delete what the other wrote.
+
+    SharedTreeUser names the account whose files stay; the default is the account that runs the build.
+  -->
+  <PropertyGroup>
+    <SharedTreeUser Condition="'$(SharedTreeUser)' == ''">$([System.Environment]::UserName)</SharedTreeUser>
+  </PropertyGroup>
+
+  <Target Name="DropOutputsOfAnotherAccount" BeforeTargets="BeforeBuild"
+          Condition="'$(OS)' != 'Windows_NT' and '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_SharedTreeObj>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))</_SharedTreeObj>
+      <_SharedTreeBin>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutDir)'))</_SharedTreeBin>
+    </PropertyGroup>
+
+    <!-- One line per file of another account. A directory that does not exist yet is not an error. -->
+    <Exec Command="find &quot;$(_SharedTreeObj)&quot; &quot;$(_SharedTreeBin)&quot; -type f ! -user &quot;$(SharedTreeUser)&quot; -print 2&gt;/dev/null"
+          ConsoleToMSBuild="true" EchoOff="true" StandardOutputImportance="low" IgnoreExitCode="true">
+      <Output TaskParameter="ConsoleOutput" ItemName="_SharedTreeForeignFile" />
+    </Exec>
+
+    <Message Condition="'@(_SharedTreeForeignFile)' != ''" Importance="high"
+             Text="$(MSBuildProjectName): deleting @(_SharedTreeForeignFile->Count()) files another account left in bin/ and obj/, so $(SharedTreeUser) owns what this build writes." />
+    <Delete Condition="'@(_SharedTreeForeignFile)' != ''" Files="@(_SharedTreeForeignFile)" />
+  </Target>
+</Project>
