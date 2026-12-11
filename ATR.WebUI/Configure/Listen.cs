@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Options;
@@ -22,17 +23,25 @@ internal sealed class ListenOptions
 internal static class Listen
 {
     /// <summary>
-    /// Binds <c>Listen</c>, validates it on start and makes it Kestrel's only endpoint. An endpoint configured through
-    /// Kestrel itself would listen beside it without this check, so a <c>Kestrel:Endpoints</c> section fails
-    /// validation; an endpoint configured in code replaces <c>Urls</c> and <c>ASPNETCORE_URLS</c>.
+    /// Makes Kestrel's only endpoint the socket systemd passes (<c>atr-webui.socket</c>), or, without one, the address
+    /// <c>Listen:Url</c> names, which is validated on start either way. An endpoint configured through Kestrel itself
+    /// would listen beside it without this check, so a <c>Kestrel:Endpoints</c> section fails validation; an endpoint
+    /// configured in code replaces <c>Urls</c> and <c>ASPNETCORE_URLS</c>. Kestrel serves every socket systemd passes,
+    /// so more than one fails validation.
     /// </summary>
     public static WebApplicationBuilder AddListen(this WebApplicationBuilder builder)
     {
         var kestrelEndpoints = builder.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any();
+        var passedSockets = PassedSockets(
+            Environment.GetEnvironmentVariable("LISTEN_PID"),
+            Environment.GetEnvironmentVariable("LISTEN_FDS"),
+            Environment.ProcessId);
         builder.Services.AddOptions<ListenOptions>()
             .BindConfiguration(ListenOptions.Section)
             .ValidateDataAnnotations()
             .Validate(_ => !kestrelEndpoints, "Kestrel:Endpoints is not supported; set Listen:Url.")
+            .Validate(_ => passedSockets <= 1,
+                "systemd passed more than one socket; atr-webui.socket holds one ListenStream.")
             .Validate(options => TryParse(options) is not null,
                 "Listen:Url must be http://<loopback address or localhost>:<port>; a non-loopback address also needs Listen:AllowNonLoopback=true.")
             .ValidateOnStart();
@@ -40,6 +49,12 @@ internal static class Listen
         {
             // A response does not name the server software.
             kestrel.AddServerHeader = false;
+            if (passedSockets == 1)
+            {
+                kestrel.UseSystemd();
+                return;
+            }
+
             // Unparseable options fail ValidateOnStart before Kestrel binds; nothing is configured for them here.
             switch (TryParse(listen.Value))
             {
@@ -80,4 +95,14 @@ internal static class Listen
 
         return IPAddress.IsLoopback(address) || options.AllowNonLoopback ? (address, uri.Port) : null;
     }
+
+    /// <summary>
+    /// Returns the number of sockets systemd passed this process: <c>LISTEN_FDS</c> when <c>LISTEN_PID</c> names
+    /// <paramref name="processId"/>, and 0 otherwise, so a child that inherits the variables does not take the sockets.
+    /// </summary>
+    internal static int PassedSockets(string? listenPid, string? listenFds, int processId) =>
+        int.TryParse(listenPid, NumberStyles.None, CultureInfo.InvariantCulture, out var pid) && pid == processId
+        && int.TryParse(listenFds, NumberStyles.None, CultureInfo.InvariantCulture, out var count)
+            ? count
+            : 0;
 }

@@ -45,6 +45,20 @@ public sealed class ListenTests
     public void AUrlOutsideTheFormIsRefused(string url) =>
         Assert.That(Listen.TryParse(new ListenOptions { Url = url, AllowNonLoopback = true }), Is.Null);
 
+    /// <summary>systemd's sockets belong to the process LISTEN_PID names; another process, such as a child that
+    /// inherited the variables, binds Listen:Url instead.</summary>
+    [TestCase("4242", "1", 4242, 1)]
+    [TestCase("4242", "2", 4242, 2)]
+    [TestCase("4242", "1", 4343, 0)]
+    [TestCase(null, "1", 4242, 0)]
+    [TestCase("4242", null, 4242, 0)]
+    [TestCase("4242", "-1", 4242, 0)]
+    [TestCase("+4242", "1", 4242, 0)]
+    [TestCase("4242", "one", 4242, 0)]
+    public void PassedSocketsCountsOnlyThisProcesssSockets(string? listenPid, string? listenFds, int processId,
+        int expected) =>
+        Assert.That(Listen.PassedSockets(listenPid, listenFds, processId), Is.EqualTo(expected));
+
     [Test]
     public async Task TheHostDoesNotStartOnANonLoopbackAddress()
     {
