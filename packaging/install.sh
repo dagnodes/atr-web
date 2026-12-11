@@ -15,7 +15,8 @@
 #     and the snapshot directory from them
 #   - gives TCP port 28626, the socket unit's ListenStream, the SELinux type nginx_upstream_port_t: nginx may connect
 #     to that type and an ATR agent session may not, where an unlabeled port in that range is unreserved_port_t,
-#     which ATR's localipc group opens to agent sessions
+#     which ATR's localipc group opens to agent sessions. This is the first change it makes: a host whose policy
+#     has no such type stops the script before it installs a file
 #   - restores the SELinux label of every path it installs (restorecon -RF), since a copied file takes its directory's
 #     label and a file moved into place keeps the one it had
 #   - reloads systemd
@@ -26,7 +27,8 @@
 #
 # --root DIR installs the files under DIR and skips the steps that act on the running host (sysusers, tmpfiles,
 # semanage, restorecon, systemctl), so tests/packaging/install.sh runs it without root. --publish DIR names the
-# backend's publish directory; the default is the checkout's publish/.
+# backend's publish directory; the default is the checkout's publish/. --no-port-label leaves the port's SELinux
+# type as the host has it, for a host whose policy does not define nginx_upstream_port_t.
 set -euo pipefail
 # The script's own umask, whatever the host or the invoking shell sets; the modes that matter are set explicitly below.
 umask 022
@@ -43,6 +45,7 @@ die() {
 
 root=""
 publish="${checkout}/publish"
+label_port=yes
 while (($# > 0)); do
     case "$1" in
         --root)
@@ -55,10 +58,14 @@ while (($# > 0)); do
             publish="$2"
             shift 2
             ;;
-        *) die "unknown argument $1; usage: install.sh [--root DIR] [--publish DIR]" ;;
+        --no-port-label)
+            label_port=no
+            shift
+            ;;
+        *) die "unknown argument $1; usage: install.sh [--root DIR] [--publish DIR] [--no-port-label]" ;;
     esac
 done
-readonly root publish
+readonly root publish label_port
 
 if [[ -z "${root}" ]]; then
     ((EUID == 0)) || die "run as root (sudo bash packaging/install.sh), or with --root DIR for a scratch install"
@@ -69,6 +76,28 @@ fi
 [[ -f "${publish}/ATR.WebUI.dll" ]] || die "${publish}/ATR.WebUI.dll not found; run dotnet publish first (README.md)"
 [[ -f "${publish}/wwwroot/index.html" ]] \
     || die "${publish}/wwwroot/index.html not found; build the client before dotnet publish (README.md)"
+
+# port_type: the type a local customization gives the port, or nothing when the port has none.
+port_type() {
+    semanage port -l -C | awk -v port="${PORT}" '
+        $2 == "tcp" { for (i = 3; i <= NF; i++) { item = $i; sub(",", "", item); if (item == port) print $1 } }'
+}
+
+# The port label comes before every other change, since it is the step that depends on the host's policy: semanage
+# refuses a type the policy does not define, and the script then stops with nothing installed.
+if [[ -z "${root}" && "${label_port}" == yes ]]; then
+    case "$(port_type)" in
+        "${PORT_TYPE}") printf 'install.sh: tcp/%s is already %s\n' "${PORT}" "${PORT_TYPE}" ;;
+        *)
+            semanage port -a -t "${PORT_TYPE}" -p tcp "${PORT}" 2> /dev/null \
+                || semanage port -m -t "${PORT_TYPE}" -p tcp "${PORT}" \
+                || die "tcp/${PORT} could not be given the SELinux type ${PORT_TYPE}; nothing was installed.
+  When semanage reports the type as invalid, this host's policy does not define it. Either load the policy module
+  that defines ${PORT_TYPE} and run install.sh again, or run it with --no-port-label: the port then keeps the type
+  the host gives it (unreserved_port_t when unlabeled), which ATR's localipc group lets an agent session connect to."
+            ;;
+    esac
+fi
 
 readonly APP="${root}/usr/local/lib/atr-webui"
 readonly LIBEXEC="${root}/usr/local/libexec/atr-webui"
@@ -143,18 +172,6 @@ fi
 systemd-sysusers /etc/sysusers.d/atr-webui.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/atr-webui.conf
 
-# port_type: the type a local customization gives the port, or nothing when the port has none.
-port_type() {
-    semanage port -l -C | awk -v port="${PORT}" '
-        $2 == "tcp" { for (i = 3; i <= NF; i++) { item = $i; sub(",", "", item); if (item == port) print $1 } }'
-}
-case "$(port_type)" in
-    "${PORT_TYPE}") printf 'install.sh: tcp/%s is already %s\n' "${PORT}" "${PORT_TYPE}" ;;
-    "") semanage port -a -t "${PORT_TYPE}" -p tcp "${PORT}" \
-        || semanage port -m -t "${PORT_TYPE}" -p tcp "${PORT}" ;;
-    *) semanage port -m -t "${PORT_TYPE}" -p tcp "${PORT}" ;;
-esac
-
 restorecon -RF -- "${APP}" "${LIBEXEC}" /etc/sysusers.d/atr-webui.conf /etc/tmpfiles.d/atr-webui.conf \
     /var/lib/atr-webui
 for unit in "${UNITS[@]}"; do
@@ -163,6 +180,11 @@ done
 systemctl daemon-reload
 
 printf '\nInstalled. Remaining steps:\n'
+if [[ "${label_port}" == no ]]; then
+    printf '  (tcp/%s was not labelled: semanage port -l | grep -w %s shows its type, and no line means\n' \
+        "${PORT}" "${PORT}"
+    printf '   unreserved_port_t, which an ATR agent session may connect to)\n'
+fi
 # Before A7 the service started at boot on its own; the socket starts it now.
 if [[ -L /etc/systemd/system/multi-user.target.wants/atr-webui.service ]]; then
     printf '  systemctl disable atr-webui.service\n'
