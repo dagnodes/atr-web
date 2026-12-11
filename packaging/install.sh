@@ -209,9 +209,10 @@ fi
 if [[ ! -e /var/lib/atr-webui/snapshots/current ]]; then
     printf '  systemctl start atr-webui-snapshot.service  # the first snapshot\n'
 fi
-printf '\nThen check the host run:\n'
+printf '\nThen check the host run, as root where a command reads the journal or the audit log:\n'
 printf '  curl -s http://atr.localhost:%s/up          # needs "127.0.0.1 atr.localhost" in /etc/hosts\n' "${PORT}"
 printf '  systemd-analyze security atr-webui.service    # the exposure rating, about 0.5\n'
 printf '  journalctl -b -p warning -u atr-webui.socket -u atr-webui.service -u atr-webui-snapshot.service\n'
 printf '                                                 # nothing at warning or above, no EPERM\n'
-printf '  ausearch -m AVC -ts recent                     # no denial for atr-webui or dotnet\n'
+# The audit log also holds "granted" records, which an auditallow rule writes for an access it permits.
+printf '  ausearch -m AVC -ts recent | grep denied       # no line that names dotnet or atr-webui\n'
