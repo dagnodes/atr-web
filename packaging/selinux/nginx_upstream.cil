@@ -1,26 +1,48 @@
-; SPDX-License-Identifier: MIT
-; nginx_upstream: declares the port type nginx_upstream_port_t, for a loopback port that a local service listens on
-; and that nginx alone, among the confined programs, is meant to reach.
+; SPDX-License-Identifier: GPL-2.0-or-later
 ;
-; No Red Hat policy package defines this type. This is the module loaded by hand on an operator's host, extracted there
-; with `semodule --cil -E nginx_upstream` on 2026-12-12 and kept under the same name, so a host that has it and a host
-; that gets it from packaging/install.sh hold one module. Other services on the same hosts label their ports with the
-; type as well (a container registry, an LLM proxy), and each needs this module loaded first.
+; nginx_upstream: a port type for local services that nginx proxies.
 ;
-;   semodule -i nginx_upstream.cil        load, as root
-;   semodule -l | grep -x nginx_upstream  is it loaded?
-;   semodule -r nginx_upstream            remove, after no port carries the type (semanage port -l -C)
+; Declares the port type nginx_upstream_port_t and allows nginx (httpd_t) to connect to TCP ports of that type.
+; A service that listens on a local port behind an nginx reverse proxy, whether a daemon, a socket-activated unit
+; or a container, labels its port with the type:
 ;
-; What each statement gives:
-;   type, roletype          the type, usable on an object
-;   port_type               semanage accepts it as a port type, and rules written for every port cover it
-;   unreserved_port_type    rules written for every port above 1023 cover it, as they did while the port was
-;                           unlabeled, so the program that bound the port before still binds it
+;     semanage port -a -t nginx_upstream_port_t -p tcp <port>
+;
+; Purpose
+;
+;   The distribution policy gives nginx three ways to reach an upstream, and each grants more than the one
+;   connection:
+;
+;     http_port_t on the port      every confined domain that makes HTTP connections may connect to it as well
+;     httpd_can_network_relay      nginx may connect to several further port types
+;     httpd_can_network_connect    nginx may connect to every port
+;
+;   A port of this type is reachable by nginx through one rule, and no boolean is changed.
+;
+; Statements
+;
+;   type, roletype          declare the type and let an object carry it
+;   port_type               semanage accepts the type for a port, and rules written for all ports apply to it
+;   unreserved_port_type    rules written for the unreserved ports as a class apply to it, as they did while the
+;                           port had no label, so the domain that binds the port needs no rule of its own
 ;   allow httpd_t           nginx, which runs as httpd_t, may connect
 ;
-; Who does not connect: a confined domain whose rule names port types instead of the attribute. ATR's agent domain
-; ai_tools_t is one: it connects to port_t, unreserved_port_t and ephemeral_port_t (corenet_tcp_connect_generic_port),
-; and nginx_upstream_port_t is none of the three.
+; Access by other domains
+;
+;   A confined domain whose policy names port types one by one does not gain access: an allowance for port_t,
+;   unreserved_port_t and ephemeral_port_t (corenet_tcp_connect_generic_port) does not cover this type. A domain
+;   allowed the unreserved ports through the attribute (corenet_tcp_connect_all_unreserved_ports) keeps the access
+;   it had to the unlabeled port. Unconfined domains are not restricted by a port type.
+;
+; Administration
+;
+;   semodule -i nginx_upstream.cil           load the module
+;   semodule -l | grep -x nginx_upstream     show whether it is loaded
+;   semanage port -l -C                      list the ports that carry a local label
+;   semodule -r nginx_upstream               remove it, once no port carries the type (semanage port -d)
+;
+;   The module is not part of the distribution's selinux-policy packages. Services on one host share a single
+;   copy: it is loaded once, and each service labels its own port.
 (type nginx_upstream_port_t)
 (roletype object_r nginx_upstream_port_t)
 (typeattributeset port_type (nginx_upstream_port_t))

@@ -61,7 +61,8 @@ a connection of its own.
 it, with one rule, that nginx (`httpd_t`) may connect. `install.sh` loads the module before anything else when
 `semodule -l` does not list `nginx_upstream`, and then labels the port. A host that already has the module, loaded
 for another service that labels its port with the type, keeps it. The file's header states what each of its five
-statements gives.
+statements gives. The module is `GPL-2.0-or-later`, the licence of the distribution's policy modules, where the rest
+of this project is `MIT` (`REUSE.toml`); any service that puts a port behind nginx can use it unchanged.
 
 ```bash
 sudo semodule -l | grep -x nginx_upstream     # the module is loaded
