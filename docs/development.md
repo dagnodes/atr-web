@@ -17,9 +17,16 @@ The operator runs the `chcon` line; the agent session runs the other lines.
 `./verify.sh` fails with `Permission denied`, because `verify.sh` carries the project label `ai_tools_project_t` and
 the domain does not execute it. `bash verify.sh <gate>` runs every gate except `packaging`.
 
-**Open:** `bash verify.sh packaging` exits 126 at `tests/packaging/units.sh: Permission denied`, because
-`gate_packaging` calls `tests/packaging/units.sh` and `tests/packaging/collector.sh` directly. Calling them through
-`bash` in `verify.sh` makes the gate runnable here.
+The `packaging` gate runs from an operator account, not from an agent session. `bash verify.sh packaging` exits 126
+at `tests/packaging/units.sh: Permission denied`, and running its scripts through `bash` moves the refusal to their
+inputs:
+
+- `tests/packaging/units.sh` copies `/usr/lib/systemd/system`, which `ai_tools_t` does not read, and
+  `systemd-analyze verify` checks that each `ExecStart` stub in its scratch root under `/tmp` is executable, which
+  `ai_tools_t` is not allowed there.
+- `tests/packaging/collector.sh` runs `packaging/atr-webui-snapshot.sh` and stub ATR commands from `/tmp`.
+
+ShellCheck and `systemd-analyze security --offline=yes packaging/<unit>` run in an agent session.
 
 ## Native code in `node_modules`
 

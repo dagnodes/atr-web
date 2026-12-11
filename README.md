@@ -83,7 +83,7 @@ as `Environment=` lines:
 | Key | Default | Meaning |
 |---|---|---|
 | `Listen:Url` | `http://127.0.0.1:8080` | `http://` with `localhost` or an IP literal and a port; the service does not start on another form |
-| `Listen:AllowNonLoopback` | `false` | accept an address outside loopback; the API has no authentication |
+| `Listen:AllowNonLoopback` | `false` | accept an address outside loopback; the API has no authentication, and the unit's `IPAddressAllow=localhost` drops other clients until the same drop-in sets `IPAddressAllow=` for them |
 | `AllowedHosts` | `localhost;127.0.0.1;[::1]` | the `Host` names a request may carry; a listener on another address needs its name here, and another name is a 400 |
 | `Snapshots:Root` | `/var/lib/atr-webui/snapshots` | the directory that holds `current` and `runs/` |
 | `Snapshots:StaleAfter` | `00:45:00` | a report whose run started longer ago than this shows as stale |
