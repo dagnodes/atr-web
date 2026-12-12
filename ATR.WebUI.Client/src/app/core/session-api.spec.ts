@@ -1,4 +1,4 @@
-import { returnPath } from './session-api';
+import { returnPath, signInAddress } from './session-api';
 
 describe('returnPath', () => {
   it.each(['/report/layout', '/report/assets?x=1', '/error/503'])('keeps %s', (path) => {
@@ -18,4 +18,22 @@ describe('returnPath', () => {
   ])('opens the overview instead of %s', (path) => {
     expect(returnPath(path)).toBe('/');
   });
+});
+
+describe('signInAddress', () => {
+  const page = { protocol: 'http:', port: '28626' } as Location;
+
+  it("is the page's scheme and port with the session host", () => {
+    expect(signInAddress('atr.localhost', page)).toBe('http://atr.localhost:28626');
+    expect(signInAddress('atr.localhost', { protocol: 'https:', port: '' } as Location)).toBe(
+      'https://atr.localhost',
+    );
+  });
+
+  it.each([undefined, '', 'atr.localhost/evil', 'evil.example@atr.localhost', 'a b', '-x', 'x:80'])(
+    'is undefined for %s',
+    (host) => {
+      expect(signInAddress(host, page)).toBeUndefined();
+    },
+  );
 });

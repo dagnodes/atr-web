@@ -1,7 +1,7 @@
 import { HttpErrorResponse, HttpInterceptorFn, HttpResponse } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { catchError, tap, throwError } from 'rxjs';
+import { EMPTY, catchError, takeUntil, tap, throwError } from 'rxjs';
 import { createSession } from '../../api/functions';
 import { SIGN_IN, SessionState } from './session-api';
 
@@ -20,9 +20,11 @@ export const errorInterceptor: HttpInterceptorFn = (request, next) => {
   const state = inject(SessionState);
   const session = request.url.endsWith(createSession.PATH);
   return next(request).pipe(
+    // A sign-out ends the page's other requests, so none of them is answered after it with a renewed cookie.
+    takeUntil(session ? EMPTY : state.leaving),
     tap((event) => {
       if (event instanceof HttpResponse && !session) {
-        state.keyAccepted = false;
+        state.awaitingFirstAnswer = false;
       }
     }),
     catchError((error: unknown) => {
@@ -30,8 +32,8 @@ export const errorInterceptor: HttpInterceptorFn = (request, next) => {
         if (error.status === 0 || error.status >= 500) {
           void router.navigate(['/error', error.status], { skipLocationChange: true });
         } else if (error.status === 401 && !session) {
-          if (state.keyAccepted) {
-            state.keyAccepted = false;
+          if (state.awaitingFirstAnswer) {
+            state.awaitingFirstAnswer = false;
             state.cookieNotKept.set(true);
           }
           const from = router.url;

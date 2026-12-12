@@ -4,6 +4,7 @@ import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { App } from './app';
+import { SessionState } from './core/session-api';
 
 @Component({ template: '' })
 class Blank {}
@@ -50,6 +51,18 @@ describe('App', () => {
     await fixture.whenStable();
     expect(router.url).toBe('/sign-in');
     expect(signOut()).toBeNull();
+  });
+
+  it("ends the page's requests before it asks the service to sign out", async () => {
+    let left = false;
+    TestBed.inject(SessionState).leaving.subscribe(() => {
+      left = true;
+      backend.expectNone('/api/session');
+    });
+    signOut()?.click();
+    expect(left).toBe(true);
+    backend.expectOne('/api/session').flush({ result: {} });
+    await fixture.whenStable();
   });
 
   it('stays and says so when the sign-out is refused, since the cookie is still valid', async () => {

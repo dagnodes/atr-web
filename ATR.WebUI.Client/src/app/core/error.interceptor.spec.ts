@@ -84,20 +84,39 @@ describe('errorInterceptor', () => {
 
   it('tells the key page when the request after an accepted sign-in is a 401', async () => {
     const state = TestBed.inject(SessionState);
-    state.keyAccepted = true;
+    state.awaitingFirstAnswer = true;
     await fail(401);
     expect(state.cookieNotKept()).toBe(true);
-    expect(state.keyAccepted).toBe(false);
+    expect(state.awaitingFirstAnswer).toBe(false);
   });
 
   it('takes a 401 long after the sign-in as an ended session', async () => {
     const state = TestBed.inject(SessionState);
-    state.keyAccepted = true;
+    state.awaitingFirstAnswer = true;
     const pending = firstValueFrom(http.get('/api/overview'));
     backend.expectOne('/api/overview').flush({ result: { reports: [] } });
     await pending;
     await fail(401);
     expect(state.cookieNotKept()).toBe(false);
+  });
+
+  it('ends a request in flight when a sign-out starts, and not the sign-out itself', async () => {
+    const state = TestBed.inject(SessionState);
+    let answered = false;
+    let ended = false;
+    http
+      .get('/api/overview')
+      .subscribe({ next: () => (answered = true), complete: () => (ended = true) });
+    const signOut = firstValueFrom(http.delete('/api/session'));
+    const read = backend.expectOne('/api/overview');
+
+    state.leaving.next();
+    expect(read.cancelled).toBe(true);
+    expect(ended).toBe(true);
+    expect(answered).toBe(false);
+
+    backend.expectOne('/api/session').flush({ result: {} });
+    await expect(signOut).resolves.toEqual({ result: {} });
   });
 
   it('passes a success through', async () => {

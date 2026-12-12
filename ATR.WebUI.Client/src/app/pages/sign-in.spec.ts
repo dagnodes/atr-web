@@ -99,7 +99,28 @@ describe('SignInPage', () => {
     expect(state.cookieNotKept()).toBe(false);
     backend.expectOne('/api/session').flush({ result: { expiresAt: '2027-03-12T10:00:00Z' } });
     await fixture.whenStable();
-    expect(state.keyAccepted).toBe(true);
+    expect(state.awaitingFirstAnswer).toBe(true);
+  });
+
+  it('says where to sign in when the service refuses this host name', async () => {
+    await open();
+    await submit(KEY);
+    backend.expectOne('/api/session').flush(
+      {
+        responseStatus: {
+          errorCode: 'WrongSessionHost',
+          message: 'server text',
+          meta: { sessionHost: 'atr.localhost', traceId: 't' },
+        },
+      },
+      { status: 403, statusText: 'X' },
+    );
+    await fixture.whenStable();
+    const alert = page().querySelector('[role=alert]')?.textContent ?? '';
+    expect(alert).toContain(
+      `${location.protocol}//atr.localhost${location.port ? ':' + location.port : ''},`,
+    );
+    expect(alert).not.toContain('refused this page as the origin');
   });
 
   it('sends nothing for an empty field', async () => {

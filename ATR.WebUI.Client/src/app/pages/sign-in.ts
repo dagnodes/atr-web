@@ -1,7 +1,8 @@
+import { DOCUMENT } from '@angular/common';
 import { Component, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { ApiError } from '../core/api-error';
-import { SessionApi, SessionState, returnPath } from '../core/session-api';
+import { SessionApi, SessionState, returnPath, signInAddress } from '../core/session-api';
 
 const MESSAGES: Record<number, string> = {
   401: 'The service does not accept this key.',
@@ -61,6 +62,7 @@ const MESSAGES: Record<number, string> = {
 export class SignInPage {
   private readonly api = inject(SessionApi);
   private readonly router = inject(Router);
+  private readonly page = inject(DOCUMENT).location;
   protected readonly state = inject(SessionState);
   readonly returnUrl = input<string>();
   protected readonly busy = signal(false);
@@ -80,10 +82,19 @@ export class SignInPage {
       next: () => void this.router.navigateByUrl(returnPath(this.returnUrl())),
       error: (error: unknown) => {
         this.busy.set(false);
-        this.error.set(
-          error instanceof ApiError ? (MESSAGES[error.status] ?? error.message) : String(error),
-        );
+        this.error.set(error instanceof ApiError ? this.explain(error) : String(error));
       },
     });
+  }
+
+  /** A 403 for the host name says where the browser signs in; every other refusal has its line in `MESSAGES`. */
+  private explain(error: ApiError): string {
+    if (error.responseStatus?.errorCode === 'WrongSessionHost') {
+      const address = signInAddress(error.responseStatus.meta?.['sessionHost'], this.page);
+      return address
+        ? `A browser signs in to this service at ${address}, not at this address. Open that address and enter the key there.`
+        : (error.responseStatus.message ?? MESSAGES[403]);
+    }
+    return MESSAGES[error.status] ?? error.message;
   }
 }
