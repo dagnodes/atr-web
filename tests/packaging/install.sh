@@ -191,6 +191,22 @@ check "a comment stays" grep -qFx -- '# keys of this host' "${etc}/api-keys"
 check "the key file is still 0600" mode_is 600 "${etc}/api-keys"
 check "--new-api-key keeps the session key" cmp -s "${etc}/session-key" "${scratch}/session-key.first"
 
+# A run that cannot finish the key file leaves the pair as it was: the operator's key still matches its line, and
+# the new key that was staged beside it is gone. Root reads a file of any mode, so the case needs another caller.
+if ((EUID != 0)); then
+    cp -- "${etc}/api-keys" "${scratch}/api-keys.second"
+    cp -- "${operator_key}" "${scratch}/api-key.second"
+    chmod 0000 "${etc}/api-keys"
+    check "--new-api-key stops when the key file cannot be read" \
+        fails install_under 022 --root "${root}" --publish "${publish}" --new-api-key
+    chmod 0600 "${etc}/api-keys"
+    check "the stopped run left the key file" cmp -s "${etc}/api-keys" "${scratch}/api-keys.second"
+    check "the stopped run left the operator's key" cmp -s "${operator_key}" "${scratch}/api-key.second"
+    check "the stopped run left no staged key" absent "${operator_key%/*}/.api-key.new"
+else
+    printf 'skip  the key file that cannot be read: root reads it\n'
+fi
+
 # A key file the operator emptied to revoke every key is not a missing one: the run leaves it, and the service does
 # not start until --new-api-key.
 : > "${etc}/api-keys"

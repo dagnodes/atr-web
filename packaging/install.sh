@@ -23,7 +23,7 @@
 #                    service signs every browser out.
 #       api-keys     one "name prefix sha256" line per API key. The key itself, atr.<prefix>.<48 random bytes in
 #                    base64url>, goes to ~/.config/atr-webui/api-key of the operator who ran sudo, mode 0600, written
-#                    as that operator; the script does not print it and root keeps no copy. Removing a line and
+#                    as that operator; the script does not print it and root does not keep a copy. Removing a line and
 #                    restarting the service revokes that key.
 #     Both are root:root 0600 in a 0700 directory; atr-webui.service receives them through LoadCredential=
 #   - restores the SELinux label of every path it installs (restorecon -RF), since a copied file takes its directory's
@@ -232,26 +232,41 @@ write_secret() {
     fi
 }
 
-# store_operator_key: standard input becomes the operator's key file, 0600. On a host the file is written by the
-# operator's own account: root does not follow a path inside a home directory, and the file needs no chown.
-store_operator_key() {
+# The operator's key file is written by three small scripts that take the key's directory as "$1". A host install
+# runs them as the operator's account through runuser: root does not follow a path inside a home directory, and the
+# file is the operator's without a chown. A scratch install runs the same scripts as the caller.
+#   STAGE_KEY    standard input becomes .api-key.new. The file is created empty and set to 0600 before the key is
+#                written, and the directory is set to 0700, so a default ACL or a set-group-ID bit on ~/.config
+#                does not decide who reads the key.
+#   PUBLISH_KEY  renames .api-key.new to api-key.
+#   DISCARD_KEY  removes .api-key.new.
+# The single quotes are the inner shell's scripts: "$1" is expanded by that shell, not by this script.
+# shellcheck disable=SC2016
+readonly STAGE_KEY='umask 077 && mkdir -p -- "$1" && chmod 00700 -- "$1" && rm -f -- "$1/.api-key.new" \
+    && : > "$1/.api-key.new" && chmod 0600 -- "$1/.api-key.new" && cat > "$1/.api-key.new"'
+# shellcheck disable=SC2016
+readonly PUBLISH_KEY='mv -f -- "$1/.api-key.new" "$1/api-key"'
+# shellcheck disable=SC2016
+readonly DISCARD_KEY='rm -f -- "$1/.api-key.new"'
+
+# as_operator <script>: runs STAGE_KEY, PUBLISH_KEY or DISCARD_KEY on the key's directory.
+as_operator() {
     if [[ -n "${root}" ]]; then
-        own_dir "${OPERATOR_KEY%/*}" 0700 && write_secret "${OPERATOR_KEY}"
+        sh -c "$1" sh "${OPERATOR_KEY%/*}"
     else
-        # The single quotes are the inner shell's script; "$1" is its own argument, the directory.
-        # shellcheck disable=SC2016
-        runuser -u "${KEY_OWNER}" -- sh -c \
-            'umask 077 && mkdir -p -- "$1" && cat > "$1/.api-key.new" && mv -f -- "$1/.api-key.new" "$1/api-key"' \
-            sh "${OPERATOR_KEY%/*}"
+        runuser -u "${KEY_OWNER}" -- sh -c "$1" sh "${OPERATOR_KEY%/*}"
     fi
 }
 
 # create_api_key: draws a key for KEY_OWNER, hands it to that operator, and puts its line in api-keys in place of
 # the operator's previous one. The key passes through shell variables and pipes alone, never through a command
-# line, which other accounts can read, and never to the terminal. The operator's file is written first: a failure
-# there leaves api-keys as it was, and a failure after it leaves a key file the next run replaces.
+# line, which other accounts can read, and never to the terminal.
+#
+# The order keeps the operator's file and the operator's line a pair: the new key is staged beside the old one,
+# api-keys is replaced, and the staged key is renamed last. A failure before api-keys is replaced leaves the old
+# key and its line; the rename, within one directory, is the one step left after it.
 create_api_key() {
-    local prefix secret key hash
+    local prefix secret key hash kept=""
     while :; do
         prefix="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
         # A prefix names one key in a log line and in a session token.
@@ -263,17 +278,21 @@ create_api_key() {
     key="atr.${prefix}.${secret}"
     [[ "${key}" =~ ^atr\.[0-9a-f]{8}\.[A-Za-z0-9_-]{64}$ ]] || die "could not draw an API key from /dev/urandom"
     hash="$(printf '%s' "${key}" | sha256sum | cut -d' ' -f1)"
-    printf '%s\n' "${key}" | store_operator_key \
-        || die "the API key could not be written to ${OPERATOR_KEY}; ${API_KEYS_FILE} was not changed"
-    # The other operators' lines are read before the file is replaced, so a read that fails stops the script with
-    # the file as it was.
-    local kept=""
-    if [[ -e "${API_KEYS_FILE}" ]]; then
-        kept="$(awk -v name="${KEY_OWNER}" '$1 != name' "${API_KEYS_FILE}")"
+    printf '%s\n' "${key}" | as_operator "${STAGE_KEY}" \
+        || die "the API key could not be written under ${OPERATOR_KEY%/*}; ${API_KEYS_FILE} was not changed"
+    # The other operators' lines are read before the file is replaced.
+    if [[ -e "${API_KEYS_FILE}" ]] && ! kept="$(awk -v name="${KEY_OWNER}" '$1 != name' "${API_KEYS_FILE}")"; then
+        as_operator "${DISCARD_KEY}" || true
+        die "${API_KEYS_FILE} could not be read; it and ${OPERATOR_KEY} are as they were"
     fi
-    printf '%s%s %s %s\n' "${kept:+${kept}$'\n'}" "${KEY_OWNER}" "${prefix}" "${hash}" \
-        | write_secret "${API_KEYS_FILE}" \
-        || die "${API_KEYS_FILE} could not be written and is as it was; the key in ${OPERATOR_KEY} is not in it"
+    if ! printf '%s%s %s %s\n' "${kept:+${kept}$'\n'}" "${KEY_OWNER}" "${prefix}" "${hash}" \
+        | write_secret "${API_KEYS_FILE}"; then
+        as_operator "${DISCARD_KEY}" || true
+        die "${API_KEYS_FILE} could not be written; it and ${OPERATOR_KEY} are as they were"
+    fi
+    as_operator "${PUBLISH_KEY}" \
+        || die "${API_KEYS_FILE} holds the new key's line, but ${OPERATOR_KEY%/*}/.api-key.new could not be renamed
+  to api-key: rename it as ${KEY_OWNER}, or run install.sh --new-api-key again"
     printf 'install.sh: wrote an API key for %s to %s; its line in %s has the prefix %s\n' \
         "${KEY_OWNER}" "${OPERATOR_KEY}" "${API_KEYS_FILE}" "${prefix}"
 }
@@ -322,9 +341,10 @@ if [[ ! -e /var/lib/atr-webui/snapshots/current ]]; then
 fi
 printf '\nThen check the host run, as root where a command reads the journal or the audit log:\n'
 printf '  curl -s http://atr.localhost:%s/up          # needs "127.0.0.1 atr.localhost" in /etc/hosts\n' "${PORT}"
-# Single quotes on purpose: the operator's shell reads the key file, not this script.
-# shellcheck disable=SC2016
-printf '  curl -s -H "X-Api-Key: $(cat ~/.config/atr-webui/api-key)" http://atr.localhost:%s/api/overview\n' "${PORT}"
+# The key reaches curl as a header file on a file descriptor: a key in curl's arguments would be readable by other
+# accounts while curl runs.
+printf "  curl -s -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) http://atr.localhost:%s/api/overview\n" \
+    "${PORT}"
 printf '                                                 # as the operator, not root: the reports, and 401 without the header\n'
 printf '  systemd-analyze security atr-webui.service    # the exposure rating, about 0.5\n'
 printf '  journalctl -b -p warning -u atr-webui.socket -u atr-webui.service -u atr-webui-snapshot.service\n'
