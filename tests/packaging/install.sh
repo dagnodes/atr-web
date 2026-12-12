@@ -4,8 +4,9 @@
 # paths and modes, a second run replaces the application directory whole, and a missing build or a missing root
 # stops the script before it writes. The scratch root is hostile on purpose (set-group-ID, a default ACL that opens
 # new files to everyone, a umask of 077 and then 000), so the mode checks hold only if install.sh sets its modes. The
-# first run creates the session key and an API key, a second run keeps both, and --new-api-key replaces the
-# operator's key alone. The host steps (sysusers, tmpfiles, semanage, restorecon, systemctl) are skipped under --root
+# first run creates the session key and an API key, a second run keeps both, --new-api-key replaces the
+# operator's key alone, a run stopped in the middle of that replacement is finished or undone by the next run, and
+# a second install.sh does not run beside the first. The host steps (sysusers, tmpfiles, semanage, restorecon, systemctl) are skipped under --root
 # and are the operator's acceptance run, as is the key file written through runuser. Changes nothing outside its
 # scratch directory.
 #
@@ -206,6 +207,77 @@ if ((EUID != 0)); then
 else
     printf 'skip  the key file that cannot be read: root reads it\n'
 fi
+
+# A replacement that is interrupted. ATR_WEBUI_INSTALL_STOP_AFTER makes a scratch install exit where a host
+# install could be stopped; the next run, without --new-api-key, has to leave a key that its line accepts.
+# pair_holds <etc> <key file>: the directory's api-keys holds the operator's line for the key in the file.
+pair_holds() {
+    local key
+    key="$(< "$2")"
+    grep -qFx -- "operator ${key:4:8} $(printf '%s' "${key}" | sha256sum | cut -d' ' -f1)" "$1/api-keys"
+}
+staged="${operator_key%/*}/.api-key.new"
+# stopped_run <step> <install.sh argument...>
+stopped_run() {
+    local step="$1"
+    shift
+    ATR_WEBUI_INSTALL_STOP_AFTER="${step}" bash "${INSTALL}" "$@"
+}
+check "the pair holds before the interruptions" pair_holds "${etc}" "${operator_key}"
+
+cp -- "${etc}/api-keys" "${scratch}/api-keys.third"
+cp -- "${operator_key}" "${scratch}/api-key.third"
+check "a replacement stopped after the key was staged exits non-zero" \
+    fails stopped_run stage --root "${root}" --publish "${publish}" --new-api-key
+check "that stop left the key file" cmp -s "${etc}/api-keys" "${scratch}/api-keys.third"
+check "that stop left the operator's key" cmp -s "${operator_key}" "${scratch}/api-key.third"
+check "that stop left a staged key, 0600" mode_is 600 "${staged}"
+check "the next run exits 0" install_under 022 --root "${root}" --publish "${publish}"
+check "the next run removed the staged key" absent "${staged}"
+check "the next run kept the operator's key" cmp -s "${operator_key}" "${scratch}/api-key.third"
+check "the next run kept the key file" cmp -s "${etc}/api-keys" "${scratch}/api-keys.third"
+
+check "a replacement stopped after the key file was replaced exits non-zero" \
+    fails stopped_run api-keys --root "${root}" --publish "${publish}" --new-api-key
+check "that stop replaced the operator's line" fails cmp -s "${etc}/api-keys" "${scratch}/api-keys.third"
+check "that stop left the operator's previous key published" cmp -s "${operator_key}" "${scratch}/api-key.third"
+check "the published key is the one the key file no longer holds" fails pair_holds "${etc}" "${operator_key}"
+check "the staged key is the one the key file holds" pair_holds "${etc}" "${staged}"
+check "the next run exits 0 and says what it finished" \
+    grep -q 'an earlier run stopped before it published the API key of operator' \
+    <(install_under 022 --root "${root}" --publish "${publish}" 2>&1)
+check "the next run published the staged key" pair_holds "${etc}" "${operator_key}"
+check "the published key is the new one, 0600" \
+    test "$(cmp -s "${operator_key}" "${scratch}/api-key.third" || echo new) $(stat -c '%a' "${operator_key}")" = "new 600"
+check "no staged key is left" absent "${staged}"
+check "another operator's line survived both interruptions" grep -qFx -- "${other_line}" "${etc}/api-keys"
+
+# The same stop on a first install, where the staged key is the only copy of the key the file accepts.
+first="${scratch}/first"
+check "a first install stopped after the key file was written exits non-zero" \
+    fails stopped_run api-keys --root "${first}" --publish "${publish}"
+check "that install has a key file and no published key" \
+    test -s "${first}/etc/atr-webui/api-keys" -a ! -e "${first}/root/.config/atr-webui/api-key"
+check "the next run exits 0" install_under 022 --root "${first}" --publish "${publish}"
+check "the next run published the key the file accepts" \
+    pair_holds "${first}/etc/atr-webui" "${first}/root/.config/atr-webui/api-key"
+check "the key file still holds one line" test "$(wc -l < "${first}/etc/atr-webui/api-keys")" = 1
+
+# Two installs at once: the second finds the lock the first holds on the root and does not change a file.
+cp -- "${etc}/api-keys" "${scratch}/api-keys.fourth"
+# locked_run: install.sh while this shell holds the lock a running install.sh would hold.
+# File descriptor 8 is the root directory, opened to hold its lock and never read.
+# shellcheck disable=SC2094
+locked_run() {
+    (
+        flock -n 8 || exit 3
+        bash "${INSTALL}" --root "${root}" --publish "${publish}" --new-api-key
+    ) 8< "${root}" > "${scratch}/locked-run" 2>&1
+}
+check "a second install.sh beside a running one is refused" fails locked_run
+check "the refusal names the running install" grep -q 'another install.sh is running' "${scratch}/locked-run"
+check "the refused run changed no key" cmp -s "${etc}/api-keys" "${scratch}/api-keys.fourth"
+check "the lock is released when its holder ends" install_under 022 --root "${root}" --publish "${publish}"
 
 # A key file the operator emptied to revoke every key is not a missing one: the run leaves it, and the service does
 # not start until --new-api-key.

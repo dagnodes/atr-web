@@ -85,7 +85,7 @@ readonly root publish label_port new_api_key
 
 if [[ -z "${root}" ]]; then
     ((EUID == 0)) || die "run as root (sudo bash packaging/install.sh), or with --root DIR for a scratch install"
-    for tool in semanage semodule restorecon systemd-sysusers systemd-tmpfiles systemctl runuser getent; do
+    for tool in semanage semodule restorecon systemd-sysusers systemd-tmpfiles systemctl runuser getent flock; do
         command -v "${tool}" > /dev/null || die "${tool} not found; nothing was changed"
     done
 fi
@@ -107,6 +107,27 @@ else
         || die "the account ${KEY_OWNER} has no home directory to hold its API key; nothing was changed"
 fi
 readonly OPERATOR_KEY="${key_home}/.config/atr-webui/api-key"
+
+# One install.sh at a time: two runs would each read api-keys and write it back, and the later write would drop the
+# line the earlier one added. The lock is taken before the first change and held until the script exits. A scratch
+# install locks its root directory, so the test holds that lock to show the refusal.
+if [[ -n "${root}" ]]; then
+    mkdir -p -- "${root}"
+    exec 9< "${root}"
+else
+    exec 9> /run/lock/atr-webui-install.lock
+fi
+flock -n 9 || die "another install.sh is running on this host; nothing was changed"
+
+# stop_after <step>: a scratch install stops here when ATR_WEBUI_INSTALL_STOP_AFTER names the step, as a run that
+# was interrupted there would; tests/packaging/install.sh then shows what the next run makes of it. A host install
+# does not read the variable.
+stop_after() {
+    if [[ -n "${root}" && "${ATR_WEBUI_INSTALL_STOP_AFTER:-}" == "$1" ]]; then
+        printf 'install.sh: stopped after %s, as the test asked\n' "$1" >&2
+        exit 97
+    fi
+}
 
 # port_type: the type a local customization gives the port, or nothing when the port has none.
 port_type() {
@@ -240,6 +261,8 @@ write_secret() {
 #                does not decide who reads the key.
 #   PUBLISH_KEY  renames .api-key.new to api-key.
 #   DISCARD_KEY  removes .api-key.new.
+#   READ_STAGED  prints .api-key.new, and fails when there is none.
+#   READ_KEY     prints api-key.
 # The single quotes are the inner shell's scripts: "$1" is expanded by that shell, not by this script.
 # shellcheck disable=SC2016
 readonly STAGE_KEY='umask 077 && mkdir -p -- "$1" && chmod 00700 -- "$1" && rm -f -- "$1/.api-key.new" \
@@ -248,8 +271,12 @@ readonly STAGE_KEY='umask 077 && mkdir -p -- "$1" && chmod 00700 -- "$1" && rm -
 readonly PUBLISH_KEY='mv -f -- "$1/.api-key.new" "$1/api-key"'
 # shellcheck disable=SC2016
 readonly DISCARD_KEY='rm -f -- "$1/.api-key.new"'
+# shellcheck disable=SC2016
+readonly READ_STAGED='[ -f "$1/.api-key.new" ] && cat -- "$1/.api-key.new"'
+# shellcheck disable=SC2016
+readonly READ_KEY='cat -- "$1/api-key"'
 
-# as_operator <script>: runs STAGE_KEY, PUBLISH_KEY or DISCARD_KEY on the key's directory.
+# as_operator <script>: runs one of those scripts on the key's directory.
 as_operator() {
     if [[ -n "${root}" ]]; then
         sh -c "$1" sh "${OPERATOR_KEY%/*}"
@@ -258,43 +285,78 @@ as_operator() {
     fi
 }
 
+# key_line <key>: prints the api-keys line of KEY_OWNER for a key, and fails for text that is not a key. The key is
+# an argument of a shell function and of the printf builtin, neither of which is a process with a command line.
+key_line() {
+    [[ "$1" =~ ^atr\.[0-9a-f]{8}\.[A-Za-z0-9_-]{64}$ ]] || return 1
+    printf '%s %s %s\n' "${KEY_OWNER}" "${1:4:8}" "$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)"
+}
+
 # create_api_key: draws a key for KEY_OWNER, hands it to that operator, and puts its line in api-keys in place of
 # the operator's previous one. The key passes through shell variables and pipes alone, never through a command
 # line, which other accounts can read, and never to the terminal.
 #
-# The order keeps the operator's file and the operator's line a pair: the new key is staged beside the old one,
-# api-keys is replaced, and the staged key is renamed last. A failure before api-keys is replaced leaves the old
-# key and its line; the rename, within one directory, is the one step left after it.
+# The operator's file and api-keys are two files in two directories, and no step replaces them together. The order
+# is: stage the new key beside the old one, replace api-keys, rename the staged key. A run that stops before
+# api-keys is replaced leaves the old key and its line. A run that stops after it leaves the new line in api-keys
+# and the new key staged, which finish_interrupted_replacement publishes on the next run. The pair is read back
+# before the function reports it.
 create_api_key() {
-    local prefix secret key hash kept=""
+    local prefix secret key line kept="" published
     while :; do
         prefix="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
-        # A prefix names one key in a log line and in a session token.
+        # A prefix names one key in a log line.
         if [[ ! -e "${API_KEYS_FILE}" ]] || ! grep -q -- " ${prefix} " "${API_KEYS_FILE}"; then
             break
         fi
     done
     secret="$(head -c 48 /dev/urandom | base64 -w0 | tr '+/' '-_')"
     key="atr.${prefix}.${secret}"
-    [[ "${key}" =~ ^atr\.[0-9a-f]{8}\.[A-Za-z0-9_-]{64}$ ]] || die "could not draw an API key from /dev/urandom"
-    hash="$(printf '%s' "${key}" | sha256sum | cut -d' ' -f1)"
+    line="$(key_line "${key}")" || die "could not draw an API key from /dev/urandom"
     printf '%s\n' "${key}" | as_operator "${STAGE_KEY}" \
         || die "the API key could not be written under ${OPERATOR_KEY%/*}; ${API_KEYS_FILE} was not changed"
+    stop_after stage
     # The other operators' lines are read before the file is replaced.
     if [[ -e "${API_KEYS_FILE}" ]] && ! kept="$(awk -v name="${KEY_OWNER}" '$1 != name' "${API_KEYS_FILE}")"; then
         as_operator "${DISCARD_KEY}" || true
         die "${API_KEYS_FILE} could not be read; it and ${OPERATOR_KEY} are as they were"
     fi
-    if ! printf '%s%s %s %s\n' "${kept:+${kept}$'\n'}" "${KEY_OWNER}" "${prefix}" "${hash}" \
-        | write_secret "${API_KEYS_FILE}"; then
+    if ! printf '%s%s\n' "${kept:+${kept}$'\n'}" "${line}" | write_secret "${API_KEYS_FILE}"; then
         as_operator "${DISCARD_KEY}" || true
         die "${API_KEYS_FILE} could not be written; it and ${OPERATOR_KEY} are as they were"
     fi
+    stop_after api-keys
     as_operator "${PUBLISH_KEY}" \
         || die "${API_KEYS_FILE} holds the new key's line, but ${OPERATOR_KEY%/*}/.api-key.new could not be renamed
-  to api-key: rename it as ${KEY_OWNER}, or run install.sh --new-api-key again"
+  to api-key; the next run of install.sh renames it"
+    published="$(as_operator "${READ_KEY}")" || published=""
+    if [[ "$(key_line "${published}" || true)" != "${line}" ]] || ! grep -qFx -- "${line}" "${API_KEYS_FILE}"; then
+        die "${OPERATOR_KEY} and its line in ${API_KEYS_FILE} do not match after the replacement;
+  run install.sh --new-api-key"
+    fi
     printf 'install.sh: wrote an API key for %s to %s; its line in %s has the prefix %s\n' \
         "${KEY_OWNER}" "${OPERATOR_KEY}" "${API_KEYS_FILE}" "${prefix}"
+}
+
+# finish_interrupted_replacement: completes or undoes what a run of create_api_key left when it was stopped, for the
+# operator who runs this one. A staged key whose line api-keys holds was stopped after api-keys was replaced: it is
+# the key that line accepts, so it is published. Any other staged key was stopped before that: api-keys still holds
+# the line of the operator's published key, and the staged one is removed.
+finish_interrupted_replacement() {
+    local staged line
+    staged="$(as_operator "${READ_STAGED}" 2> /dev/null)" || return 0
+    if line="$(key_line "${staged}")" && [[ -e "${API_KEYS_FILE}" ]] && grep -qFx -- "${line}" "${API_KEYS_FILE}"; then
+        as_operator "${PUBLISH_KEY}" \
+            || die "${OPERATOR_KEY%/*}/.api-key.new is the key ${API_KEYS_FILE} accepts for ${KEY_OWNER} and could
+  not be renamed to api-key; rename it as ${KEY_OWNER}"
+        printf 'install.sh: an earlier run stopped before it published the API key of %s; %s holds it now\n' \
+            "${KEY_OWNER}" "${OPERATOR_KEY}"
+    else
+        as_operator "${DISCARD_KEY}" || die "${OPERATOR_KEY%/*}/.api-key.new could not be removed"
+        printf 'install.sh: removed a staged API key of %s that %s does not hold; an earlier run stopped before it\n' \
+            "${KEY_OWNER}" "${API_KEYS_FILE}"
+        printf '            replaced that file, so the key in %s is unchanged\n' "${OPERATOR_KEY}"
+    fi
 }
 
 own_dir "${ETC}" 0700
@@ -303,6 +365,7 @@ if [[ ! -e "${SESSION_KEY_FILE}" ]]; then
         || die "the session key could not be drawn from /dev/urandom into ${SESSION_KEY_FILE}"
     printf 'install.sh: created the session key %s\n' "${SESSION_KEY_FILE}"
 fi
+finish_interrupted_replacement
 if [[ "${new_api_key}" == yes || ! -e "${API_KEYS_FILE}" ]]; then
     create_api_key
 fi
