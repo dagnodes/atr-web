@@ -18,6 +18,14 @@
 #     which ATR's localipc group opens to agent sessions. No Red Hat package defines the type, so the script first
 #     loads the module that declares it, selinux/policy/nginx_upstream.cil, where the host has no module of that
 #     name. Both are the first changes it makes: when either fails, the script stops before it installs a file
+#   - creates the service's two secrets where /etc/atr-webui lacks them, and never replaces one that is there:
+#       session-key  32 random bytes that sign the browser's session cookie. Replacing the file and restarting the
+#                    service signs every browser out.
+#       api-keys     one "name prefix sha256" line per API key. The key itself, atr.<prefix>.<48 random bytes in
+#                    base64url>, goes to ~/.config/atr-webui/api-key of the operator who ran sudo, mode 0600, written
+#                    as that operator; the script does not print it and root keeps no copy. Removing a line and
+#                    restarting the service revokes that key.
+#     Both are root:root 0600 in a 0700 directory; atr-webui.service receives them through LoadCredential=
 #   - restores the SELinux label of every path it installs (restorecon -RF), since a copied file takes its directory's
 #     label and a file moved into place keeps the one it had
 #   - reloads systemd
@@ -29,7 +37,9 @@
 # --root DIR installs the files under DIR and skips the steps that act on the running host (sysusers, tmpfiles,
 # semanage, restorecon, systemctl), so tests/packaging/install.sh runs it without root. --publish DIR names the
 # backend's publish directory; the default is the checkout's publish/. --no-port-label leaves the port's SELinux
-# type as the host has it and loads no module.
+# type as the host has it and loads no module. --new-api-key gives the invoking operator a new API key: it replaces
+# the line of that operator's name in api-keys, so the operator's previous key stops working at the next restart,
+# and leaves every other operator's line.
 set -euo pipefail
 # The script's own umask, whatever the host or the invoking shell sets; the modes that matter are set explicitly below.
 umask 022
@@ -47,6 +57,7 @@ die() {
 root=""
 publish="${checkout}/publish"
 label_port=yes
+new_api_key=no
 while (($# > 0)); do
     case "$1" in
         --root)
@@ -63,20 +74,39 @@ while (($# > 0)); do
             label_port=no
             shift
             ;;
-        *) die "unknown argument $1; usage: install.sh [--root DIR] [--publish DIR] [--no-port-label]" ;;
+        --new-api-key)
+            new_api_key=yes
+            shift
+            ;;
+        *) die "unknown argument $1; usage: install.sh [--root DIR] [--publish DIR] [--no-port-label] [--new-api-key]" ;;
     esac
 done
-readonly root publish label_port
+readonly root publish label_port new_api_key
 
 if [[ -z "${root}" ]]; then
     ((EUID == 0)) || die "run as root (sudo bash packaging/install.sh), or with --root DIR for a scratch install"
-    for tool in semanage semodule restorecon systemd-sysusers systemd-tmpfiles systemctl; do
+    for tool in semanage semodule restorecon systemd-sysusers systemd-tmpfiles systemctl runuser getent; do
         command -v "${tool}" > /dev/null || die "${tool} not found; nothing was changed"
     done
 fi
 [[ -f "${publish}/ATR.WebUI.dll" ]] || die "${publish}/ATR.WebUI.dll not found; run dotnet publish first (README.md)"
 [[ -f "${publish}/wwwroot/index.html" ]] \
     || die "${publish}/wwwroot/index.html not found; build the client before dotnet publish (README.md)"
+
+# The operator an API key is for: the account that ran sudo, or root in a root shell. The name is the key's first
+# field in api-keys, so it is held to the form the backend reads there. A scratch install keeps the key inside its
+# root.
+readonly KEY_OWNER="${SUDO_USER:-root}"
+[[ "${KEY_OWNER}" =~ ^[A-Za-z0-9._@-]{1,64}$ ]] \
+    || die "the account name ${KEY_OWNER} cannot name an API key (letters, digits, . _ @ -); nothing was changed"
+if [[ -n "${root}" ]]; then
+    key_home="${root}/root"
+else
+    key_home="$(getent passwd "${KEY_OWNER}" | cut -d: -f6)" || key_home=""
+    [[ "${key_home}" == /* && -d "${key_home}" ]] \
+        || die "the account ${KEY_OWNER} has no home directory to hold its API key; nothing was changed"
+fi
+readonly OPERATOR_KEY="${key_home}/.config/atr-webui/api-key"
 
 # port_type: the type a local customization gives the port, or nothing when the port has none.
 port_type() {
@@ -125,11 +155,13 @@ if ((EUID == 0)); then
 fi
 readonly owner
 
-# own_dir <dir>: a directory of this install, 0755 after every run. The five-digit mode clears a set-group-ID bit
-# the directory took from its parent, which `install -m 0755` and `chmod 0755` leave set.
+# own_dir <dir> [mode]: a directory of this install, 0755 or the given four-digit mode after every run. The
+# five-digit mode clears a set-group-ID bit the directory took from its parent, which `install -m 0755` and
+# `chmod 0755` leave set.
 own_dir() {
-    install -d "${owner[@]}" -m 0755 -- "$1"
-    chmod 00755 -- "$1"
+    local mode="${2:-0755}"
+    install -d "${owner[@]}" -m "${mode}" -- "$1"
+    chmod "0${mode}" -- "$1"
 }
 
 # host_dir <dir>: a directory the host owns. It is created like own_dir when it is missing, and left as the host
@@ -177,6 +209,85 @@ host_dir "${root}/etc/tmpfiles.d"
 install_file 0644 "${checkout}/packaging/sysusers.d/atr-webui.conf" "${root}/etc/sysusers.d/atr-webui.conf"
 install_file 0644 "${checkout}/packaging/tmpfiles.d/atr-webui.conf" "${root}/etc/tmpfiles.d/atr-webui.conf"
 
+# The secrets come after the steps that depend on the host's policy and after the files, so a run that stops
+# earlier has created none.
+readonly ETC="${root}/etc/atr-webui"
+readonly SESSION_KEY_FILE="${ETC}/session-key" API_KEYS_FILE="${ETC}/api-keys"
+
+# write_secret <path> [bytes]: standard input becomes <path>, root:root 0600; with a byte count, only when the input
+# has that length. mktemp creates the file 0600, so no moment has it readable by another account, and the rename
+# comes last: a step that fails leaves <path> as it was.
+write_secret() {
+    local new
+    new="$(mktemp "${1%/*}/.new.XXXXXX")" || return 1
+    if ! {
+        cat > "${new}" \
+            && { [[ -z "${2:-}" ]] || [[ "$(stat -c '%s' "${new}")" == "$2" ]]; } \
+            && chmod 0600 -- "${new}" \
+            && { ((EUID != 0)) || chown root:root -- "${new}"; } \
+            && mv -f -T -- "${new}" "$1"
+    }; then
+        rm -f -- "${new}"
+        return 1
+    fi
+}
+
+# store_operator_key: standard input becomes the operator's key file, 0600. On a host the file is written by the
+# operator's own account: root does not follow a path inside a home directory, and the file needs no chown.
+store_operator_key() {
+    if [[ -n "${root}" ]]; then
+        own_dir "${OPERATOR_KEY%/*}" 0700 && write_secret "${OPERATOR_KEY}"
+    else
+        # The single quotes are the inner shell's script; "$1" is its own argument, the directory.
+        # shellcheck disable=SC2016
+        runuser -u "${KEY_OWNER}" -- sh -c \
+            'umask 077 && mkdir -p -- "$1" && cat > "$1/.api-key.new" && mv -f -- "$1/.api-key.new" "$1/api-key"' \
+            sh "${OPERATOR_KEY%/*}"
+    fi
+}
+
+# create_api_key: draws a key for KEY_OWNER, hands it to that operator, and puts its line in api-keys in place of
+# the operator's previous one. The key passes through shell variables and pipes alone, never through a command
+# line, which other accounts can read, and never to the terminal. The operator's file is written first: a failure
+# there leaves api-keys as it was, and a failure after it leaves a key file the next run replaces.
+create_api_key() {
+    local prefix secret key hash
+    while :; do
+        prefix="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+        # A prefix names one key in a log line and in a session token.
+        if [[ ! -e "${API_KEYS_FILE}" ]] || ! grep -q -- " ${prefix} " "${API_KEYS_FILE}"; then
+            break
+        fi
+    done
+    secret="$(head -c 48 /dev/urandom | base64 -w0 | tr '+/' '-_')"
+    key="atr.${prefix}.${secret}"
+    [[ "${key}" =~ ^atr\.[0-9a-f]{8}\.[A-Za-z0-9_-]{64}$ ]] || die "could not draw an API key from /dev/urandom"
+    hash="$(printf '%s' "${key}" | sha256sum | cut -d' ' -f1)"
+    printf '%s\n' "${key}" | store_operator_key \
+        || die "the API key could not be written to ${OPERATOR_KEY}; ${API_KEYS_FILE} was not changed"
+    # The other operators' lines are read before the file is replaced, so a read that fails stops the script with
+    # the file as it was.
+    local kept=""
+    if [[ -e "${API_KEYS_FILE}" ]]; then
+        kept="$(awk -v name="${KEY_OWNER}" '$1 != name' "${API_KEYS_FILE}")"
+    fi
+    printf '%s%s %s %s\n' "${kept:+${kept}$'\n'}" "${KEY_OWNER}" "${prefix}" "${hash}" \
+        | write_secret "${API_KEYS_FILE}" \
+        || die "${API_KEYS_FILE} could not be written and is as it was; the key in ${OPERATOR_KEY} is not in it"
+    printf 'install.sh: wrote an API key for %s to %s; its line in %s has the prefix %s\n' \
+        "${KEY_OWNER}" "${OPERATOR_KEY}" "${API_KEYS_FILE}" "${prefix}"
+}
+
+own_dir "${ETC}" 0700
+if [[ ! -e "${SESSION_KEY_FILE}" ]]; then
+    head -c 32 /dev/urandom | write_secret "${SESSION_KEY_FILE}" 32 \
+        || die "the session key could not be drawn from /dev/urandom into ${SESSION_KEY_FILE}"
+    printf 'install.sh: created the session key %s\n' "${SESSION_KEY_FILE}"
+fi
+if [[ "${new_api_key}" == yes || ! -e "${API_KEYS_FILE}" ]]; then
+    create_api_key
+fi
+
 if [[ -n "${root}" ]]; then
     printf 'install.sh: installed under %s; host steps skipped\n' "${root}"
     exit 0
@@ -185,7 +296,7 @@ fi
 systemd-sysusers /etc/sysusers.d/atr-webui.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/atr-webui.conf
 
-restorecon -RF -- "${APP}" "${LIBEXEC}" /etc/sysusers.d/atr-webui.conf /etc/tmpfiles.d/atr-webui.conf \
+restorecon -RF -- "${APP}" "${LIBEXEC}" "${ETC}" /etc/sysusers.d/atr-webui.conf /etc/tmpfiles.d/atr-webui.conf \
     /var/lib/atr-webui
 for unit in "${UNITS[@]}"; do
     restorecon -F -- "${UNIT_DIR}/${unit}"
@@ -204,13 +315,17 @@ if [[ -L /etc/systemd/system/multi-user.target.wants/atr-webui.service ]]; then
 fi
 printf '  systemctl enable --now atr-webui.socket atr-webui-snapshot.timer\n'
 if systemctl is-active --quiet atr-webui.service; then
-    printf '  systemctl restart atr-webui.service      # loads this build\n'
+    printf '  systemctl restart atr-webui.service      # loads this build and the keys in %s\n' "${ETC}"
 fi
 if [[ ! -e /var/lib/atr-webui/snapshots/current ]]; then
     printf '  systemctl start atr-webui-snapshot.service  # the first snapshot\n'
 fi
 printf '\nThen check the host run, as root where a command reads the journal or the audit log:\n'
 printf '  curl -s http://atr.localhost:%s/up          # needs "127.0.0.1 atr.localhost" in /etc/hosts\n' "${PORT}"
+# Single quotes on purpose: the operator's shell reads the key file, not this script.
+# shellcheck disable=SC2016
+printf '  curl -s -H "X-Api-Key: $(cat ~/.config/atr-webui/api-key)" http://atr.localhost:%s/api/overview\n' "${PORT}"
+printf '                                                 # as the operator, not root: the reports, and 401 without the header\n'
 printf '  systemd-analyze security atr-webui.service    # the exposure rating, about 0.5\n'
 printf '  journalctl -b -p warning -u atr-webui.socket -u atr-webui.service -u atr-webui-snapshot.service\n'
 printf '                                                 # nothing at warning or above, no EPERM\n'

@@ -3,8 +3,11 @@
 # Runs packaging/install.sh with --root against a scratch root and a stub publish directory: the files land at their
 # paths and modes, a second run replaces the application directory whole, and a missing build or a missing root
 # stops the script before it writes. The scratch root is hostile on purpose (set-group-ID, a default ACL that opens
-# new files to everyone, a umask of 077 and then 000), so the mode checks hold only if install.sh sets its modes. The host steps (sysusers, tmpfiles, semanage, restorecon, systemctl) are
-# skipped under --root and are the operator's acceptance run. Changes nothing outside its scratch directory.
+# new files to everyone, a umask of 077 and then 000), so the mode checks hold only if install.sh sets its modes. The
+# first run creates the session key and an API key, a second run keeps both, and --new-api-key replaces the
+# operator's key alone. The host steps (sysusers, tmpfiles, semanage, restorecon, systemctl) are skipped under --root
+# and are the operator's acceptance run, as is the key file written through runuser. Changes nothing outside its
+# scratch directory.
 #
 #   tests/packaging/install.sh
 set -euo pipefail
@@ -59,9 +62,11 @@ printf 'png' > "${publish}/wwwroot/media/logo.png"
 chmod 0700 "${publish}/wwwroot/media"
 chmod 0600 "${publish}/ATR.WebUI.dll"
 
+# A scratch install names its key after the account that ran sudo, as a host install does; the test fixes the name.
+export SUDO_USER=operator
 root="${scratch}/root"
-check "install.sh exits 0 under --root and a umask of 077" \
-    install_under 077 --root "${root}" --publish "${publish}"
+first_run() { install_under 077 --root "${root}" --publish "${publish}" > "${scratch}/first-run" 2>&1; }
+check "install.sh exits 0 under --root and a umask of 077" first_run
 app="${root}/usr/local/lib/atr-webui"
 libexec="${root}/usr/local/libexec/atr-webui"
 check "the application directory is 0755" mode_is 755 "${app}"
@@ -76,8 +81,44 @@ done
 check "sysusers.d/atr-webui.conf is installed, 0644" mode_is 644 "${root}/etc/sysusers.d/atr-webui.conf"
 check "tmpfiles.d/atr-webui.conf is installed, 0644" mode_is 644 "${root}/etc/tmpfiles.d/atr-webui.conf"
 
+# The secrets of the first run: the session key, the key file's one line, and the operator's key that line is the
+# hash of. ${root}/root stands in for the operator's home under --root.
+etc="${root}/etc/atr-webui"
+operator_key="${root}/root/.config/atr-webui/api-key"
+readonly KEY_FORM='^atr\.[0-9a-f]{8}\.[A-Za-z0-9_-]{64}$' LINE_FORM='^operator [0-9a-f]{8} [0-9a-f]{64}$'
+# line_matches_key: the one line of api-keys is "operator", the prefix of the operator's key and that key's SHA-256.
+line_matches_key() {
+    local key
+    key="$(< "${operator_key}")"
+    [[ "$(< "${etc}/api-keys")" == "operator ${key:4:8} $(printf '%s' "${key}" | sha256sum | cut -d' ' -f1)" ]]
+}
+check "the secrets directory is 0700" mode_is 700 "${etc}"
+check "the session key is 0600" mode_is 600 "${etc}/session-key"
+check "the session key is 32 bytes" test "$(stat -c '%s' "${etc}/session-key")" = 32
+check "the key file is 0600" mode_is 600 "${etc}/api-keys"
+check "the key file holds one line, 'name prefix sha256'" grep -Eqx -- "${LINE_FORM}" "${etc}/api-keys"
+check "the key file holds nothing else" test "$(wc -l < "${etc}/api-keys")" = 1
+check "the operator's key is 0600" mode_is 600 "${operator_key}"
+check "the operator's key directory is 0700" mode_is 700 "${operator_key%/*}"
+check "the operator's key is atr.<prefix>.<secret>" grep -Eqx -- "${KEY_FORM}" "${operator_key}"
+check "the key file's line is the hash of the operator's key" line_matches_key
+check "the run names the key's path and does not print the key" \
+    grep -q -- "wrote an API key for operator to ${operator_key}" "${scratch}/first-run"
+key_secret="$(cut -d. -f3 "${operator_key}")"
+check "no part of the run's output is the key" fails grep -qF -- "${key_secret}" "${scratch}/first-run"
+check "no temporary file is left beside a secret" \
+    test -z "$(find "${etc}" "${operator_key%/*}" -name '.*' -type f -print -quit)"
+cp -- "${etc}/session-key" "${scratch}/session-key.first"
+cp -- "${etc}/api-keys" "${scratch}/api-keys.first"
+cp -- "${operator_key}" "${scratch}/api-key.first"
+
 printf 'old' > "${app}/Retired.dll"
 check "a second run exits 0 under a umask of 000" install_under 000 --root "${root}" --publish "${publish}"
+check "a second run keeps the session key" cmp -s "${etc}/session-key" "${scratch}/session-key.first"
+check "a second run keeps the key file" cmp -s "${etc}/api-keys" "${scratch}/api-keys.first"
+check "a second run keeps the operator's key" cmp -s "${operator_key}" "${scratch}/api-key.first"
+check "the secrets are 0600 in a 0700 directory after both runs" \
+    test "$(stat -c '%a' "${etc}" "${etc}/session-key" "${etc}/api-keys" "${operator_key}" | tr '\n' ' ')" = "700 600 600 600 "
 check "every installed directory is 0755 after both runs" only_mode 0755 d "${app}" "${libexec}"
 check "every application file is 0644 after both runs" only_mode 0644 f "${app}"
 check "the units and the configuration files are 0644 after both runs" only_mode 0644 f \
@@ -132,6 +173,36 @@ STUB
 else
     printf 'skip  the module and port-label refusals: need a user namespace and a non-root caller\n'
 fi
+# --new-api-key: the operator's line is replaced, so the previous key is revoked, and another operator's line, a
+# comment and the session key stay.
+other_line="colleague 0a1b2c3d $(printf 'x' | sha256sum | cut -d' ' -f1)"
+printf '# keys of this host\n%s\n' "${other_line}" >> "${etc}/api-keys"
+check "--new-api-key exits 0" install_under 022 --root "${root}" --publish "${publish}" --new-api-key
+check "the operator's key is a new one" fails cmp -s "${operator_key}" "${scratch}/api-key.first"
+check "the new key is atr.<prefix>.<secret>, 0600" \
+    test "$(grep -Ecx -- "${KEY_FORM}" "${operator_key}") $(stat -c '%a' "${operator_key}")" = "1 600"
+check "the operator's previous line is gone" fails grep -qFx -- "$(< "${scratch}/api-keys.first")" "${etc}/api-keys"
+check "the operator has one line" test "$(grep -Ec -- '^operator ' "${etc}/api-keys")" = 1
+new_key="$(< "${operator_key}")"
+check "that line is the hash of the new key" grep -qFx -- \
+    "operator ${new_key:4:8} $(printf '%s' "${new_key}" | sha256sum | cut -d' ' -f1)" "${etc}/api-keys"
+check "another operator's line stays" grep -qFx -- "${other_line}" "${etc}/api-keys"
+check "a comment stays" grep -qFx -- '# keys of this host' "${etc}/api-keys"
+check "the key file is still 0600" mode_is 600 "${etc}/api-keys"
+check "--new-api-key keeps the session key" cmp -s "${etc}/session-key" "${scratch}/session-key.first"
+
+# A key file the operator emptied to revoke every key is not a missing one: the run leaves it, and the service does
+# not start until --new-api-key.
+: > "${etc}/api-keys"
+check "a run without --new-api-key leaves an emptied key file empty" \
+    install_under 022 --root "${root}" --publish "${publish}"
+check "the emptied key file is still empty" test ! -s "${etc}/api-keys"
+
+unnamed="${scratch}/unnamed"
+check "an account name that cannot name a key is refused" \
+    fails env SUDO_USER='ope rator' bash "${INSTALL}" --root "${unnamed}" --publish "${publish}"
+check "that refused run wrote nothing" absent "${unnamed}"
+
 check "--no-port-label is accepted" bash "${INSTALL}" --root "${scratch}/unlabelled" --publish "${publish}" --no-port-label
 
 rm "${publish}/wwwroot/index.html"
