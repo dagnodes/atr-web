@@ -40,16 +40,19 @@ public sealed class Program
         builder.AddOpenApiDocument();
         builder.AddErrors();
         builder.AddSnapshots();
+        builder.AddAccess();
         builder.AddListen();
 
         var app = builder.Build();
         app.UseSecurityHeaders();
         app.UseErrors();
+        app.UseApiAccess();
         app.UseSpaFiles();
         app.MapHealth();
         app.MapOpenApiDocument();
         app.MapOverviewEndpoints();
         app.MapReportEndpoints();
+        app.MapSessionEndpoints();
         mapEndpoints?.Invoke(app);
         app.MapApiFallback();
         app.MapSpaFallback();

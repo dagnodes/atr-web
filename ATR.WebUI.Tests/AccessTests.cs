@@ -1,0 +1,661 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using ATR.WebUI.ServiceInterface.Access;
+using ATR.WebUI.ServiceInterface.Endpoints;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+
+namespace ATR.WebUI.Tests;
+
+/// <summary>Who reaches <c>/api</c>: a request with an API key or a session, and no other. The clock is a
+/// <see cref="FakeTimeProvider"/>, so the session's lifetimes are walked in days.</summary>
+[TestFixture]
+public sealed class AccessTests
+{
+    // The test server's own origin.
+    private const string Origin = "http://localhost";
+    private const string Cookie = "__Host-atr-session";
+    private static readonly DateTimeOffset Start = new(2026, 12, 12, 10, 0, 0, TimeSpan.Zero);
+
+    private FakeTimeProvider _time = null!;
+    private string _webRoot = null!;
+    private TestHost _host = null!;
+
+    [SetUp]
+    public async Task StartAsync()
+    {
+        _time = new FakeTimeProvider(Start);
+        _webRoot = Directory.CreateTempSubdirectory("atr-webui-wwwroot-").FullName;
+        await File.WriteAllTextAsync(Path.Combine(_webRoot, "index.html"), "<!-- spa index -->").ConfigureAwait(false);
+        _host = await TestHost.StartAsync("Production", Probe.Map,
+            builder => builder.Services.AddSingleton<TimeProvider>(_time), _webRoot).ConfigureAwait(false);
+    }
+
+    [TearDown]
+    public async Task StopAsync()
+    {
+        await _host.DisposeAsync().ConfigureAwait(false);
+        Directory.Delete(_webRoot, recursive: true);
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string? apiKey = null,
+        string? cookie = null, string? origin = null, object? body = null, string? fetchSite = null)
+    {
+        using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
+        if (apiKey is not null)
+        {
+            request.Headers.Add("X-Api-Key", apiKey);
+        }
+
+        if (cookie is not null)
+        {
+            request.Headers.Add("Cookie", cookie);
+        }
+
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+        }
+
+        if (fetchSite is not null)
+        {
+            request.Headers.Add("Sec-Fetch-Site", fetchSite);
+        }
+
+        if (body is not null)
+        {
+            request.Content = JsonContent.Create(body);
+        }
+
+        return await _host.Anonymous.SendAsync(request).ConfigureAwait(false);
+    }
+
+    private Task<HttpResponseMessage> GetAsync(string path, string? apiKey = null, string? cookie = null) =>
+        SendAsync(HttpMethod.Get, path, apiKey, cookie);
+
+    private Task<HttpResponseMessage> SignInAsync(string? apiKey, string? origin = Origin, string? fetchSite = null) =>
+        SendAsync(HttpMethod.Post, "/api/session", origin: origin, body: new { apiKey }, fetchSite: fetchSite);
+
+    /// <summary>The <c>Set-Cookie</c> for the session cookie, lower-cased apart from its value, or null.</summary>
+    private static string? SetCookie(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Set-Cookie", out var values)
+            ? values.Single(value => value.StartsWith(Cookie + "=", StringComparison.Ordinal))
+            : null;
+
+    /// <summary>The <c>Cookie</c> header a browser would send back for a <c>Set-Cookie</c>.</summary>
+    private static string CookieOf(HttpResponseMessage response) => SetCookie(response)!.Split(';')[0];
+
+    private async Task<string> SignedInCookieAsync()
+    {
+        using var response = await SignInAsync(TestCredentials.ApiKey).ConfigureAwait(false);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        return CookieOf(response);
+    }
+
+    private static string Token(string prefix, DateTimeOffset signedIn, DateTimeOffset renewed, byte[]? key = null) =>
+        Cookie + "=" + new SessionTokens(key ?? TestCredentials.SessionKey).Write(new SessionTicket(prefix, signedIn, renewed));
+
+    private static async Task AssertRefusedAsync(HttpResponseMessage response, HttpStatusCode status, string errorCode)
+    {
+        var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        Assert.That(response.StatusCode, Is.EqualTo(status), text);
+        using var document = JsonDocument.Parse(text);
+        Assert.That(document.RootElement.EnumerateObject().Select(p => p.Name), Is.EqualTo(new[] { "responseStatus" }));
+        Assert.That(document.RootElement.GetProperty("responseStatus").GetProperty("errorCode").GetString(),
+            Is.EqualTo(errorCode));
+        Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
+        Assert.That(response.Headers.GetValues("X-Content-Type-Options"), Is.EqualTo(new[] { "nosniff" }));
+    }
+
+    [TestCase("/api/overview")]
+    [TestCase("/api/reports")]
+    [TestCase("/api/reports/layout")]
+    [TestCase("/api/reports/status")]
+    [TestCase("/api/reports/layout/records")]
+    [TestCase("/api/reports/layout/records?limit=0")]
+    [TestCase("/api/reports/nope")]
+    [TestCase("/api/probe/ok")]
+    [TestCase("/api/probe/throw")]
+    [TestCase("/api/x")]
+    [TestCase("/api")]
+    [TestCase("/api/")]
+    [TestCase("/API/overview")]
+    [TestCase("/Api/Reports/layout")]
+    [TestCase("/api/overview/")]
+    [TestCase("/api/session")]
+    public async Task AnApiPathWithoutACredentialIsA401(string path)
+    {
+        using var response = await GetAsync(path).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            await AssertRefusedAsync(response, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
+            Assert.That(response.Headers.WwwAuthenticate.Single().Scheme, Is.EqualTo("ApiKey"));
+            Assert.That(SetCookie(response), Is.Null);
+        }
+    }
+
+    /// <summary>A path that is not under <c>/api</c> as the gate reads it must not be one as routing reads it.</summary>
+    [TestCase("//api/overview")]
+    [TestCase("/./api/overview")]
+    [TestCase("/api%2Foverview")]
+    [TestCase("/x/../api/overview")]
+    [TestCase("/api;x/overview")]
+    public async Task APathSpelledAroundTheGateReachesNoReport(string path)
+    {
+        using var response = await GetAsync(path).ConfigureAwait(false);
+        var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        Assert.That(text, Does.Not.Contain("\"result\"").And.Not.Contain("snapshotId"),
+            $"{(int)response.StatusCode} for {path}");
+    }
+
+    [TestCase("/up", "up")]
+    [TestCase("/", "<!-- spa index -->")]
+    [TestCase("/report/layout", "<!-- spa index -->")]
+    [TestCase("/sign-in", "<!-- spa index -->")]
+    public async Task TheLivenessCheckAndTheClientNeedNoCredential(string path, string body)
+    {
+        using var response = await GetAsync(path).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(await response.Content.ReadAsStringAsync().ConfigureAwait(false), Is.EqualTo(body));
+        }
+    }
+
+    [Test]
+    public async Task AnApiKeyInTheHeaderReadsEveryEndpoint()
+    {
+        string[] paths = ["/api/overview", "/api/reports", "/api/reports/layout", "/api/reports/layout/records", "/api/probe/ok"];
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var path in paths)
+            {
+                using var response = await GetAsync(path, TestCredentials.ApiKey).ConfigureAwait(false);
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), path);
+                Assert.That(SetCookie(response), Is.Null, "a key in the header starts no session");
+            }
+
+            using var missing = await GetAsync("/api/x", TestCredentials.ApiKey).ConfigureAwait(false);
+            Assert.That(missing.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), "an unknown route is a 404 behind the gate");
+        }
+    }
+
+    [Test]
+    public async Task AKeyTheFileDoesNotHoldIsA401()
+    {
+        var key = TestCredentials.ApiKey;
+        string[] refused =
+        [
+            TestCredentials.NewKey(),
+            key[..^1] + (key[^1] == 'A' ? 'B' : 'A'),
+            key.ToUpperInvariant(),
+            key[13..],
+            " " + key,
+            "",
+        ];
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var presented in refused)
+            {
+                using var response = await GetAsync("/api/overview", presented).ConfigureAwait(false);
+                await AssertRefusedAsync(response, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
+            }
+        }
+    }
+
+    [Test]
+    public async Task TwoKeyHeadersAreNotAKey()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/overview", UriKind.Relative));
+        request.Headers.Add("X-Api-Key", [TestCredentials.ApiKey, TestCredentials.ApiKey]);
+        using var response = await _host.Anonymous.SendAsync(request).ConfigureAwait(false);
+        await AssertRefusedAsync(response, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task ARefusedKeyInTheHeaderIsNotRescuedByASession()
+    {
+        var cookie = await SignedInCookieAsync().ConfigureAwait(false);
+        using var response = await GetAsync("/api/overview", TestCredentials.NewKey(), cookie).ConfigureAwait(false);
+        await AssertRefusedAsync(response, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task TheKeyIsExchangedForTheSessionCookie()
+    {
+        using var response = await SignInAsync(TestCredentials.ApiKey).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        using var document = JsonDocument.Parse(body);
+        var attributes = SetCookie(response)!.Split("; ").Skip(1).Select(a => a.ToLowerInvariant()).ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), body);
+            Assert.That(document.RootElement.GetProperty("result").GetProperty("expiresAt").GetDateTimeOffset(),
+                Is.EqualTo(Start.AddDays(90)));
+            // Exactly these: a Domain attribute would widen the cookie past this host name, which __Host- forbids.
+            Assert.That(attributes, Is.EquivalentTo(new[] { "max-age=2592000", "path=/", "secure", "samesite=strict", "httponly" }));
+            Assert.That(body + SetCookie(response), Does.Not.Contain(TestCredentials.ApiKey[13..]), "the key is not echoed");
+            Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
+        }
+
+        using var read = await GetAsync("/api/overview", cookie: CookieOf(response)).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(read.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(SetCookie(read), Is.Null, "a fresh session is not renewed");
+        }
+    }
+
+    [Test]
+    public async Task ARefusedSignInSetsNoCookie()
+    {
+        using var wrong = await SignInAsync(TestCredentials.NewKey()).ConfigureAwait(false);
+        using var absent = await SignInAsync(null).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            await AssertRefusedAsync(wrong, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
+            await AssertRefusedAsync(absent, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
+            Assert.That(SetCookie(wrong), Is.Null);
+            Assert.That(SetCookie(absent), Is.Null);
+        }
+    }
+
+    [Test]
+    public async Task ASignInBodyOutsideItsFormIsRefused()
+    {
+        using var empty = await SendAsync(HttpMethod.Post, "/api/session", origin: Origin, body: new { }).ConfigureAwait(false);
+        using var anonymous = await PostTextAsync(_host.Anonymous).ConfigureAwait(false);
+        using var withKey = await PostTextAsync(_host.Client).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            await AssertRefusedAsync(empty, HttpStatusCode.BadRequest, "BadRequest").ConfigureAwait(false);
+            // A body that is not JSON does not match the sign-in, so routing hands the request to the /api
+            // fallback, which carries no mark: the gate asks it for a credential as it asks every unmarked endpoint.
+            await AssertRefusedAsync(anonymous, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
+            await AssertRefusedAsync(withKey, HttpStatusCode.NotFound, "NotFound").ConfigureAwait(false);
+            Assert.That(new[] { SetCookie(empty), SetCookie(anonymous), SetCookie(withKey) }, Is.All.Null);
+        }
+
+        static async Task<HttpResponseMessage> PostTextAsync(HttpClient client)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/session", UriKind.Relative))
+            {
+                Content = new StringContent("apiKey=" + TestCredentials.ApiKey),
+            };
+            request.Headers.Add("Origin", Origin);
+            return await client.SendAsync(request).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>No other site's page signs the browser in: the request names this service's origin, and the
+    /// browser's own account of where the request came from agrees when it gives one.</summary>
+    [TestCase(null, null)]
+    [TestCase("http://localhost:8080", null)]
+    [TestCase("https://localhost", null)]
+    [TestCase("http://attacker.example", null)]
+    [TestCase("http://localhost.attacker.example", null)]
+    [TestCase("null", null)]
+    [TestCase(Origin, "cross-site")]
+    [TestCase(Origin, "same-site")]
+    [TestCase(Origin, "none")]
+    public async Task ARequestThatIsNotAGetNeedsTheServicesOwnOrigin(string? origin, string? fetchSite)
+    {
+        var cookie = await SignedInCookieAsync().ConfigureAwait(false);
+        using var signIn = await SignInAsync(TestCredentials.ApiKey, origin, fetchSite).ConfigureAwait(false);
+        using var signOut = await SendAsync(HttpMethod.Delete, "/api/session", cookie: cookie, origin: origin,
+            fetchSite: fetchSite).ConfigureAwait(false);
+        using var withKey = await SendAsync(HttpMethod.Post, "/api/overview", TestCredentials.ApiKey, origin: origin,
+            fetchSite: fetchSite).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            await AssertRefusedAsync(signIn, HttpStatusCode.Forbidden, "Forbidden").ConfigureAwait(false);
+            await AssertRefusedAsync(signOut, HttpStatusCode.Forbidden, "Forbidden").ConfigureAwait(false);
+            await AssertRefusedAsync(withKey, HttpStatusCode.Forbidden, "Forbidden").ConfigureAwait(false);
+            Assert.That(SetCookie(signIn), Is.Null);
+            Assert.That(SetCookie(signOut), Is.Null, "the session is not signed out from another site");
+        }
+    }
+
+    [TestCase("http://localhost", "same-origin")]
+    [TestCase("HTTP://LOCALHOST", null)]
+    public async Task TheServicesOwnOriginSignsIn(string origin, string? fetchSite)
+    {
+        using var response = await SignInAsync(TestCredentials.ApiKey, origin, fetchSite).ConfigureAwait(false);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    [Test]
+    public async Task SignOutExpiresTheCookieWithOrWithoutASession()
+    {
+        var cookie = await SignedInCookieAsync().ConfigureAwait(false);
+        using var signedIn = await SendAsync(HttpMethod.Delete, "/api/session", cookie: cookie, origin: Origin).ConfigureAwait(false);
+        using var signedOut = await SendAsync(HttpMethod.Delete, "/api/session", origin: Origin).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var response in new[] { signedIn, signedOut })
+            {
+                var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), body);
+                Assert.That(body, Is.EqualTo("""{"result":{}}"""));
+                var setCookie = SetCookie(response)!.ToLowerInvariant();
+                Assert.That(setCookie, Does.StartWith(Cookie.ToLowerInvariant() + "=;"));
+                // A browser takes a change to a __Host- cookie only with Secure and Path=/.
+                Assert.That(setCookie, Does.Contain("expires=thu, 01 jan 1970").And.Contain("; secure").And.Contain("; path=/"));
+            }
+        }
+    }
+
+    [Test]
+    public async Task ASessionIsRenewedInTheSecondHalfOfItsIdleTimeout()
+    {
+        var cookie = await SignedInCookieAsync().ConfigureAwait(false);
+        _time.Advance(TimeSpan.FromDays(15));
+        using var firstHalf = await GetAsync("/api/overview", cookie: cookie).ConfigureAwait(false);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        using var secondHalf = await GetAsync("/api/overview", cookie: cookie).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(firstHalf.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(SetCookie(firstHalf), Is.Null);
+            Assert.That(secondHalf.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(SetCookie(secondHalf), Does.Contain("max-age=2592000").And.Contain("httponly").IgnoreCase);
+            Assert.That(CookieOf(secondHalf), Is.Not.EqualTo(cookie));
+        }
+
+        // The renewed cookie carries the session past the first one's idle end.
+        _time.Advance(TimeSpan.FromDays(20));
+        using var renewed = await GetAsync("/api/overview", cookie: CookieOf(secondHalf)).ConfigureAwait(false);
+        using var original = await GetAsync("/api/overview", cookie: cookie).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(renewed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            await AssertRefusedAsync(original, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
+        }
+    }
+
+    [Test]
+    public async Task ASessionLeftUnusedForTheIdleTimeoutHasEnded()
+    {
+        var cookie = await SignedInCookieAsync().ConfigureAwait(false);
+        _time.Advance(TimeSpan.FromDays(30) - TimeSpan.FromSeconds(1));
+        using var lastSecond = await GetAsync("/api/reports", cookie: cookie).ConfigureAwait(false);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        using var ended = await GetAsync("/api/reports", cookie: cookie).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(lastSecond.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            await AssertRefusedAsync(ended, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
+            Assert.That(SetCookie(ended), Does.Contain("expires=Thu, 01 Jan 1970").IgnoreCase, "the ended cookie is removed");
+        }
+    }
+
+    [Test]
+    public async Task ASessionInConstantUseEndsAtItsAbsoluteLifetime()
+    {
+        var cookie = await SignedInCookieAsync().ConfigureAwait(false);
+        HttpResponseMessage response;
+        foreach (var day in new[] { 20, 40, 60, 80 })
+        {
+            _time.SetUtcNow(Start.AddDays(day));
+            response = await GetAsync("/api/overview", cookie: cookie).ConfigureAwait(false);
+            using (response)
+            {
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), $"day {day}");
+                // Never past sign-in plus 90 days: on day 80 the cookie has 10 days left, not 30.
+                Assert.That(SetCookie(response), Does.Contain(day == 80 ? "max-age=864000;" : "max-age=2592000;").IgnoreCase);
+                cookie = CookieOf(response);
+            }
+        }
+
+        _time.SetUtcNow(Start.AddDays(90) - TimeSpan.FromSeconds(1));
+        using var lastSecond = await GetAsync("/api/overview", cookie: cookie).ConfigureAwait(false);
+        _time.SetUtcNow(Start.AddDays(90));
+        using var ended = await GetAsync("/api/overview", cookie: cookie).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(lastSecond.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            await AssertRefusedAsync(ended, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
+        }
+    }
+
+    [Test]
+    public async Task ATokenThisServiceWouldNotIssueIsA401()
+    {
+        var prefix = TestCredentials.PrefixOf(TestCredentials.ApiKey);
+        var cases = new Dictionary<string, string>
+        {
+            ["a key that is not in the key file"] = Token("00000000", Start, Start),
+            ["signed with another session key"] = Token(prefix, Start, Start, new byte[32]),
+            ["dated after now"] = Token(prefix, Start, Start.AddSeconds(1)),
+            ["signed in after now"] = Token(prefix, Start.AddDays(1), Start.AddDays(1)),
+            ["idle since before the timeout"] = Token(prefix, Start.AddDays(-31), Start.AddDays(-30)),
+            ["renewed past the absolute lifetime"] = Token(prefix, Start.AddDays(-90), Start),
+            ["not a token"] = Cookie + "=abc",
+            ["empty"] = Cookie + "=",
+        };
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var (label, cookie) in cases)
+            {
+                using var response = await GetAsync("/api/overview", cookie: cookie).ConfigureAwait(false);
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized), label);
+            }
+
+            using var valid = await GetAsync("/api/overview", cookie: Token(prefix, Start.AddDays(-1), Start)).ConfigureAwait(false);
+            Assert.That(valid.StatusCode, Is.EqualTo(HttpStatusCode.OK), "the control: a token as the service issues it");
+        }
+    }
+
+    [Test]
+    public async Task RefusedKeysStopEveryKeyCheckForTheRestOfTheMinute()
+    {
+        var cookie = await SignedInCookieAsync().ConfigureAwait(false);
+        for (var attempt = 0; attempt < FailedAttempts.Limit; attempt++)
+        {
+            // Both ways of presenting a key count against the one limit.
+            using var refused = attempt % 2 == 0
+                ? await GetAsync("/api/overview", TestCredentials.NewKey()).ConfigureAwait(false)
+                : await SignInAsync(TestCredentials.NewKey()).ConfigureAwait(false);
+            Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized), $"attempt {attempt}");
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        using var header = await GetAsync("/api/overview", TestCredentials.ApiKey).ConfigureAwait(false);
+        using var signIn = await SignInAsync(TestCredentials.ApiKey).ConfigureAwait(false);
+        using var session = await GetAsync("/api/overview", cookie: cookie).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            await AssertRefusedAsync(header, HttpStatusCode.TooManyRequests, "TooManyRequests").ConfigureAwait(false);
+            await AssertRefusedAsync(signIn, HttpStatusCode.TooManyRequests, "TooManyRequests").ConfigureAwait(false);
+            Assert.That(header.Headers.RetryAfter?.Delta, Is.EqualTo(TimeSpan.FromSeconds(50)));
+            Assert.That(SetCookie(signIn), Is.Null, "a valid key is not checked either");
+            Assert.That(session.StatusCode, Is.EqualTo(HttpStatusCode.OK), "an open session is not a key check");
+        }
+
+        _time.Advance(TimeSpan.FromSeconds(50));
+        using var after = await GetAsync("/api/overview", TestCredentials.ApiKey).ConfigureAwait(false);
+        Assert.That(after.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    [Test]
+    public async Task AcceptedKeysDoNotCountAgainstTheLimit()
+    {
+        for (var request = 0; request < 3 * FailedAttempts.Limit; request++)
+        {
+            using var response = await GetAsync("/api/reports", TestCredentials.ApiKey).ConfigureAwait(false);
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+    }
+
+    /// <summary>The gate closes every endpoint that is not marked; this pins which ones are.</summary>
+    [Test]
+    public void OnlyTheSessionEndpointsAnswerWithoutACredential()
+    {
+        using var scope = _host.Server.Services.CreateScope();
+        var anonymous = scope.ServiceProvider.GetServices<EndpointDataSource>()
+            .SelectMany(source => source.Endpoints)
+            .Where(endpoint => endpoint.Metadata.GetMetadata<AnonymousAccessMetadata>() is not null)
+            .Select(endpoint => endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName);
+        Assert.That(anonymous, Is.EquivalentTo(new[] { "CreateSession", "DeleteSession" }));
+    }
+
+    /// <summary>The sign-in answers before a credential is checked, so the server reads a body no longer than a key
+    /// needs. Kestrel enforces the limit (413); the test server has no body limit to set, so this pins the endpoint's
+    /// declaration.</summary>
+    [Test]
+    public void TheSignInDeclaresItsBodyLimit()
+    {
+        using var scope = _host.Server.Services.CreateScope();
+        var limits = scope.ServiceProvider.GetServices<EndpointDataSource>()
+            .SelectMany(source => source.Endpoints)
+            .Where(endpoint => endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "CreateSession")
+            .Select(endpoint => endpoint.Metadata.GetMetadata<IRequestSizeLimitMetadata>()?.MaxRequestBodySize);
+        Assert.That(limits, Is.EqualTo(new long?[] { 1024 }));
+    }
+
+    /// <summary>What the gate logs about a key is its prefix: the secret part of a refused key, which may be a real
+    /// key with one mistyped character, does not reach the log.</summary>
+    [Test]
+    public void ARefusedKeyIsLoggedByItsPrefixAlone()
+    {
+        var logger = new ListLogger<AccessGate>();
+        var gate = new AccessGate(
+            ApiKeyStore.Parse(TestCredentials.Line("tests", TestCredentials.ApiKey) + "\n"),
+            new SessionTokens(TestCredentials.SessionKey), new FailedAttempts(_time),
+            Options.Create(new SessionLifetimeOptions()), _time, logger);
+        var mistyped = TestCredentials.ApiKey[..^1] + (TestCredentials.ApiKey[^1] == 'A' ? 'B' : 'A');
+        var (key, refusal) = gate.CheckKey(mistyped);
+        var (none, malformed) = gate.CheckKey("secret that is not a key");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(key, Is.Null);
+            Assert.That(refusal!.StatusCode, Is.EqualTo(401));
+            Assert.That(none, Is.Null);
+            Assert.That(malformed!.StatusCode, Is.EqualTo(401));
+            Assert.That(logger.Lines, Has.Count.EqualTo(2));
+            Assert.That(logger.Lines[0], Does.Contain(TestCredentials.PrefixOf(mistyped)).And.Not.Contain(mistyped[13..][..16]));
+            Assert.That(logger.Lines[1], Does.Contain("malformed").And.Not.Contain("secret that"));
+        }
+    }
+
+    private sealed class ListLogger<T> : ILogger<T>
+    {
+        public List<string> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Lines.Add(formatter(state, exception));
+    }
+}
+
+/// <summary>The host does not start without credentials it can check a request against.</summary>
+[TestFixture]
+public sealed class CredentialStartTests
+{
+    private static readonly string GoodKeys = TestCredentials.Line("tests", TestCredentials.NewKey()) + "\n";
+
+    private static WebApplication Build(string directory, Action<WebApplicationBuilder>? configure = null) =>
+        TestHost.Build("Production", configure: builder =>
+        {
+            builder.Configuration["CREDENTIALS_DIRECTORY"] = directory;
+            configure?.Invoke(builder);
+        });
+
+    [TestCase("")]
+    [TestCase("credentials")]
+    public async Task TheHostDoesNotStartWithoutAnAbsoluteCredentialsDirectory(string directory)
+    {
+        await using var app = Build(directory);
+        var thrown = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync()).ConfigureAwait(false);
+        Assert.That(thrown!.Message, Does.Contain("CREDENTIALS_DIRECTORY"));
+    }
+
+    [Test]
+    public async Task TheHostStartsWithAKeyFileAndA32ByteSessionKey()
+    {
+        await using var app = Build(TestCredentials.Write("# the operator's key\n" + GoodKeys, new byte[32]));
+        await app.StartAsync().ConfigureAwait(false);
+        await app.StopAsync().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task TheHostDoesNotStartWithoutAKey()
+    {
+        var secret = TestCredentials.NewKey();
+        var cases = new Dictionary<string, string>
+        {
+            ["no key file"] = TestCredentials.Write(null, new byte[32]),
+            ["an empty key file"] = TestCredentials.Write("", new byte[32]),
+            ["comments alone"] = TestCredentials.Write("# revoked\n", new byte[32]),
+            ["a plain key where a hash line belongs"] = TestCredentials.Write(secret + "\n", new byte[32]),
+            ["an oversized key file"] = TestCredentials.Write(new string('#', 64 * 1024 + 1), new byte[32]),
+        };
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var (label, directory) in cases)
+            {
+                await using var app = Build(directory);
+                var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => app.StartAsync(), label).ConfigureAwait(false);
+                Assert.That(thrown!.Message, Does.Contain(Path.Combine(directory, "api-keys")).And.Not.Contain(secret[13..]), label);
+            }
+        }
+    }
+
+    [Test]
+    public async Task TheHostDoesNotStartWithoutASessionKeyOf32Bytes()
+    {
+        var cases = new Dictionary<string, string>
+        {
+            ["no session key"] = TestCredentials.Write(GoodKeys, null),
+            ["an empty session key"] = TestCredentials.Write(GoodKeys, []),
+            ["31 bytes"] = TestCredentials.Write(GoodKeys, new byte[31]),
+            ["an oversized session key"] = TestCredentials.Write(GoodKeys, new byte[4097]),
+        };
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var (label, directory) in cases)
+            {
+                await using var app = Build(directory);
+                var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => app.StartAsync(), label).ConfigureAwait(false);
+                Assert.That(thrown!.Message, Does.Contain(Path.Combine(directory, "session-key")), label);
+            }
+        }
+    }
+
+    [TestCase("0", "90")]
+    [TestCase("31", "30")]
+    [TestCase("30", "0")]
+    [TestCase("30", "3651")]
+    [TestCase("thirty", "90")]
+    public async Task TheHostDoesNotStartWithLifetimesOutsideTheirRange(string idleDays, string absoluteDays)
+    {
+        await using var app = Build(TestCredentials.Directory, builder =>
+        {
+            builder.Configuration["Session:IdleTimeoutDays"] = idleDays;
+            builder.Configuration["Session:AbsoluteLifetimeDays"] = absoluteDays;
+        });
+        Assert.That(() => app.StartAsync(), Throws.InstanceOf<Exception>().With.Message.Contains("Session"));
+    }
+
+    [Test]
+    public async Task EqualLifetimesAreAccepted()
+    {
+        await using var app = Build(TestCredentials.Directory, builder =>
+        {
+            builder.Configuration["Session:IdleTimeoutDays"] = "1";
+            builder.Configuration["Session:AbsoluteLifetimeDays"] = "1";
+        });
+        await app.StartAsync().ConfigureAwait(false);
+        await app.StopAsync().ConfigureAwait(false);
+    }
+}

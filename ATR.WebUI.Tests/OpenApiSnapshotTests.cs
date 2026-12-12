@@ -11,7 +11,13 @@ namespace ATR.WebUI.Tests;
 [Category("Contract")]
 public sealed class OpenApiSnapshotTests
 {
-    private static readonly string[] Operations = ["GetAtrOverview", "ListAtrReports", "GetAtrReport", "QueryAtrReportRecords"];
+    private static readonly string[] Operations =
+    [
+        "GetAtrOverview", "ListAtrReports", "GetAtrReport", "QueryAtrReportRecords", "CreateSession", "DeleteSession",
+    ];
+
+    // The session's sign-in and sign-out; every other operation reads.
+    private static readonly string[] SessionOperations = ["post CreateSession", "delete DeleteSession"];
 
     private static string SnapshotPath => Path.Combine(RepositoryPaths.Root, "ATR.WebUI.Client", "openapi.json");
 
@@ -58,13 +64,38 @@ public sealed class OpenApiSnapshotTests
             .ToList();
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(operations.Select(o => o.Method), Is.All.EqualTo("get"), "the API is read-only");
+            Assert.That(operations.Where(o => o.Method != "get")
+                    .Select(o => o.Method + " " + o.Operation.GetProperty("operationId").GetString()),
+                Is.EquivalentTo(SessionOperations), "the API reads, apart from the session");
             Assert.That(operations.Select(o => o.Operation.GetProperty("operationId").GetString()), Is.EquivalentTo(Operations));
             foreach (var (_, operation) in operations)
             {
                 var envelope = "#/components/schemas/" + operation.GetProperty("operationId").GetString() + "ResponseDTO";
                 Assert.That(OpenApiDocuments.ResponseSchemas(operation), Is.All.EqualTo(envelope));
             }
+        }
+    }
+
+    /// <summary>Either credential reads every operation, and the session's own two need none.</summary>
+    [Test]
+    public void TheDocumentStatesWhichOperationsNeedACredential()
+    {
+        var schemes = _document.GetProperty("components").GetProperty("securitySchemes");
+        var open = _document.GetProperty("paths").EnumerateObject()
+            .SelectMany(path => path.Value.EnumerateObject().Select(method => method.Value))
+            .Where(operation => operation.TryGetProperty("security", out _))
+            .ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(string.Concat(_document.GetProperty("security").GetRawText().Where(c => !char.IsWhiteSpace(c))),
+                Is.EqualTo("""[{"ApiKey":[]},{"Session":[]}]"""));
+            Assert.That((schemes.GetProperty("ApiKey").GetProperty("in").GetString(),
+                schemes.GetProperty("ApiKey").GetProperty("name").GetString()), Is.EqualTo(("header", "X-Api-Key")));
+            Assert.That((schemes.GetProperty("Session").GetProperty("in").GetString(),
+                schemes.GetProperty("Session").GetProperty("name").GetString()), Is.EqualTo(("cookie", "__Host-atr-session")));
+            Assert.That(open.Select(o => o.GetProperty("operationId").GetString()),
+                Is.EquivalentTo(new[] { "CreateSession", "DeleteSession" }));
+            Assert.That(open.Select(o => o.GetProperty("security").GetArrayLength()), Is.All.Zero);
         }
     }
 

@@ -25,6 +25,12 @@ public sealed class ErrorEnvelopeTests(string environment)
     private async Task<(HttpResponseMessage Response, JsonElement Body)> SendAsync(HttpMethod method, string path)
     {
         using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
+        if (method != HttpMethod.Get)
+        {
+            // The access gate refuses a request that is not a GET without the service's own origin.
+            request.Headers.Add("Origin", "http://localhost");
+        }
+
         var response = await _host.Client.SendAsync(request).ConfigureAwait(false);
         var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
         using var document = JsonDocument.Parse(text);

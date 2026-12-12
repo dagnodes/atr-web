@@ -1,0 +1,215 @@
+using ATR.WebUI.ServiceInterface.Endpoints;
+using ATR.WebUI.ServiceInterface.Errors;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace ATR.WebUI.ServiceInterface.Access;
+
+/// <summary>
+/// Decides whether a request reaches an <c>/api</c> endpoint. A request is the gate's when its path lies under
+/// <c>/api</c> or the endpoint it matched declares an envelope; <c>/up</c> and the client's files carry no report data
+/// and pass. For a gated request, in this order:
+/// <list type="number">
+/// <item>a method other than GET needs an <c>Origin</c> equal to the request's own origin, and a
+/// <c>Sec-Fetch-Site</c> of <c>same-origin</c> when the browser sends one, or it is a 403: no other site's page
+/// signs a browser in or out;</item>
+/// <item>an endpoint marked <see cref="AnonymousAccessMetadata"/> passes;</item>
+/// <item>an <c>X-Api-Key</c> header decides alone when present: 200 for a key of the key file, 401 otherwise, 429
+/// while <see cref="FailedAttempts"/> refuses checks;</item>
+/// <item>the session cookie passes while its token is signed by the session key, its key is still in the key file,
+/// and it is inside both lifetimes; past half the idle timeout the response renews it;</item>
+/// <item>everything else is a 401.</item>
+/// </list>
+/// A refusal is written as the endpoint's envelope. Log lines name a key by its prefix and never hold a key or
+/// a cookie.
+/// </summary>
+public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, FailedAttempts failures,
+    IOptions<SessionLifetimeOptions> options, TimeProvider time, ILogger<AccessGate> logger)
+{
+    public const string ApiKeyHeader = "X-Api-Key";
+
+    /// <summary>The <c>__Host-</c> prefix makes a browser accept the cookie only with <c>Secure</c>, <c>Path=/</c>
+    /// and no <c>Domain</c>, so it is sent to this host name alone and not to another service on 127.0.0.1.</summary>
+    public const string SessionCookie = "__Host-atr-session";
+
+    private readonly TimeSpan _idleTimeout = TimeSpan.FromDays(options.Value.IdleTimeoutDays);
+    private readonly TimeSpan _absoluteLifetime = TimeSpan.FromDays(options.Value.AbsoluteLifetimeDays);
+
+    /// <summary>Returns true when the request may go on. Otherwise the refusal has been written.</summary>
+    public async Task<bool> AdmitAsync(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var request = context.Request;
+        var endpoint = context.GetEndpoint();
+        if (!request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
+            && endpoint?.Metadata.GetMetadata<EnvelopeMetadata>() is null)
+        {
+            return true;
+        }
+
+        if (!HttpMethods.IsGet(request.Method) && !IsSameOrigin(request))
+        {
+            Log.OriginRefused(logger, request.Method, request.Path, Printable(request.Headers.Origin.ToString()));
+            return await RefuseAsync(context, EnvelopeErrorResult.Forbidden(
+                "A request that changes state comes from this service's own pages, with their Origin.")).ConfigureAwait(false);
+        }
+
+        if (endpoint?.Metadata.GetMetadata<AnonymousAccessMetadata>() is not null)
+        {
+            return true;
+        }
+
+        var header = request.Headers[ApiKeyHeader];
+        if (header.Count > 0)
+        {
+            // Two headers are not a key; the joined value fails the check as any other text does.
+            var (key, refusal) = CheckKey(header.ToString());
+            return key is not null || await RefuseAsync(context, refusal!).ConfigureAwait(false);
+        }
+
+        if (!request.Cookies.TryGetValue(SessionCookie, out var token))
+        {
+            return await RefuseAsync(context, EnvelopeErrorResult.Unauthorized(
+                "This request needs an API key in X-Api-Key, or a session.")).ConfigureAwait(false);
+        }
+
+        var now = time.GetUtcNow();
+        var ticket = tokens.TryRead(token);
+        var reason = ticket is null ? "not a token of this service"
+            : !keys.Holds(ticket.KeyPrefix) ? "its API key is no longer in the key file"
+            : !IsLive(ticket, now) ? "past its lifetime"
+            : null;
+        if (reason is not null)
+        {
+            Log.SessionRefused(logger, reason, ticket?.KeyPrefix ?? "none");
+            ExpireCookie(context);
+            return await RefuseAsync(context, EnvelopeErrorResult.Unauthorized(
+                "The session has ended; enter the API key again.")).ConfigureAwait(false);
+        }
+
+        if (now - ticket!.RenewedAt > _idleTimeout / 2)
+        {
+            AppendCookie(context, ticket with { RenewedAt = now }, now);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Checks a presented key. Returns its entry, or the refusal to write: 429 while failed checks have reached their
+    /// limit, in which case the key is not looked at, and 401 for a key the key file does not hold.
+    /// </summary>
+    public (ApiKeyEntry? Key, EnvelopeErrorResult? Refusal) CheckKey(string? presented)
+    {
+        if (failures.Admit() is { } wait)
+        {
+            Log.KeyNotChecked(logger, FailedAttempts.Limit);
+            return (null, EnvelopeErrorResult.TooManyRequests(
+                "Too many API keys were refused; no key is checked until the time in Retry-After has passed.", wait));
+        }
+
+        if (keys.Find(presented) is not { } key)
+        {
+            Log.KeyRefused(logger, ApiKeyStore.PrefixOf(presented) ?? "malformed");
+            return (null, EnvelopeErrorResult.Unauthorized("The API key is not valid."));
+        }
+
+        failures.Succeeded();
+        return (key, null);
+    }
+
+    /// <summary>Starts a session for <paramref name="key"/> on the response and returns when it ends at the
+    /// latest.</summary>
+    public DateTimeOffset SignIn(HttpContext context, ApiKeyEntry key)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(key);
+        var now = time.GetUtcNow();
+        var ticket = new SessionTicket(key.Prefix, now, now);
+        AppendCookie(context, ticket, now);
+        Log.SignedIn(logger, key.Name, key.Prefix);
+        return DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds()) + _absoluteLifetime;
+    }
+
+    /// <summary>Expires the session cookie on the response. The token it held stays valid until its lifetime ends;
+    /// the service keeps no list of sessions, which would be a file to write.</summary>
+    public static void ExpireCookie(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        context.Response.Cookies.Delete(SessionCookie, CookieAttributes());
+    }
+
+    private bool IsLive(SessionTicket ticket, DateTimeOffset now) =>
+        ticket.RenewedAt <= now && now - ticket.RenewedAt < _idleTimeout && now - ticket.SignedInAt < _absoluteLifetime;
+
+    private void AppendCookie(HttpContext context, SessionTicket ticket, DateTimeOffset now)
+    {
+        var attributes = CookieAttributes();
+        // The browser drops the cookie when the session would end unused, and never later than the absolute end.
+        var untilAbsoluteEnd = ticket.SignedInAt + _absoluteLifetime - now;
+        attributes.MaxAge = untilAbsoluteEnd < _idleTimeout ? untilAbsoluteEnd : _idleTimeout;
+        context.Response.Cookies.Append(SessionCookie, tokens.Write(ticket), attributes);
+    }
+
+    // HttpOnly keeps the token from page scripts; SameSite=Strict keeps the cookie off every cross-site request.
+    private static CookieOptions CookieAttributes() => new()
+    {
+        Path = "/",
+        Secure = true,
+        HttpOnly = true,
+        SameSite = SameSiteMode.Strict,
+        IsEssential = true,
+    };
+
+    private static bool IsSameOrigin(HttpRequest request)
+    {
+        var origin = request.Headers.Origin;
+        if (origin.Count != 1
+            || !string.Equals(origin[0], request.Scheme + "://" + request.Host.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var site = request.Headers["Sec-Fetch-Site"];
+        return site.Count == 0 || (site.Count == 1 && site[0] == "same-origin");
+    }
+
+    /// <summary>A request header as a log line may hold it: bounded, and without control characters.</summary>
+    private static string Printable(string value)
+    {
+        var text = value.Length > 128 ? value[..128] : value;
+        return string.Create(text.Length, text, static (span, source) =>
+        {
+            for (var index = 0; index < span.Length; index++)
+            {
+                span[index] = char.IsControl(source[index]) ? '?' : source[index];
+            }
+        });
+    }
+
+    private static async Task<bool> RefuseAsync(HttpContext context, EnvelopeErrorResult refusal)
+    {
+        await refusal.ExecuteAsync(context).ConfigureAwait(false);
+        return false;
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(Level = LogLevel.Information, Message = "Session started with API key {Name}, prefix {Prefix}")]
+        public static partial void SignedIn(ILogger logger, string name, string prefix);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "API key refused, prefix {Prefix}")]
+        public static partial void KeyRefused(ILogger logger, string prefix);
+
+        [LoggerMessage(Level = LogLevel.Warning,
+            Message = "API key not checked: {Limit} keys were refused within a minute")]
+        public static partial void KeyNotChecked(ILogger logger, int limit);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Session refused: {Reason}; key prefix {Prefix}")]
+        public static partial void SessionRefused(ILogger logger, string reason, string prefix);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "{Method} {Path} refused: its Origin is {Origin}")]
+        public static partial void OriginRefused(ILogger logger, string method, PathString path, string origin);
+    }
+}

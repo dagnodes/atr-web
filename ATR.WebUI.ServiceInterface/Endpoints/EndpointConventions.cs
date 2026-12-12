@@ -8,14 +8,21 @@ namespace ATR.WebUI.ServiceInterface.Endpoints;
 /// <summary>The envelope type an endpoint writes for success and for every error.</summary>
 public sealed record EnvelopeMetadata(Type EnvelopeType);
 
+/// <summary>Marks an <c>/api</c> endpoint that answers without a credential. The access gate requires one of every
+/// endpoint that lacks the mark, so an endpoint added without a thought for access is a closed one.</summary>
+public sealed record AnonymousAccessMetadata;
+
 public static class EndpointConventions
 {
     private static readonly int[] ResponseStatusCodes =
     [
         StatusCodes.Status200OK,
         StatusCodes.Status400BadRequest,
+        StatusCodes.Status401Unauthorized,
+        StatusCodes.Status403Forbidden,
         StatusCodes.Status404NotFound,
         StatusCodes.Status410Gone,
+        StatusCodes.Status429TooManyRequests,
         StatusCodes.Status500InternalServerError,
         StatusCodes.Status503ServiceUnavailable,
     ];
@@ -33,6 +40,11 @@ public static class EndpointConventions
 
         return builder;
     }
+
+    /// <summary>Lets the endpoint answer a request that carries no API key and no session: the sign-in, which
+    /// is where a credential is presented, and the sign-out, which only expires a cookie.</summary>
+    public static RouteHandlerBuilder AllowWithoutCredential(this RouteHandlerBuilder builder) =>
+        builder.WithMetadata(new AnonymousAccessMetadata());
 
     /// <summary>
     /// Throws <see cref="InvalidOperationException"/> naming every endpoint under <c>/api</c> that lacks

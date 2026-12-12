@@ -9,3 +9,7 @@ export type { GetAtrReport$Params as GetAtrReport$Params } from './fn/reports/ge
 export { getAtrReport as getAtrReport } from './fn/reports/get-atr-report';
 export type { QueryAtrReportRecords$Params as QueryAtrReportRecords$Params } from './fn/reports/query-atr-report-records';
 export { queryAtrReportRecords as queryAtrReportRecords } from './fn/reports/query-atr-report-records';
+export type { CreateSession$Params as CreateSession$Params } from './fn/session/create-session';
+export { createSession as createSession } from './fn/session/create-session';
+export type { DeleteSession$Params as DeleteSession$Params } from './fn/session/delete-session';
+export { deleteSession as deleteSession } from './fn/session/delete-session';

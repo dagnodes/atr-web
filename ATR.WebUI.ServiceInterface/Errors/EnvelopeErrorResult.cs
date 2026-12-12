@@ -5,17 +5,20 @@ using Microsoft.AspNetCore.Http.Metadata;
 namespace ATR.WebUI.ServiceInterface.Errors;
 
 /// <summary>
-/// The typed result of an expected failure: a rejected query parameter or an unknown report. It is written by
+/// The typed result of an expected failure: a rejected query parameter, an unknown report, or a request the access
+/// gate refuses. It is written by
 /// <see cref="EnvelopeErrorWriter"/>, so the body is the endpoint's envelope, exactly as for an exception.
 /// </summary>
 public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
 {
     private readonly ResponseStatus _status;
+    private readonly (string Name, string Value)? _header;
 
-    private EnvelopeErrorResult(int statusCode, ResponseStatus status)
+    private EnvelopeErrorResult(int statusCode, ResponseStatus status, (string Name, string Value)? header = null)
     {
         StatusCode = statusCode;
         _status = status;
+        _header = header;
     }
 
     public int StatusCode { get; }
@@ -35,6 +38,32 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
     public static EnvelopeErrorResult NotFound(string message) => new(StatusCodes.Status404NotFound,
         new ResponseStatus { ErrorCode = "NotFound", Message = message });
 
-    public Task ExecuteAsync(HttpContext httpContext) =>
-        EnvelopeErrorWriter.WriteAsync(httpContext, StatusCode, _status, null);
+    /// <summary>401 <c>Unauthorized</c>: no credential, or one that is not accepted. The challenge names the
+    /// scheme a script answers with; a browser does not prompt for a scheme it does not know.</summary>
+    public static EnvelopeErrorResult Unauthorized(string message) => new(StatusCodes.Status401Unauthorized,
+        new ResponseStatus { ErrorCode = "Unauthorized", Message = message },
+        ("WWW-Authenticate", "ApiKey realm=\"atr-webui\""));
+
+    /// <summary>403 <c>Forbidden</c>: a request that changes state and did not come from the service's own
+    /// pages.</summary>
+    public static EnvelopeErrorResult Forbidden(string message) => new(StatusCodes.Status403Forbidden,
+        new ResponseStatus { ErrorCode = "Forbidden", Message = message });
+
+    /// <summary>429 <c>TooManyRequests</c> with <c>Retry-After</c> in whole seconds, rounded up.</summary>
+    public static EnvelopeErrorResult TooManyRequests(string message, TimeSpan retryAfter) => new(
+        StatusCodes.Status429TooManyRequests,
+        new ResponseStatus { ErrorCode = "TooManyRequests", Message = message },
+        ("Retry-After", Math.Max(1, (long)Math.Ceiling(retryAfter.TotalSeconds))
+            .ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+    public Task ExecuteAsync(HttpContext httpContext)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        if (_header is (var name, var value))
+        {
+            httpContext.Response.Headers[name] = value;
+        }
+
+        return EnvelopeErrorWriter.WriteAsync(httpContext, StatusCode, _status, null);
+    }
 }

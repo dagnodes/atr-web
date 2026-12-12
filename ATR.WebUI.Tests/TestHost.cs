@@ -6,7 +6,8 @@ namespace ATR.WebUI.Tests;
 
 /// <summary>The application's pipeline from <c>Program.Build</c> on a test server, with probe endpoints mapped where
 /// the application's own endpoints go. <c>configure</c> runs before <c>Program.Build</c>, so a service a test
-/// registers there replaces one the application only adds when absent, such as the <c>TimeProvider</c>.</summary>
+/// registers there replaces one the application only adds when absent, such as the <c>TimeProvider</c>. The host
+/// reads the credentials of <see cref="TestCredentials"/>, and <see cref="Client"/> sends their API key.</summary>
 internal sealed class TestHost : IAsyncDisposable
 {
     private readonly WebApplication _app;
@@ -15,9 +16,15 @@ internal sealed class TestHost : IAsyncDisposable
     {
         _app = app;
         Client = app.GetTestClient();
+        Client.DefaultRequestHeaders.Add("X-Api-Key", TestCredentials.ApiKey);
+        Anonymous = app.GetTestClient();
     }
 
+    /// <summary>Sends the test API key on every request.</summary>
     public HttpClient Client { get; }
+
+    /// <summary>Sends no credential, and no cookie a response set: a test adds the header it is about.</summary>
+    public HttpClient Anonymous { get; }
 
     /// <summary>The test server itself, for a request an <see cref="HttpClient"/> cannot express, such as one
     /// without a <c>Host</c> header.</summary>
@@ -33,6 +40,7 @@ internal sealed class TestHost : IAsyncDisposable
         });
         builder.WebHost.UseTestServer();
         builder.Configuration["Snapshots:Root"] = RepositoryPaths.Fixture("clean");
+        builder.Configuration["CREDENTIALS_DIRECTORY"] = TestCredentials.Directory;
         configure?.Invoke(builder);
         return Program.Build(builder, mapEndpoints);
     }
@@ -48,6 +56,7 @@ internal sealed class TestHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Client.Dispose();
+        Anonymous.Dispose();
         await _app.DisposeAsync().ConfigureAwait(false);
     }
 }

@@ -70,7 +70,7 @@ public sealed class OpenApiConfigTests
         {
             Assert.That(operation.GetProperty("operationId").GetString(), Is.EqualTo("GetProbe"));
             Assert.That(operation.GetProperty("responses").EnumerateObject().Select(r => r.Name),
-                Is.EquivalentTo(new[] { "200", "400", "404", "410", "500", "503" }));
+                Is.EquivalentTo(new[] { "200", "400", "401", "403", "404", "410", "429", "500", "503" }));
             Assert.That(references, Is.All.EqualTo("#/components/schemas/GetProbeResponseDTO"));
             Assert.That(_document.GetProperty("paths").EnumerateObject().Select(p => p.Name), Has.None.Contains("{**path}"),
                 "the /api fallback is not described");

@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace ATR.WebUI.Tests;
@@ -9,7 +10,8 @@ public sealed class SmokeTests
     private WebApplicationFactory<Program> _factory = null!;
 
     [OneTimeSetUp]
-    public void StartApp() => _factory = new WebApplicationFactory<Program>();
+    public void StartApp() => _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        builder.UseSetting("CREDENTIALS_DIRECTORY", TestCredentials.Directory));
 
     [OneTimeTearDown]
     public void StopApp() => _factory.Dispose();
