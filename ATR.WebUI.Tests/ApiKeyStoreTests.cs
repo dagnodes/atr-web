@@ -21,8 +21,9 @@ public sealed class ApiKeyStoreTests
             Assert.That(store.Find(Key)?.Name, Is.EqualTo("admin"));
             Assert.That(store.Find(Other)?.Prefix, Is.EqualTo(TestCredentials.PrefixOf(Other)));
             Assert.That(store.Entries.Select(entry => entry.Name), Is.EqualTo(new[] { "admin", "ci" }));
-            Assert.That(store.Holds(TestCredentials.PrefixOf(Key)), Is.True);
-            Assert.That(store.Holds("00000000"), Is.False);
+            Assert.That(store.FindByPrefix(TestCredentials.PrefixOf(Key))?.Id, Is.EqualTo(TestCredentials.IdOf(Key)));
+            Assert.That(store.FindByPrefix(TestCredentials.PrefixOf(Other))?.Id, Is.Not.EqualTo(TestCredentials.IdOf(Key)));
+            Assert.That(store.FindByPrefix("00000000"), Is.Null);
         }
     }
 

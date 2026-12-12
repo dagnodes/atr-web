@@ -18,8 +18,8 @@ namespace ATR.WebUI.ServiceInterface.Access;
 /// <item>an <c>X-Api-Key</c> header decides alone when present: 200 for a key of the key file, 401 otherwise, 429
 /// while <see cref="FailedAttempts"/> refuses checks;</item>
 /// <item>the session cookie passes on the session host (<see cref="BrowserSessionOptions.Host"/>) while its token
-/// is signed by the session key, its key is still in the key file, and it is inside both lifetimes; past half the
-/// idle timeout the response renews it;</item>
+/// is signed by the session key, names a key of the key file by prefix and by <see cref="ApiKeyEntry.Id"/>, and is
+/// inside both lifetimes; past half the idle timeout the response renews it;</item>
 /// <item>everything else is a 401.</item>
 /// </list>
 /// A refusal is written as the endpoint's envelope. Log lines name a key by its prefix and never hold a key or
@@ -40,6 +40,10 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     private readonly string _sessionHost = options.Value.Host;
     private readonly TimeSpan _idleTimeout = TimeSpan.FromDays(options.Value.IdleTimeoutDays);
     private readonly TimeSpan _absoluteLifetime = TimeSpan.FromDays(options.Value.AbsoluteLifetimeDays);
+
+    // 1 from the first check the limit refuses until a check begins again, so a flood of refused checks writes one
+    // log line for each time the limit is reached and not one for each request.
+    private int _limitLogged;
 
     /// <summary>Returns true when the request may go on. Otherwise the refusal has been written.</summary>
     public async Task<bool> AllowAsync(HttpContext context)
@@ -83,20 +87,21 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         var now = time.GetUtcNow();
         var ticket = tokens.TryRead(token);
         var reason = ticket is null ? "not a token of this service"
-            : !keys.Holds(ticket.KeyPrefix) ? "its API key is no longer in the key file"
+            : keys.FindByPrefix(ticket.KeyPrefix)?.Id != ticket.KeyId ? "its API key is no longer in the key file"
             : !IsLive(ticket, now) ? "past its lifetime"
             : null;
         if (reason is not null)
         {
+            // The refusal leaves the cookie alone: a response to an older request can arrive after a new sign-in,
+            // and a Set-Cookie on it would remove the cookie that sign-in set.
             Log.SessionRefused(logger, reason, ticket?.KeyPrefix ?? "none");
-            ExpireCookie(context);
             return await RefuseAsync(context, EnvelopeErrorResult.Unauthorized(
                 "The session has ended; enter the API key again.")).ConfigureAwait(false);
         }
 
-        if (now - ticket!.RenewedAt > _idleTimeout / 2)
+        if (now - ticket!.IssuedAt > _idleTimeout / 2)
         {
-            AppendCookie(context, ticket with { RenewedAt = now }, now);
+            AppendCookie(context, ticket with { IssuedAt = now }, now);
         }
 
         return true;
@@ -108,12 +113,18 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     /// </summary>
     public (ApiKeyEntry? Key, EnvelopeErrorResult? Refusal) CheckKey(string? presented)
     {
-        if (failures.Begin() is { } wait)
+        if (!failures.TryBegin(out var attempt, out var wait))
         {
-            Log.KeyNotChecked(logger, FailedAttempts.Limit);
+            if (Interlocked.Exchange(ref _limitLogged, 1) == 0)
+            {
+                Log.KeyNotChecked(logger, FailedAttempts.Limit);
+            }
+
             return (null, EnvelopeErrorResult.TooManyRequests(
                 "Too many API keys were refused; no key is checked until the time in Retry-After has passed.", wait));
         }
+
+        Volatile.Write(ref _limitLogged, 0);
 
         if (keys.Find(presented) is not { } key)
         {
@@ -121,7 +132,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
             return (null, EnvelopeErrorResult.Unauthorized("The API key is not valid."));
         }
 
-        failures.Succeeded();
+        failures.Succeeded(attempt);
         return (key, null);
     }
 
@@ -135,14 +146,13 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         return string.Equals(request.Host.Host, _sessionHost, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>The 403 of a sign-in under another host name; it names the session host, which is configuration
-    /// and not a secret.</summary>
+    /// <summary>The 403 of a sign-in under another host name. Its error code and <c>meta.sessionHost</c> name the
+    /// session host, which is configuration and not a secret, so the key page can say where to sign in.</summary>
     public EnvelopeErrorResult RefuseOtherHost(HttpRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         Log.HostRefused(logger, Printable(request.Host.Host), _sessionHost);
-        return EnvelopeErrorResult.Forbidden(
-            $"A browser signs in under the host name {_sessionHost}; a cookie set under another name of this address would be sent to other services on it.");
+        return EnvelopeErrorResult.WrongSessionHost(_sessionHost);
     }
 
     /// <summary>Starts a session for <paramref name="key"/> on the response and returns when it ends at the
@@ -152,14 +162,18 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(key);
         var now = time.GetUtcNow();
-        var ticket = new SessionTicket(key.Prefix, now, now);
+        var ticket = new SessionTicket(key.Prefix, key.Id, now, now);
         AppendCookie(context, ticket, now);
         Log.SignedIn(logger, key.Name, key.Prefix);
         return DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds()) + _absoluteLifetime;
     }
 
-    /// <summary>Expires the session cookie on the response. The token it held stays valid until its lifetime ends;
-    /// the service does not keep a list of sessions, which would be a file to write.</summary>
+    /// <summary>
+    /// Expires the session cookie on the response, which removes it from the browser that receives the response
+    /// and does not end the session: the token stays valid until its lifetime ends, since the service does not
+    /// keep a list of sessions, which would be a file to write. A renewal answered after this response sets the
+    /// cookie again.
+    /// </summary>
     public static void ExpireCookie(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -167,7 +181,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     }
 
     private bool IsLive(SessionTicket ticket, DateTimeOffset now) =>
-        ticket.RenewedAt <= now + ClockSkew && now - ticket.RenewedAt < _idleTimeout && now - ticket.SignedInAt < _absoluteLifetime;
+        ticket.IssuedAt <= now + ClockSkew && now - ticket.IssuedAt < _idleTimeout && now - ticket.SignedInAt < _absoluteLifetime;
 
     private void AppendCookie(HttpContext context, SessionTicket ticket, DateTimeOffset now)
     {
@@ -229,7 +243,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         public static partial void KeyRefused(ILogger logger, string prefix);
 
         [LoggerMessage(Level = LogLevel.Warning,
-            Message = "API key not checked: {Limit} keys were refused within a minute")]
+            Message = "API keys are not checked: {Limit} keys were refused within a minute")]
         public static partial void KeyNotChecked(ILogger logger, int limit);
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Session refused: {Reason}; key prefix {Prefix}")]

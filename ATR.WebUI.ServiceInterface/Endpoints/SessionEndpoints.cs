@@ -25,7 +25,7 @@ public static class SessionEndpoints
         endpoints.MapPost("/api/session", SignIn)
             .ProducesEnvelope<CreateSessionResponseDTO>()
             .AllowWithoutCredential()
-            .WithMetadata(new BodyLimit())
+            .WithMetadata(new SignInBodyLimit())
             .WithTags("Session")
             .WithName("CreateSession");
         endpoints.MapDelete("/api/session", SignOut)
@@ -65,7 +65,7 @@ public static class SessionEndpoints
     }
 
     /// <summary>Routing sets the server's body limit for the request from this, before the body is bound.</summary>
-    private sealed class BodyLimit : IRequestSizeLimitMetadata
+    private sealed class SignInBodyLimit : IRequestSizeLimitMetadata
     {
         public long? MaxRequestBodySize => MaxSignInBodyLength;
     }

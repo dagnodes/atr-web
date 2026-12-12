@@ -24,6 +24,10 @@ internal static class TestCredentials
 
     public static string PrefixOf(string key) => key.Substring(4, 8);
 
+    /// <summary>What a session token names <paramref name="key"/> by: the first 16 bytes of its SHA-256.</summary>
+    public static string IdOf(string key) =>
+        Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(key)).AsSpan(0, 16));
+
     /// <summary>The key file's line for <paramref name="key"/>, without a line end.</summary>
     public static string Line(string name, string key) =>
         $"{name} {PrefixOf(key)} {Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(key)))}";

@@ -49,6 +49,17 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
     public static EnvelopeErrorResult Forbidden(string message) => new(StatusCodes.Status403Forbidden,
         new ResponseStatus { ErrorCode = "Forbidden", Message = message });
 
+    /// <summary>403 <c>WrongSessionHost</c>: a sign-in under a host name other than the one sessions live under,
+    /// which <c>meta.sessionHost</c> states for the client to show.</summary>
+    public static EnvelopeErrorResult WrongSessionHost(string sessionHost) => new(StatusCodes.Status403Forbidden,
+        new ResponseStatus
+        {
+            ErrorCode = "WrongSessionHost",
+            Message = $"A browser signs in under the host name {sessionHost}; a cookie set under another name of "
+                      + "this address would be sent to other services on it.",
+            Meta = new Dictionary<string, string> { ["sessionHost"] = sessionHost },
+        });
+
     /// <summary>429 <c>TooManyRequests</c> with <c>Retry-After</c> in whole seconds, rounded up.</summary>
     public static EnvelopeErrorResult TooManyRequests(string message, TimeSpan retryAfter) => new(
         StatusCodes.Status429TooManyRequests,

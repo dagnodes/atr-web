@@ -5,9 +5,10 @@ using System.Text.Json.Serialization;
 
 namespace ATR.WebUI.ServiceInterface.Access;
 
-/// <summary>What a session token states: the key that signed in, by its prefix, when it did, and when the token was
-/// last issued. Both times are whole seconds.</summary>
-public sealed record SessionTicket(string KeyPrefix, DateTimeOffset SignedInAt, DateTimeOffset RenewedAt);
+/// <summary>What a session token states: the key that signed in, by its prefix and by its
+/// <see cref="ApiKeyEntry.Id"/>, when it signed in, and when this token was issued, which is the sign-in time for
+/// the first token of a session and the renewal time for a later one. Both times are whole seconds.</summary>
+public sealed record SessionTicket(string KeyPrefix, string KeyId, DateTimeOffset SignedInAt, DateTimeOffset IssuedAt);
 
 /// <summary>
 /// Writes and checks the value of the session cookie: <c>base64url(json) "." base64url(HMAC-SHA256(label + json))</c>
@@ -57,15 +58,16 @@ public sealed class SessionTokens
         {
             V = Version,
             K = ticket.KeyPrefix,
+            H = ticket.KeyId,
             I = ticket.SignedInAt.ToUnixTimeSeconds(),
-            R = ticket.RenewedAt.ToUnixTimeSeconds(),
+            T = ticket.IssuedAt.ToUnixTimeSeconds(),
         }, SerializerOptions);
         return Base64Url.EncodeToString(payload) + "." + Base64Url.EncodeToString(Sign(payload));
     }
 
     /// <summary>Returns the ticket <paramref name="token"/> states, or null for one that is too long, malformed,
-    /// signed by another key or holds a field outside its form. Whether the ticket is still in its lifetime is the
-    /// caller's check.</summary>
+    /// signed by another key or holds a field outside its form. Whether the ticket's key is still in the key file and
+    /// whether the ticket is inside its lifetime are the caller's checks.</summary>
     public SessionTicket? TryRead(string? token)
     {
         if (token is null)
@@ -97,14 +99,17 @@ public sealed class SessionTokens
         }
 
         // The bounds keep FromUnixTimeSeconds inside DateTimeOffset's range.
-        if (payload is not { V: Version, K: { } prefix, I: >= 0 and <= MaxUnixSeconds, R: >= 0 and <= MaxUnixSeconds }
-            || payload.I > payload.R)
+        if (payload is not
+            {
+                V: Version, K: { } prefix, H: { } keyId, I: >= 0 and <= MaxUnixSeconds, T: >= 0 and <= MaxUnixSeconds,
+            }
+            || payload.I > payload.T)
         {
             return null;
         }
 
-        return new SessionTicket(prefix, DateTimeOffset.FromUnixTimeSeconds(payload.I),
-            DateTimeOffset.FromUnixTimeSeconds(payload.R));
+        return new SessionTicket(prefix, keyId, DateTimeOffset.FromUnixTimeSeconds(payload.I),
+            DateTimeOffset.FromUnixTimeSeconds(payload.T));
     }
 
     private byte[] Sign(byte[] payload)
@@ -121,10 +126,13 @@ public sealed class SessionTokens
         [JsonPropertyName("k")]
         public string? K { get; set; }
 
+        [JsonPropertyName("h")]
+        public string? H { get; set; }
+
         [JsonPropertyName("i")]
         public long I { get; set; }
 
-        [JsonPropertyName("r")]
-        public long R { get; set; }
+        [JsonPropertyName("t")]
+        public long T { get; set; }
     }
 }

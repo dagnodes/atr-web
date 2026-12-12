@@ -1,11 +1,12 @@
 using System.Buffers;
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 
 namespace ATR.WebUI.ServiceInterface.Access;
 
-/// <summary>One line of the key file: the name the operator revokes it by, the prefix a log line and a session token
-/// name it by, and the SHA-256 of the whole key.</summary>
+/// <summary>One line of the key file: the name the operator revokes it by, the prefix a log line names it by, and
+/// the SHA-256 of the whole key.</summary>
 public sealed class ApiKeyEntry
 {
     internal ApiKeyEntry(string name, string prefix, byte[] hash)
@@ -13,11 +14,19 @@ public sealed class ApiKeyEntry
         Name = name;
         Prefix = prefix;
         Hash = hash;
+        Id = Base64Url.EncodeToString(hash.AsSpan(0, 16));
     }
 
     public string Name { get; }
 
     public string Prefix { get; }
+
+    /// <summary>
+    /// What a session token names its key by: the first 128 bits of the key's SHA-256. A prefix is 32 bits and
+    /// <c>install.sh</c> keeps it unique among the keys of the file at that moment, so a later key can take the prefix
+    /// of a removed one; a token bound to the prefix alone would then be accepted again.
+    /// </summary>
+    public string Id { get; }
 
     internal byte[] Hash { get; }
 }
@@ -111,8 +120,9 @@ public sealed class ApiKeyStore
         return CryptographicOperations.FixedTimeEquals(hash, known ? entry!.Hash : NoHash) && known ? entry : null;
     }
 
-    /// <summary>True while the key file holds a key with this prefix; a session token names its key by it.</summary>
-    public bool Holds(string prefix) => _byPrefix.ContainsKey(prefix);
+    /// <summary>The entry with this prefix, or null. It finds the line a prefix names; whether a session token
+    /// belongs to that line's key is the comparison of <see cref="ApiKeyEntry.Id"/>.</summary>
+    public ApiKeyEntry? FindByPrefix(string prefix) => _byPrefix.GetValueOrDefault(prefix);
 
     /// <summary>The prefix of a key in the form <see cref="ApiKeyStore"/> states, or null for any other text. The prefix is the one part of
     /// a presented key that a log line may hold.</summary>

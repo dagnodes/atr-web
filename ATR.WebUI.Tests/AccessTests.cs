@@ -104,8 +104,12 @@ public sealed class AccessTests
         return CookieOf(response);
     }
 
-    private static string Token(string prefix, DateTimeOffset signedIn, DateTimeOffset renewed, byte[]? key = null) =>
-        Cookie + "=" + new SessionTokens(key ?? TestCredentials.SessionKey).Write(new SessionTicket(prefix, signedIn, renewed));
+    /// <summary>A cookie for a token the test signs itself, for the test key unless <paramref name="keyId"/> says
+    /// otherwise.</summary>
+    private static string Token(string prefix, DateTimeOffset signedIn, DateTimeOffset issued, byte[]? key = null,
+        string? keyId = null) =>
+        Cookie + "=" + new SessionTokens(key ?? TestCredentials.SessionKey).Write(
+            new SessionTicket(prefix, keyId ?? TestCredentials.IdOf(TestCredentials.ApiKey), signedIn, issued));
 
     private static async Task AssertRefusedAsync(HttpResponseMessage response, HttpStatusCode status, string errorCode)
     {
@@ -382,9 +386,11 @@ public sealed class AccessTests
         using var withKey = await OnHostAsync(HttpMethod.Get, "/api/overview", TestCredentials.ApiKey).ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
-            await AssertRefusedAsync(signIn, HttpStatusCode.Forbidden, "Forbidden").ConfigureAwait(false);
+            await AssertRefusedAsync(signIn, HttpStatusCode.Forbidden, "WrongSessionHost").ConfigureAwait(false);
             Assert.That(SetCookie(signIn), Is.Null, "no cookie under another name");
-            Assert.That(await signIn.Content.ReadAsStringAsync().ConfigureAwait(false), Does.Contain("host name localhost"));
+            using var body = JsonDocument.Parse(await signIn.Content.ReadAsStringAsync().ConfigureAwait(false));
+            Assert.That(body.RootElement.GetProperty("responseStatus").GetProperty("meta").GetProperty("sessionHost").GetString(),
+                Is.EqualTo("localhost"), "the key page shows where to sign in");
             await AssertRefusedAsync(withCookie, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
             Assert.That(SetCookie(withCookie), Is.Null, "a cookie under another name is not this service's to expire");
             Assert.That(withKey.StatusCode, Is.EqualTo(HttpStatusCode.OK));
@@ -497,7 +503,8 @@ public sealed class AccessTests
         {
             Assert.That(lastSecond.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             await AssertRefusedAsync(ended, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
-            Assert.That(SetCookie(ended), Does.Contain("expires=Thu, 01 Jan 1970").IgnoreCase, "the ended cookie is removed");
+            // This answer can reach the browser after the answer of a newer sign-in, whose cookie it would remove.
+            Assert.That(SetCookie(ended), Is.Null, "a refused session's answer leaves the cookie alone");
         }
     }
 
@@ -537,6 +544,8 @@ public sealed class AccessTests
         var cases = new Dictionary<string, string>
         {
             ["a key that is not in the key file"] = Token("00000000", Start, Start),
+            ["the prefix of a key of the file, and another key's id"] =
+                Token(prefix, Start, Start, keyId: TestCredentials.IdOf(TestCredentials.NewKey())),
             ["signed with another session key"] = Token(prefix, Start, Start, new byte[32]),
             ["dated more than a minute after now"] = Token(prefix, Start, Start.AddSeconds(61)),
             ["signed in after now"] = Token(prefix, Start.AddDays(1), Start.AddDays(1)),
@@ -599,6 +608,72 @@ public sealed class AccessTests
         {
             using var response = await GetAsync("/api/reports", TestCredentials.ApiKey).ConfigureAwait(false);
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+    }
+
+    /// <summary>
+    /// A prefix is 32 bits and unique only among the keys of the file at one moment, so a key drawn after another
+    /// was removed can carry the removed key's prefix. The removed key's sessions stay ended: a token names its key
+    /// by the first 128 bits of the key's hash as well.
+    /// </summary>
+    [Test]
+    public async Task ARemovedKeysSessionStaysEndedWhenANewKeyTakesItsPrefix()
+    {
+        var removed = TestCredentials.NewKey();
+        var successor = removed[..13] + TestCredentials.NewKey()[13..];
+        var directory = TestCredentials.Write(TestCredentials.Line("tests", successor) + "\n", TestCredentials.SessionKey);
+        await using var host = await TestHost.StartAsync("Production", configure: builder =>
+        {
+            builder.Configuration["CREDENTIALS_DIRECTORY"] = directory;
+            builder.Services.AddSingleton<TimeProvider>(_time);
+        }).ConfigureAwait(false);
+        var prefix = TestCredentials.PrefixOf(removed);
+
+        using var old = await ReadAsync(Token(prefix, Start, Start, keyId: TestCredentials.IdOf(removed))).ConfigureAwait(false);
+        using var current = await ReadAsync(Token(prefix, Start, Start, keyId: TestCredentials.IdOf(successor))).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(TestCredentials.PrefixOf(successor), Is.EqualTo(prefix), "the two keys share the prefix");
+            Assert.That(old.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(current.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+
+        async Task<HttpResponseMessage> ReadAsync(string cookie)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/overview", UriKind.Relative));
+            request.Headers.Add("Cookie", cookie);
+            return await host.Anonymous.SendAsync(request).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>A flood of refused checks writes one line when the limit is reached, not one per request, and one
+    /// more each time the limit is reached again.</summary>
+    [Test]
+    public void StoppedKeyChecksAreLoggedOncePerTimeTheLimitIsReached()
+    {
+        var logger = new ListLogger<AccessGate>();
+        var gate = new AccessGate(
+            ApiKeyStore.Parse(TestCredentials.Line("tests", TestCredentials.ApiKey) + "\n"),
+            new SessionTokens(TestCredentials.SessionKey), new FailedAttempts(_time),
+            Options.Create(new BrowserSessionOptions()), _time, logger);
+        for (var check = 0; check < FailedAttempts.Limit + 50; check++)
+        {
+            gate.CheckKey("not a key");
+        }
+
+        var stopped = logger.Lines.Count(line => line.Contains("are not checked", StringComparison.Ordinal));
+        _time.Advance(FailedAttempts.Window);
+        for (var check = 0; check < FailedAttempts.Limit + 50; check++)
+        {
+            gate.CheckKey("not a key");
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(stopped, Is.EqualTo(1));
+            Assert.That(logger.Lines.Count(line => line.Contains("are not checked", StringComparison.Ordinal)), Is.EqualTo(2));
+            Assert.That(logger.Lines.Count(line => line.Contains("refused, prefix", StringComparison.Ordinal)),
+                Is.EqualTo(2 * FailedAttempts.Limit), "one line for each key that was looked at");
         }
     }
 

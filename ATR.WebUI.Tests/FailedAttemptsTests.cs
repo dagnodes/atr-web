@@ -8,24 +8,50 @@ public sealed class FailedAttemptsTests
 {
     private static readonly DateTimeOffset Start = new(2026, 12, 12, 10, 0, 0, TimeSpan.Zero);
 
+    private static bool Fails(FailedAttempts failures) => failures.TryBegin(out _, out _);
+
+    private static TimeSpan? Wait(FailedAttempts failures) =>
+        failures.TryBegin(out _, out var retryAfter) ? null : retryAfter;
+
     [Test]
-    public void TheCheckAfterTheLimitWaitsForTheRestOfTheWindow()
+    public void TheCheckAfterTheLimitWaitsUntilTheOldestFailureIsAMinuteOld()
     {
         var time = new FakeTimeProvider(Start);
         var failures = new FailedAttempts(time);
         for (var attempt = 0; attempt < FailedAttempts.Limit; attempt++)
         {
-            Assert.That(failures.Begin(), Is.Null);
+            Assert.That(Fails(failures), Is.True);
             time.Advance(TimeSpan.FromSeconds(1));
         }
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(failures.Begin(), Is.EqualTo(TimeSpan.FromSeconds(50)));
+            Assert.That(Wait(failures), Is.EqualTo(TimeSpan.FromSeconds(50)));
             time.Advance(TimeSpan.FromSeconds(49));
-            Assert.That(failures.Begin(), Is.EqualTo(TimeSpan.FromSeconds(1)), "a refused check does not extend the wait");
+            Assert.That(Wait(failures), Is.EqualTo(TimeSpan.FromSeconds(1)), "a refused check does not extend the wait");
             time.Advance(TimeSpan.FromSeconds(1));
-            Assert.That(failures.Begin(), Is.Null, "the next window");
+            Assert.That(Wait(failures), Is.Null, "the first failure is a minute old and one check begins");
+            Assert.That(Wait(failures), Is.EqualTo(TimeSpan.FromSeconds(1)), "the second failure is a second younger");
+        }
+    }
+
+    /// <summary>The window moves with the clock: failures late in one minute still count early in the next, so no
+    /// 60 seconds hold more than the limit. A window that restarted on the minute would let 20 through here.</summary>
+    [Test]
+    public void FailuresOnBothSidesOfAMinuteBoundaryShareOneLimit()
+    {
+        var time = new FakeTimeProvider(Start);
+        var failures = new FailedAttempts(time);
+        Assert.That(Fails(failures), Is.True, "one failure opens the first minute");
+        time.Advance(TimeSpan.FromSeconds(58));
+        var late = Enumerable.Range(0, FailedAttempts.Limit).Count(_ => Fails(failures));
+        time.Advance(TimeSpan.FromSeconds(3));
+        var early = Enumerable.Range(0, FailedAttempts.Limit).Count(_ => Fails(failures));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(late, Is.EqualTo(FailedAttempts.Limit - 1));
+            Assert.That(early, Is.EqualTo(1), "the minute's first failure has left the window, and the nine late ones have not");
+            Assert.That(Wait(failures), Is.EqualTo(TimeSpan.FromSeconds(57)));
         }
     }
 
@@ -33,10 +59,10 @@ public sealed class FailedAttemptsTests
     public void AcceptedChecksDoNotCount()
     {
         var failures = new FailedAttempts(new FakeTimeProvider(Start));
-        for (var attempt = 0; attempt < 10 * FailedAttempts.Limit; attempt++)
+        for (var check = 0; check < 10 * FailedAttempts.Limit; check++)
         {
-            Assert.That(failures.Begin(), Is.Null);
-            failures.Succeeded();
+            Assert.That(failures.TryBegin(out var attempt, out _), Is.True);
+            failures.Succeeded(attempt);
         }
     }
 
@@ -45,23 +71,56 @@ public sealed class FailedAttemptsTests
     public void ChecksBegunTogetherStayWithinTheLimit()
     {
         var failures = new FailedAttempts(new FakeTimeProvider(Start));
-        var begun = Enumerable.Range(0, FailedAttempts.Limit + 5).Count(_ => failures.Begin() is null);
+        var begun = Enumerable.Range(0, FailedAttempts.Limit + 5).Count(_ => Fails(failures));
         Assert.That(begun, Is.EqualTo(FailedAttempts.Limit));
     }
 
-    /// <summary>A window that starts after now would otherwise refuse checks until the clock caught up with it.</summary>
+    /// <summary>A check that accepts its key a minute after it began takes back its own count, which has left the
+    /// window by then, and not the count of a failure that came after it.</summary>
     [Test]
-    public void AClockSetBackStartsANewWindow()
+    public void ASuccessTakesBackItsOwnCheckAlone()
+    {
+        var time = new FakeTimeProvider(Start);
+        var failures = new FailedAttempts(time);
+        Assert.That(failures.TryBegin(out var slow, out _), Is.True);
+        time.Advance(FailedAttempts.Window);
+        var later = Enumerable.Range(0, FailedAttempts.Limit).Count(_ => Fails(failures));
+        failures.Succeeded(slow);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(later, Is.EqualTo(FailedAttempts.Limit));
+            Assert.That(Wait(failures), Is.EqualTo(FailedAttempts.Window), "the ten later failures all still count");
+        }
+    }
+
+    [Test]
+    public void ASuccessInsideTheWindowFreesItsPlace()
+    {
+        var failures = new FailedAttempts(new FakeTimeProvider(Start));
+        Assert.That(failures.TryBegin(out var accepted, out _), Is.True);
+        var others = Enumerable.Range(0, FailedAttempts.Limit).Count(_ => Fails(failures));
+        failures.Succeeded(accepted);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(others, Is.EqualTo(FailedAttempts.Limit - 1));
+            Assert.That(Fails(failures), Is.True, "the accepted check's place");
+            Assert.That(Fails(failures), Is.False);
+        }
+    }
+
+    /// <summary>A failure dated after now would otherwise hold its place until the clock caught up with it.</summary>
+    [Test]
+    public void AClockSetBackDropsTheFailuresDatedAfterIt()
     {
         var time = new SettableTime { Now = Start };
         var failures = new FailedAttempts(time);
         for (var attempt = 0; attempt < FailedAttempts.Limit; attempt++)
         {
-            failures.Begin();
+            Fails(failures);
         }
 
         time.Now = Start.AddHours(-1);
-        Assert.That(failures.Begin(), Is.Null);
+        Assert.That(Fails(failures), Is.True);
     }
 
     // FakeTimeProvider does not go back.
