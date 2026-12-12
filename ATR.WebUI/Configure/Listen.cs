@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Net;
+using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Options;
 
@@ -45,6 +46,9 @@ internal static class Listen
             .Validate(options => TryParse(options) is not null,
                 "Listen:Url must be http://<loopback address or localhost>:<port>; a non-loopback address also needs Listen:AllowNonLoopback=true.")
             .ValidateOnStart();
+        // HTTP/1.0 makes the Host header optional, and the host filter passes a request without one unless told
+        // otherwise: such a request would reach the pipeline whatever AllowedHosts holds.
+        builder.Services.Configure<HostFilteringOptions>(options => options.AllowEmptyHosts = false);
         builder.Services.AddOptions<KestrelServerOptions>().Configure<IOptions<ListenOptions>>((kestrel, listen) =>
         {
             // A response does not name the server software.

@@ -127,6 +127,30 @@ dotnet restore ATR.WebUI.slnx
 `ng build` writes `ATR.WebUI/wwwroot`, which `dotnet publish` copies, so a client build by either account serves the
 other's publish.
 
+## `ng build` ends in a segmentation fault in a terminal
+
+On the EL10 host, `npm run build` printed `Segmentation fault (core dumped)` for the operator and passed in an agent
+session. The difference is the terminal, not the account: with its output on a terminal the Angular CLI draws
+a progress spinner (`listr2`), whose text-width code calls `Intl.Segmenter`, and the host's Node crashes there.
+
+```bash
+node -e "[...new Intl.Segmenter().segment('a')]"     # Segmentation fault, exit 139
+```
+
+That is `/usr/bin/node` 22.23.5, the RHEL package, built with the reduced ICU data (it formats a Czech month name in
+English, and `/usr/share/node-22` holds no data file). `new Intl.Segmenter()` works and every `segment()` call
+crashes, with the JIT on or off; `Intl.Collator`, `DateTimeFormat` and `NumberFormat` work. An agent session has no
+terminal, so the spinner never ran there; `script -qec 'npm run build' /dev/null` reproduces the crash in one.
+
+`angular.json` sets `"progress": false` for the build, which the dev server and the unit tests use too, so no CLI
+command of this project draws the spinner. Checked on a pseudo-terminal: `ng build`, `ng test` and `ng serve`.
+
+- Not tried: whether `dnf install nodejs-full-i18n`, the package with the full ICU data, ends the crash.
+- Any other Node command-line tool that measures text width on a terminal can crash the same way on this host.
+- Analytics are not involved: `angular.json` has `"analytics": false`, and `verify.sh` exports
+  `NG_CLI_ANALYTICS=false`. `export NG_CLI_ANALYTICS=false` in a shell profile turns them off for every other Angular
+  workspace on the host.
+
 ## Compiler error CS1504 on an `.editorconfig` in a parent directory
 
 Without the setting in `Directory.Build.props`, `dotnet build ATR.WebUI.slnx` fails in every project with:

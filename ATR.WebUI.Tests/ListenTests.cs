@@ -116,4 +116,20 @@ public sealed class ListenTests
         using var response = await app.Client.SendAsync(request).ConfigureAwait(false);
         Assert.That(response.StatusCode, Is.EqualTo(status));
     }
+
+    /// <summary>HTTP/1.0 makes <c>Host</c> optional, and the host filter lets a request without one through unless
+    /// <c>AllowEmptyHosts</c> is false: such a request would pass whatever <c>AllowedHosts</c> holds.</summary>
+    [Test]
+    public async Task HostFilteringRefusesARequestWithoutAHost()
+    {
+        await using var app = await TestHost.StartAsync("Production").ConfigureAwait(false);
+        var context = await app.Server.SendAsync(http =>
+        {
+            http.Request.Method = "GET";
+            http.Request.Path = "/up";
+            http.Request.Protocol = "HTTP/1.0";
+            http.Request.Headers.Remove("Host");
+        }).ConfigureAwait(false);
+        Assert.That(context.Response.StatusCode, Is.EqualTo((int)HttpStatusCode.BadRequest));
+    }
 }

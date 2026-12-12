@@ -19,6 +19,10 @@ internal sealed class TestHost : IAsyncDisposable
 
     public HttpClient Client { get; }
 
+    /// <summary>The test server itself, for a request an <see cref="HttpClient"/> cannot express, such as one
+    /// without a <c>Host</c> header.</summary>
+    public TestServer Server => _app.GetTestServer();
+
     public static WebApplication Build(string environment, Action<WebApplication>? mapEndpoints = null,
         Action<WebApplicationBuilder>? configure = null, string? webRoot = null)
     {
