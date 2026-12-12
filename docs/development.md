@@ -41,6 +41,47 @@ ephemeral ports alone, from 32768: a bind to an unlabeled port under 32768, such
 `Permission denied`. The installed service's port, 28626, carries `nginx_upstream_port_t`, which `ai_tools_t` does
 not connect to, so an agent session does not reach the installed service either.
 
+## Credentials for `dotnet run`
+
+The backend does not start without the directory `CREDENTIALS_DIRECTORY` names, which under systemd holds the
+unit's `LoadCredential=` files. For a development run, create the same files in `.scratch/`, which Git ignores:
+
+```bash
+dir="$PWD/.scratch/credentials"
+(
+    umask 077
+    mkdir -p "$dir"
+    key="atr.$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n').$(head -c 48 /dev/urandom | base64 -w0 | tr '+/' '-_')"
+    printf '%s\n' "$key" > "$dir/api-key"
+    printf 'dev %s %s\n' "${key:4:8}" "$(printf '%s' "$key" | sha256sum | cut -d' ' -f1)" > "$dir/api-keys"
+    head -c 32 /dev/urandom > "$dir/session-key"
+)
+CREDENTIALS_DIRECTORY="$dir" dotnet run --project ATR.WebUI
+```
+
+```bash
+curl -s -H @<(sed 's/^/X-Api-Key: /' .scratch/credentials/api-key) http://127.0.0.1:38610/api/overview
+```
+
+- `api-keys` and `session-key` are the files the backend reads; `api-key` is the plain key for `curl` and the
+  sign-in page, which the backend does not open. `packaging/install.sh` writes the same forms on a host.
+- The path is absolute: the backend refuses a relative `CREDENTIALS_DIRECTORY`.
+- The three names are outside the sandbox's credential patterns, so an agent session reads them back. A file named
+  `*.key` or `*.pem` would be unreadable to the session that wrote it.
+- The tests do not use this directory: `TestCredentials` draws a key and a session key into a temporary directory
+  for each run.
+- `curl` reads the header from a file descriptor (`-H @file`), so the key is not in a command line that other
+  accounts can read.
+- A browser signs in under `http://atr.localhost:38610`: the backend sets the session cookie under `Session:Host`
+  alone, `atr.localhost` by default, and answers a sign-in under `127.0.0.1` or `localhost` with a 403. Firefox,
+  Chrome and `curl` resolve `atr.localhost` to the loopback address themselves.
+- A sign-in posts `Origin`, which the backend compares with the request's scheme and `Host`. With `curl`:
+  `-H 'Origin: http://atr.localhost:38610'` and that address as the URL. Under `ng serve` the proxy forwards the
+  browser's `Host`, so the page opened as `http://atr.localhost:4200` has a matching origin.
+- Not tried: a sign-in in a browser, under `ng serve` or against the backend's own pages, and whether the dev
+  server answers the name `atr.localhost`. An agent session has no browser, and the cookie is `Secure` with the
+  `__Host-` prefix on a plain-HTTP loopback address.
+
 ## Native code in `node_modules`
 
 `npm ci` fails in esbuild's `postinstall` with `spawnSync …/node_modules/esbuild/bin/esbuild EACCES` while ATR's
