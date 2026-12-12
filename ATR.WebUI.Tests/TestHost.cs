@@ -41,6 +41,8 @@ internal sealed class TestHost : IAsyncDisposable
         builder.WebHost.UseTestServer();
         builder.Configuration["Snapshots:Root"] = RepositoryPaths.Fixture("clean");
         builder.Configuration["CREDENTIALS_DIRECTORY"] = TestCredentials.Directory;
+        // The test server's own name; the shipped default is atr.localhost.
+        builder.Configuration["Session:Host"] = "localhost";
         configure?.Invoke(builder);
         return Program.Build(builder, mapEndpoints);
     }

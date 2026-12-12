@@ -18,11 +18,11 @@ public sealed class FailedAttempts(TimeProvider time)
     private int _count;
 
     /// <summary>
-    /// Returns null when a key may be checked now, and otherwise the time until one may be. An admitted check counts
-    /// as failed until <see cref="Succeeded"/> takes it back, so checks that run at the same moment cannot exceed the
-    /// limit between them.
+    /// Returns null when a key may be checked now, and otherwise the time until one may be. A check that begins
+    /// counts as failed until <see cref="Succeeded"/> takes it back, and the count is read and raised under one lock,
+    /// so checks that run at the same moment stay within the limit between them.
     /// </summary>
-    public TimeSpan? Admit()
+    public TimeSpan? Begin()
     {
         var now = time.GetUtcNow();
         lock (_lock)
@@ -43,7 +43,7 @@ public sealed class FailedAttempts(TimeProvider time)
         }
     }
 
-    /// <summary>Takes back the failure <see cref="Admit"/> counted for a check that accepted its key.</summary>
+    /// <summary>Takes back the failure <see cref="Begin"/> counted for a check that accepted its key.</summary>
     public void Succeeded()
     {
         lock (_lock)

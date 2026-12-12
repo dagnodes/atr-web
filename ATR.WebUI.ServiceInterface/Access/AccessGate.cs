@@ -17,15 +17,16 @@ namespace ATR.WebUI.ServiceInterface.Access;
 /// <item>an endpoint marked <see cref="AnonymousAccessMetadata"/> passes;</item>
 /// <item>an <c>X-Api-Key</c> header decides alone when present: 200 for a key of the key file, 401 otherwise, 429
 /// while <see cref="FailedAttempts"/> refuses checks;</item>
-/// <item>the session cookie passes while its token is signed by the session key, its key is still in the key file,
-/// and it is inside both lifetimes; past half the idle timeout the response renews it;</item>
+/// <item>the session cookie passes on the session host (<see cref="BrowserSessionOptions.Host"/>) while its token
+/// is signed by the session key, its key is still in the key file, and it is inside both lifetimes; past half the
+/// idle timeout the response renews it;</item>
 /// <item>everything else is a 401.</item>
 /// </list>
 /// A refusal is written as the endpoint's envelope. Log lines name a key by its prefix and never hold a key or
 /// a cookie.
 /// </summary>
 public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, FailedAttempts failures,
-    IOptions<SessionLifetimeOptions> options, TimeProvider time, ILogger<AccessGate> logger)
+    IOptions<BrowserSessionOptions> options, TimeProvider time, ILogger<AccessGate> logger)
 {
     public const string ApiKeyHeader = "X-Api-Key";
 
@@ -33,11 +34,15 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     /// and no <c>Domain</c>, so it is sent to this host name alone and not to another service on 127.0.0.1.</summary>
     public const string SessionCookie = "__Host-atr-session";
 
+    // A token may be dated this far after now: a clock that steps back by less does not sign a browser out.
+    private static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(1);
+
+    private readonly string _sessionHost = options.Value.Host;
     private readonly TimeSpan _idleTimeout = TimeSpan.FromDays(options.Value.IdleTimeoutDays);
     private readonly TimeSpan _absoluteLifetime = TimeSpan.FromDays(options.Value.AbsoluteLifetimeDays);
 
     /// <summary>Returns true when the request may go on. Otherwise the refusal has been written.</summary>
-    public async Task<bool> AdmitAsync(HttpContext context)
+    public async Task<bool> AllowAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
         var request = context.Request;
@@ -52,7 +57,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         {
             Log.OriginRefused(logger, request.Method, request.Path, Printable(request.Headers.Origin.ToString()));
             return await RefuseAsync(context, EnvelopeErrorResult.Forbidden(
-                "A request that changes state comes from this service's own pages, with their Origin.")).ConfigureAwait(false);
+                "A request that is not a GET needs this service's own origin in its Origin header.")).ConfigureAwait(false);
         }
 
         if (endpoint?.Metadata.GetMetadata<AnonymousAccessMetadata>() is not null)
@@ -68,7 +73,8 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
             return key is not null || await RefuseAsync(context, refusal!).ConfigureAwait(false);
         }
 
-        if (!request.Cookies.TryGetValue(SessionCookie, out var token))
+        // A cookie that arrives under another host name was not set by this service for that name.
+        if (!IsSessionHost(request) || !request.Cookies.TryGetValue(SessionCookie, out var token))
         {
             return await RefuseAsync(context, EnvelopeErrorResult.Unauthorized(
                 "This request needs an API key in X-Api-Key, or a session.")).ConfigureAwait(false);
@@ -102,7 +108,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     /// </summary>
     public (ApiKeyEntry? Key, EnvelopeErrorResult? Refusal) CheckKey(string? presented)
     {
-        if (failures.Admit() is { } wait)
+        if (failures.Begin() is { } wait)
         {
             Log.KeyNotChecked(logger, FailedAttempts.Limit);
             return (null, EnvelopeErrorResult.TooManyRequests(
@@ -119,6 +125,26 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         return (key, null);
     }
 
+    /// <summary>
+    /// True when the request's <c>Host</c> names the session host. The sign-in sets the cookie only then, since
+    /// a browser scopes a cookie to the host name it was set under and sends it to every port of that name.
+    /// </summary>
+    public bool IsSessionHost(HttpRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return string.Equals(request.Host.Host, _sessionHost, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The 403 of a sign-in under another host name; it names the session host, which is configuration
+    /// and not a secret.</summary>
+    public EnvelopeErrorResult RefuseOtherHost(HttpRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        Log.HostRefused(logger, Printable(request.Host.Host), _sessionHost);
+        return EnvelopeErrorResult.Forbidden(
+            $"A browser signs in under the host name {_sessionHost}; a cookie set under another name of this address would be sent to other services on it.");
+    }
+
     /// <summary>Starts a session for <paramref name="key"/> on the response and returns when it ends at the
     /// latest.</summary>
     public DateTimeOffset SignIn(HttpContext context, ApiKeyEntry key)
@@ -133,7 +159,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     }
 
     /// <summary>Expires the session cookie on the response. The token it held stays valid until its lifetime ends;
-    /// the service keeps no list of sessions, which would be a file to write.</summary>
+    /// the service does not keep a list of sessions, which would be a file to write.</summary>
     public static void ExpireCookie(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -141,7 +167,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     }
 
     private bool IsLive(SessionTicket ticket, DateTimeOffset now) =>
-        ticket.RenewedAt <= now && now - ticket.RenewedAt < _idleTimeout && now - ticket.SignedInAt < _absoluteLifetime;
+        ticket.RenewedAt <= now + ClockSkew && now - ticket.RenewedAt < _idleTimeout && now - ticket.SignedInAt < _absoluteLifetime;
 
     private void AppendCookie(HttpContext context, SessionTicket ticket, DateTimeOffset now)
     {
@@ -208,6 +234,10 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Session refused: {Reason}; key prefix {Prefix}")]
         public static partial void SessionRefused(ILogger logger, string reason, string prefix);
+
+        [LoggerMessage(Level = LogLevel.Warning,
+            Message = "Sign-in refused under the host name {Host}; sessions belong to {SessionHost}")]
+        public static partial void HostRefused(ILogger logger, string host, string sessionHost);
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "{Method} {Path} refused: its Origin is {Origin}")]
         public static partial void OriginRefused(ILogger logger, string method, PathString path, string origin);

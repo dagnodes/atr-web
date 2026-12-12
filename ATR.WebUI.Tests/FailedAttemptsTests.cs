@@ -15,17 +15,17 @@ public sealed class FailedAttemptsTests
         var failures = new FailedAttempts(time);
         for (var attempt = 0; attempt < FailedAttempts.Limit; attempt++)
         {
-            Assert.That(failures.Admit(), Is.Null);
+            Assert.That(failures.Begin(), Is.Null);
             time.Advance(TimeSpan.FromSeconds(1));
         }
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(failures.Admit(), Is.EqualTo(TimeSpan.FromSeconds(50)));
+            Assert.That(failures.Begin(), Is.EqualTo(TimeSpan.FromSeconds(50)));
             time.Advance(TimeSpan.FromSeconds(49));
-            Assert.That(failures.Admit(), Is.EqualTo(TimeSpan.FromSeconds(1)), "a refused check does not extend the wait");
+            Assert.That(failures.Begin(), Is.EqualTo(TimeSpan.FromSeconds(1)), "a refused check does not extend the wait");
             time.Advance(TimeSpan.FromSeconds(1));
-            Assert.That(failures.Admit(), Is.Null, "the next window");
+            Assert.That(failures.Begin(), Is.Null, "the next window");
         }
     }
 
@@ -35,18 +35,18 @@ public sealed class FailedAttemptsTests
         var failures = new FailedAttempts(new FakeTimeProvider(Start));
         for (var attempt = 0; attempt < 10 * FailedAttempts.Limit; attempt++)
         {
-            Assert.That(failures.Admit(), Is.Null);
+            Assert.That(failures.Begin(), Is.Null);
             failures.Succeeded();
         }
     }
 
-    /// <summary>A check counts from the moment it is admitted, so checks in flight together stay within the limit.</summary>
+    /// <summary>A check counts from the moment it begins, so checks in flight together stay within the limit.</summary>
     [Test]
-    public void ChecksAdmittedTogetherStayWithinTheLimit()
+    public void ChecksBegunTogetherStayWithinTheLimit()
     {
         var failures = new FailedAttempts(new FakeTimeProvider(Start));
-        var admitted = Enumerable.Range(0, FailedAttempts.Limit + 5).Count(_ => failures.Admit() is null);
-        Assert.That(admitted, Is.EqualTo(FailedAttempts.Limit));
+        var begun = Enumerable.Range(0, FailedAttempts.Limit + 5).Count(_ => failures.Begin() is null);
+        Assert.That(begun, Is.EqualTo(FailedAttempts.Limit));
     }
 
     /// <summary>A window that starts after now would otherwise refuse checks until the clock caught up with it.</summary>
@@ -57,11 +57,11 @@ public sealed class FailedAttemptsTests
         var failures = new FailedAttempts(time);
         for (var attempt = 0; attempt < FailedAttempts.Limit; attempt++)
         {
-            failures.Admit();
+            failures.Begin();
         }
 
         time.Now = Start.AddHours(-1);
-        Assert.That(failures.Admit(), Is.Null);
+        Assert.That(failures.Begin(), Is.Null);
     }
 
     // FakeTimeProvider does not go back.

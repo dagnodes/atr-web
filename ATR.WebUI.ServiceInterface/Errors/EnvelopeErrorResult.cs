@@ -44,7 +44,7 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
         new ResponseStatus { ErrorCode = "Unauthorized", Message = message },
         ("WWW-Authenticate", "ApiKey realm=\"atr-webui\""));
 
-    /// <summary>403 <c>Forbidden</c>: a request that changes state and did not come from the service's own
+    /// <summary>403 <c>Forbidden</c>: a request that is not a GET and did not come from the service's own
     /// pages.</summary>
     public static EnvelopeErrorResult Forbidden(string message) => new(StatusCodes.Status403Forbidden,
         new ResponseStatus { ErrorCode = "Forbidden", Message = message });

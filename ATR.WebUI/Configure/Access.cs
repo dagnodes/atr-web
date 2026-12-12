@@ -9,15 +9,17 @@ internal static partial class Access
     /// Registers the access gate and what it checks against: the API keys and the session key, read from the
     /// directory <c>CREDENTIALS_DIRECTORY</c> names, where systemd puts the unit's <c>LoadCredential=</c> files.
     /// Both are read when the host starts, and the host does not start without the directory, with a key file that
-    /// holds no key, or with a session key under 32 bytes.
+    /// does not hold a key, or with a session key under 32 bytes.
     /// </summary>
     public static WebApplicationBuilder AddAccess(this WebApplicationBuilder builder)
     {
-        builder.Services.AddOptions<SessionLifetimeOptions>()
-            .BindConfiguration(SessionLifetimeOptions.Section)
+        builder.Services.AddOptions<BrowserSessionOptions>()
+            .BindConfiguration(BrowserSessionOptions.Section)
             .ValidateDataAnnotations()
             .Validate(options => options.IdleTimeoutDays <= options.AbsoluteLifetimeDays,
                 "Session:IdleTimeoutDays must not exceed Session:AbsoluteLifetimeDays.")
+            .Validate(options => Uri.CheckHostName(options.Host) != UriHostNameType.Unknown,
+                "Session:Host must be a host name or an IP literal, without a scheme or a port.")
             .ValidateOnStart();
         // The variable reaches the configuration through the environment provider, under its own name.
         builder.Services.AddOptions<CredentialsOptions>()
@@ -43,7 +45,7 @@ internal static partial class Access
     {
         app.Use(async (context, next) =>
         {
-            if (await context.RequestServices.GetRequiredService<AccessGate>().AdmitAsync(context).ConfigureAwait(false))
+            if (await context.RequestServices.GetRequiredService<AccessGate>().AllowAsync(context).ConfigureAwait(false))
             {
                 await next(context).ConfigureAwait(false);
             }

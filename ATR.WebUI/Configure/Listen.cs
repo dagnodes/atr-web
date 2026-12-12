@@ -17,7 +17,7 @@ internal sealed class ListenOptions
     public string Url { get; set; } = "";
 
     /// <summary>Accepts an address outside loopback. Report bodies describe the host's security posture and the
-    /// service has no authentication, so this is off by default.</summary>
+    /// service answers in clear text, a key or a session cookie included, so this is off by default.</summary>
     public bool AllowNonLoopback { get; set; }
 }
 

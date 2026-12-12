@@ -40,6 +40,12 @@ public static class SessionEndpoints
     private static Results<Ok<CreateSessionResponseDTO>, EnvelopeErrorResult> SignIn(CreateSession request,
         HttpContext context, AccessGate gate)
     {
+        // Before the key is looked at: a sign-in under the wrong name is not a failed key.
+        if (!gate.IsSessionHost(context.Request))
+        {
+            return gate.RefuseOtherHost(context.Request);
+        }
+
         var (key, refusal) = gate.CheckKey(request.ApiKey);
         if (key is null)
         {

@@ -14,7 +14,7 @@ public sealed record SessionTicket(string KeyPrefix, DateTimeOffset SignedInAt, 
 /// under the session key, which <c>install.sh</c> creates and the unit passes as a credential. The key outlives the
 /// process, so a restart does not sign a browser out; replacing the file does. The label keeps a signature made
 /// here from being one for any other use of the key. The JSON is parsed only after the signature matches. A token
-/// holds no secret: the cookie is the secret, as a whole.
+/// does not hold a secret: the cookie is the secret, as a whole.
 /// </summary>
 public sealed class SessionTokens
 {

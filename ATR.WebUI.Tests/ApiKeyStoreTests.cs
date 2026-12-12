@@ -75,7 +75,7 @@ public sealed class ApiKeyStoreTests
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(() => ApiKeyStore.Parse(""), Throws.TypeOf<FormatException>().With.Message.Contains("no key"));
+            Assert.That(() => ApiKeyStore.Parse(""), Throws.TypeOf<FormatException>().With.Message.Contains("does not hold a key"));
             Assert.That(() => ApiKeyStore.Parse("# no key yet\n\n"), Throws.TypeOf<FormatException>());
         }
     }

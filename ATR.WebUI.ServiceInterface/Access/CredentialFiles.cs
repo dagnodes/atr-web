@@ -22,7 +22,7 @@ public static class CredentialFiles
     public const string ApiKeys = "api-keys";
     public const string SessionKey = "session-key";
 
-    // Far above any real file; a file past its cap is not the file install.sh wrote.
+    // Many times the size of a real file; a file past its cap is not the file install.sh wrote.
     private const int MaxApiKeysLength = 64 * 1024;
     private const int MaxSessionKeyLength = 4096;
 
@@ -65,7 +65,7 @@ public static class CredentialFiles
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // The framework's message repeats the path and adds nothing a start log needs.
+            // The framework's message repeats the path, which this one already names.
             throw new InvalidOperationException(
                 $"{path} could not be read ({exception.GetType().Name}); packaging/install.sh creates it.", exception);
         }

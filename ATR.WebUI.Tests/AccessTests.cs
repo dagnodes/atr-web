@@ -4,6 +4,7 @@ using System.Text.Json;
 using ATR.WebUI.ServiceInterface.Access;
 using ATR.WebUI.ServiceInterface.Endpoints;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -33,8 +34,13 @@ public sealed class AccessTests
         _time = new FakeTimeProvider(Start);
         _webRoot = Directory.CreateTempSubdirectory("atr-webui-wwwroot-").FullName;
         await File.WriteAllTextAsync(Path.Combine(_webRoot, "index.html"), "<!-- spa index -->").ConfigureAwait(false);
-        _host = await TestHost.StartAsync("Production", Probe.Map,
-            builder => builder.Services.AddSingleton<TimeProvider>(_time), _webRoot).ConfigureAwait(false);
+        _host = await TestHost.StartAsync("Production", app =>
+        {
+            Probe.Map(app);
+            // An endpoint with an envelope whose path is not under /api.
+            app.MapGet("/elsewhere", () => TypedResults.Ok(new GetProbeResponseDTO()))
+                .ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbeElsewhere");
+        }, builder => builder.Services.AddSingleton<TimeProvider>(_time), _webRoot).ConfigureAwait(false);
     }
 
     [TearDown]
@@ -140,18 +146,46 @@ public sealed class AccessTests
         }
     }
 
-    /// <summary>A path that is not under <c>/api</c> as the gate reads it must not be one as routing reads it.</summary>
+    /// <summary>The gate goes by the endpoint as well as by the path, so an endpoint that answers with an envelope
+    /// is closed wherever it is mapped.</summary>
+    [Test]
+    public async Task AnEnvelopeEndpointOutsideApiNeedsACredentialToo()
+    {
+        using var anonymous = await GetAsync("/elsewhere").ConfigureAwait(false);
+        using var withKey = await GetAsync("/elsewhere", TestCredentials.ApiKey).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(anonymous.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(withKey.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+    }
+
+    /// <summary>
+    /// A path the gate does not read as under <c>/api</c> must not be one routing reads as a report's. The paths
+    /// reach the pipeline as written, without the normalisation a URI parser or Kestrel applies first: each one
+    /// matches no <c>/api</c> endpoint and receives the client's page, which holds no report.
+    /// </summary>
     [TestCase("//api/overview")]
     [TestCase("/./api/overview")]
-    [TestCase("/api%2Foverview")]
     [TestCase("/x/../api/overview")]
+    [TestCase("/api%2Foverview")]
     [TestCase("/api;x/overview")]
+    [TestCase("/ api/overview")]
     public async Task APathSpelledAroundTheGateReachesNoReport(string path)
     {
-        using var response = await GetAsync(path).ConfigureAwait(false);
-        var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-        Assert.That(text, Does.Not.Contain("\"result\"").And.Not.Contain("snapshotId"),
-            $"{(int)response.StatusCode} for {path}");
+        var context = await _host.Server.SendAsync(http =>
+        {
+            http.Request.Method = "GET";
+            http.Request.Host = new HostString("localhost");
+            http.Request.Path = new PathString(path);
+        }).ConfigureAwait(false);
+        using var reader = new StreamReader(context.Response.Body);
+        var body = await reader.ReadToEndAsync().ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(context.Response.StatusCode, Is.EqualTo(200));
+            Assert.That(body, Is.EqualTo("<!-- spa index -->"));
+        }
     }
 
     [TestCase("/up", "up")]
@@ -330,6 +364,78 @@ public sealed class AccessTests
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
     }
 
+    /// <summary>
+    /// A browser keeps a cookie for a host name and sends it to every port of that name, so a cookie set under
+    /// <c>localhost</c> or <c>127.0.0.1</c> would reach every other program that listens there. The service sets and
+    /// reads the cookie under <c>Session:Host</c> alone (the test server's <c>localhost</c>); a key in the header
+    /// reads under every allowed name.
+    /// </summary>
+    [TestCase("127.0.0.1")]
+    [TestCase("[::1]:8080")]
+    [TestCase("atr.localhost:28626")]
+    public async Task TheSessionLivesUnderOneHostName(string otherHost)
+    {
+        var cookie = await SignedInCookieAsync().ConfigureAwait(false);
+        using var signIn = await OnHostAsync(HttpMethod.Post, "/api/session", origin: "http://" + otherHost,
+            body: new { apiKey = TestCredentials.ApiKey }).ConfigureAwait(false);
+        using var withCookie = await OnHostAsync(HttpMethod.Get, "/api/overview", cookie: cookie).ConfigureAwait(false);
+        using var withKey = await OnHostAsync(HttpMethod.Get, "/api/overview", TestCredentials.ApiKey).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            await AssertRefusedAsync(signIn, HttpStatusCode.Forbidden, "Forbidden").ConfigureAwait(false);
+            Assert.That(SetCookie(signIn), Is.Null, "no cookie under another name");
+            Assert.That(await signIn.Content.ReadAsStringAsync().ConfigureAwait(false), Does.Contain("host name localhost"));
+            await AssertRefusedAsync(withCookie, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
+            Assert.That(SetCookie(withCookie), Is.Null, "a cookie under another name is not this service's to expire");
+            Assert.That(withKey.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+
+        // The refused sign-ins held a valid key and are not failed key checks.
+        for (var attempt = 0; attempt < FailedAttempts.Limit; attempt++)
+        {
+            using var again = await OnHostAsync(HttpMethod.Post, "/api/session", origin: "http://" + otherHost,
+                body: new { apiKey = TestCredentials.NewKey() }).ConfigureAwait(false);
+            Assert.That(again.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        }
+
+        using var stillChecked = await GetAsync("/api/overview", TestCredentials.ApiKey).ConfigureAwait(false);
+        Assert.That(stillChecked.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        async Task<HttpResponseMessage> OnHostAsync(HttpMethod method, string path, string? apiKey = null,
+            string? cookie = null, string? origin = null, object? body = null)
+        {
+            using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
+            request.Headers.Host = otherHost;
+            if (apiKey is not null)
+            {
+                request.Headers.Add("X-Api-Key", apiKey);
+            }
+
+            if (cookie is not null)
+            {
+                request.Headers.Add("Cookie", cookie);
+            }
+
+            if (origin is not null)
+            {
+                request.Headers.Add("Origin", origin);
+            }
+
+            if (body is not null)
+            {
+                request.Content = JsonContent.Create(body);
+            }
+
+            return await _host.Anonymous.SendAsync(request).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The shipped name is the one the operator's hosts file maps and no other local service answers
+    /// to.</summary>
+    [Test]
+    public void TheSessionHostIsAtrLocalhostUnlessConfigured() =>
+        Assert.That(new BrowserSessionOptions().Host, Is.EqualTo("atr.localhost"));
+
     [Test]
     public async Task SignOutExpiresTheCookieWithOrWithoutASession()
     {
@@ -432,7 +538,7 @@ public sealed class AccessTests
         {
             ["a key that is not in the key file"] = Token("00000000", Start, Start),
             ["signed with another session key"] = Token(prefix, Start, Start, new byte[32]),
-            ["dated after now"] = Token(prefix, Start, Start.AddSeconds(1)),
+            ["dated more than a minute after now"] = Token(prefix, Start, Start.AddSeconds(61)),
             ["signed in after now"] = Token(prefix, Start.AddDays(1), Start.AddDays(1)),
             ["idle since before the timeout"] = Token(prefix, Start.AddDays(-31), Start.AddDays(-30)),
             ["renewed past the absolute lifetime"] = Token(prefix, Start.AddDays(-90), Start),
@@ -449,6 +555,9 @@ public sealed class AccessTests
 
             using var valid = await GetAsync("/api/overview", cookie: Token(prefix, Start.AddDays(-1), Start)).ConfigureAwait(false);
             Assert.That(valid.StatusCode, Is.EqualTo(HttpStatusCode.OK), "the control: a token as the service issues it");
+            // A clock that stepped back by up to a minute since the token was issued does not sign the browser out.
+            using var skewed = await GetAsync("/api/overview", cookie: Token(prefix, Start, Start.AddSeconds(60))).ConfigureAwait(false);
+            Assert.That(skewed.StatusCode, Is.EqualTo(HttpStatusCode.OK), "dated a minute after now");
         }
     }
 
@@ -528,7 +637,7 @@ public sealed class AccessTests
         var gate = new AccessGate(
             ApiKeyStore.Parse(TestCredentials.Line("tests", TestCredentials.ApiKey) + "\n"),
             new SessionTokens(TestCredentials.SessionKey), new FailedAttempts(_time),
-            Options.Create(new SessionLifetimeOptions()), _time, logger);
+            Options.Create(new BrowserSessionOptions()), _time, logger);
         var mistyped = TestCredentials.ApiKey[..^1] + (TestCredentials.ApiKey[^1] == 'A' ? 'B' : 'A');
         var (key, refusal) = gate.CheckKey(mistyped);
         var (none, malformed) = gate.CheckKey("secret that is not a key");
@@ -632,19 +741,27 @@ public sealed class CredentialStartTests
         }
     }
 
-    [TestCase("0", "90")]
-    [TestCase("31", "30")]
-    [TestCase("30", "0")]
-    [TestCase("30", "3651")]
-    [TestCase("thirty", "90")]
-    public async Task TheHostDoesNotStartWithLifetimesOutsideTheirRange(string idleDays, string absoluteDays)
+    [TestCase("Session:IdleTimeoutDays", "0", "IdleTimeoutDays")]
+    [TestCase("Session:IdleTimeoutDays", "91", "must not exceed")]
+    [TestCase("Session:AbsoluteLifetimeDays", "0", "AbsoluteLifetimeDays")]
+    [TestCase("Session:AbsoluteLifetimeDays", "3651", "AbsoluteLifetimeDays")]
+    [TestCase("Session:Host", "", "Host")]
+    [TestCase("Session:Host", "atr.localhost:28626", "Session:Host")]
+    [TestCase("Session:Host", "http://atr.localhost", "Session:Host")]
+    public async Task TheHostDoesNotStartWithASessionSettingOutsideItsRange(string key, string value, string named)
     {
-        await using var app = Build(TestCredentials.Directory, builder =>
-        {
-            builder.Configuration["Session:IdleTimeoutDays"] = idleDays;
-            builder.Configuration["Session:AbsoluteLifetimeDays"] = absoluteDays;
-        });
-        Assert.That(() => app.StartAsync(), Throws.InstanceOf<Exception>().With.Message.Contains("Session"));
+        await using var app = Build(TestCredentials.Directory, builder => builder.Configuration[key] = value);
+        var thrown = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync()).ConfigureAwait(false);
+        Assert.That(thrown!.Message, Does.Contain(named));
+    }
+
+    [Test]
+    public async Task TheHostDoesNotStartWithALifetimeThatIsNotANumber()
+    {
+        await using var app = Build(TestCredentials.Directory,
+            builder => builder.Configuration["Session:IdleTimeoutDays"] = "thirty");
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => app.StartAsync()).ConfigureAwait(false);
+        Assert.That(thrown!.Message, Does.Contain("Session:IdleTimeoutDays"));
     }
 
     [Test]

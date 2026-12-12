@@ -26,8 +26,8 @@ public sealed class ApiKeyEntry
 /// The API keys the service accepts, as <c>install.sh</c> writes them: one <c>name prefix sha256</c> line per key,
 /// where a key is <c>atr.&lt;prefix&gt;.&lt;secret&gt;</c>, the prefix 8 lowercase hexadecimal digits and the secret
 /// 48 random bytes in base64url. The file holds hashes alone, so reading it does not yield a key. A key carries 384
-/// random bits, so an unsalted SHA-256 is not searchable and a slow hash would add nothing. The file is read once,
-/// at start: removing a line and restarting the service revokes that key.
+/// random bits, more than a search covers, so the hash is an unsalted SHA-256 and not a slow one. The file is read
+/// once, at start: removing a line and restarting the service revokes that key.
 /// </summary>
 public sealed class ApiKeyStore
 {
@@ -93,7 +93,7 @@ public sealed class ApiKeyStore
 
         return byPrefix.Count > 0
             ? new ApiKeyStore(byPrefix)
-            : throw new FormatException("The API key file holds no key.");
+            : throw new FormatException("The API key file does not hold a key.");
     }
 
     /// <summary>Returns the entry <paramref name="presented"/> is the key of, or null. The hashes are compared in
@@ -114,7 +114,7 @@ public sealed class ApiKeyStore
     /// <summary>True while the key file holds a key with this prefix; a session token names its key by it.</summary>
     public bool Holds(string prefix) => _byPrefix.ContainsKey(prefix);
 
-    /// <summary>The prefix of a key in the form above, or null for any other text. The prefix is the one part of
+    /// <summary>The prefix of a key in the form <see cref="ApiKeyStore"/> states, or null for any other text. The prefix is the one part of
     /// a presented key that a log line may hold.</summary>
     public static string? PrefixOf(string? presented)
     {
