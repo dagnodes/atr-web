@@ -1,7 +1,7 @@
 import { Component, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { ApiError } from '../core/api-error';
-import { SessionApi, returnPath } from '../core/session-api';
+import { SessionApi, SessionState, returnPath } from '../core/session-api';
 
 const MESSAGES: Record<number, string> = {
   401: 'The service does not accept this key.',
@@ -10,7 +10,7 @@ const MESSAGES: Record<number, string> = {
 };
 
 /**
- * `/sign-in`: the reader enters an API key once. The page posts it, clears the field, and keeps no copy: the
+ * `/sign-in`: the reader enters an API key once. The page posts it, clears the field, and does not keep a copy: the
  * service's answer is the session cookie. `returnUrl` is the address a 401 sent the reader away from.
  */
 @Component({
@@ -46,12 +46,22 @@ const MESSAGES: Record<number, string> = {
     </form>
     @if (error(); as error) {
       <p role="alert" class="mt-3 text-sm text-rose-700">{{ error }}</p>
+    } @else if (state.cookieNotKept()) {
+      <p role="alert" class="mt-3 max-w-prose text-sm text-rose-700">
+        The service accepted the key, but this browser did not send the session cookie with the next
+        request. The cookie is <code class="font-mono text-xs">Secure</code>: a browser keeps it
+        only for an address it treats as secure, which
+        <code class="font-mono text-xs">http://atr.localhost</code> is in current Firefox and
+        Chrome. A script is not affected; it sends the key in
+        <code class="font-mono text-xs">X-Api-Key</code>.
+      </p>
     }
   `,
 })
 export class SignInPage {
   private readonly api = inject(SessionApi);
   private readonly router = inject(Router);
+  protected readonly state = inject(SessionState);
   readonly returnUrl = input<string>();
   protected readonly busy = signal(false);
   protected readonly error = signal<string | undefined>(undefined);

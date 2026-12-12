@@ -42,22 +42,29 @@ describe('App', () => {
     expect(compiled.querySelector('h1')?.textContent).toContain('ATR Web');
   });
 
-  it.each([
-    ['the service expired the cookie', 200],
-    ['the request failed', 403],
-  ])('signs out and opens the key page when %s', async (_, status) => {
+  it('signs out and opens the key page once the service expired the cookie', async () => {
     signOut()?.click();
     const request = backend.expectOne('/api/session');
     expect(request.request.method).toBe('DELETE');
-    request.flush(
-      status === 200 ? { result: {} } : { responseStatus: { errorCode: 'Forbidden' } },
-      {
-        status,
-        statusText: 'X',
-      },
-    );
+    request.flush({ result: {} });
     await fixture.whenStable();
     expect(router.url).toBe('/sign-in');
     expect(signOut()).toBeNull();
+  });
+
+  it('stays and says so when the sign-out is refused, since the cookie is still valid', async () => {
+    signOut()?.click();
+    backend
+      .expectOne('/api/session')
+      .flush({ responseStatus: { errorCode: 'Forbidden' } }, { status: 403, statusText: 'X' });
+    await fixture.whenStable();
+    const alert = (fixture.nativeElement as HTMLElement).querySelector('header [role=alert]');
+    expect(router.url).toBe('/');
+    expect(alert?.textContent).toContain('the session is still open');
+
+    signOut()?.click();
+    backend.expectOne('/api/session').flush({ result: {} });
+    await fixture.whenStable();
+    expect(router.url).toBe('/sign-in');
   });
 });

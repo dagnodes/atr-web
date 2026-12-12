@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
+import { SessionState } from '../core/session-api';
 import { SignInPage } from './sign-in';
 
 const KEY = 'atr.0a1b2c3d.' + 'k'.repeat(64);
@@ -74,7 +75,7 @@ describe('SignInPage', () => {
       );
     await fixture.whenStable();
     expect(page().querySelector('[role=alert]')?.textContent).toContain(message);
-    expect(page().textContent).not.toContain(KEY);
+    expect(field().value).toBe('');
     expect(navigateByUrl).not.toHaveBeenCalled();
     expect(button().disabled).toBe(false);
 
@@ -83,6 +84,22 @@ describe('SignInPage', () => {
     await fixture.whenStable();
     expect(page().querySelector('[role=alert]')).toBeNull();
     expect(navigateByUrl).toHaveBeenCalledWith('/');
+  });
+
+  it('says so when the browser did not keep the cookie, until the next sign-in', async () => {
+    await open();
+    const state = TestBed.inject(SessionState);
+    state.cookieNotKept.set(true);
+    await fixture.whenStable();
+    expect(page().querySelector('[role=alert]')?.textContent).toContain(
+      'did not send the session cookie',
+    );
+
+    await submit(KEY);
+    expect(state.cookieNotKept()).toBe(false);
+    backend.expectOne('/api/session').flush({ result: { expiresAt: '2027-03-12T10:00:00Z' } });
+    await fixture.whenStable();
+    expect(state.keyAccepted).toBe(true);
   });
 
   it('sends nothing for an empty field', async () => {

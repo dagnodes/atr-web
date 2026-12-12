@@ -2,9 +2,14 @@
   <h1 class="inline text-lg font-semibold text-slate-900"><a routerLink="/">ATR Web</a></h1>
   <span class="ml-2 text-sm text-slate-500">read-only view of Agent Tools Restricted reports</span>
   @if (!onSignIn()) {
-    <button type="button" class="ml-auto text-sm text-sky-700 underline" (click)="signOut()">
-      Sign out
-    </button>
+    <span class="ml-auto text-sm">
+      @if (signOutFailed()) {
+        <span role="alert" class="mr-2 text-rose-700"
+          >Sign-out failed; the session is still open.</span
+        >
+      }
+      <button type="button" class="text-sky-700 underline" (click)="signOut()">Sign out</button>
+    </span>
   }
 </header>
 <main class="mx-auto max-w-6xl px-4 py-6">

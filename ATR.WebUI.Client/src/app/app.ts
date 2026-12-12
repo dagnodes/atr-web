@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -22,9 +22,17 @@ export class App {
     { initialValue: false },
   );
 
-  /** Asks the service to expire the cookie, then opens the key page whether or not the request arrived. */
+  /** Set while the last sign-out was not answered, so the header does not show an open session as ended. */
+  protected readonly signOutFailed = signal(false);
+
+  /** Asks the service to expire the cookie and opens the key page once it has. */
   protected signOut(): void {
-    const leave = () => void this.router.navigateByUrl(SIGN_IN);
-    this.session.signOut().subscribe({ next: leave, error: leave });
+    this.session.signOut().subscribe({
+      next: () => {
+        this.signOutFailed.set(false);
+        void this.router.navigateByUrl(SIGN_IN);
+      },
+      error: () => this.signOutFailed.set(true),
+    });
   }
 }

@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { errorInterceptor } from './error.interceptor';
+import { SessionState } from './session-api';
 
 describe('errorInterceptor', () => {
   let http: HttpClient;
@@ -81,13 +82,22 @@ describe('errorInterceptor', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('opens the key page when the sign-out finds no session', async () => {
-    const pending = firstValueFrom(http.delete('/api/session')).catch((thrown: unknown) => thrown);
-    backend
-      .expectOne('/api/session')
-      .flush({ responseStatus: { errorCode: 'Unauthorized' } }, { status: 401, statusText: 'X' });
+  it('tells the key page when the request after an accepted sign-in is a 401', async () => {
+    const state = TestBed.inject(SessionState);
+    state.keyAccepted = true;
+    await fail(401);
+    expect(state.cookieNotKept()).toBe(true);
+    expect(state.keyAccepted).toBe(false);
+  });
+
+  it('takes a 401 long after the sign-in as an ended session', async () => {
+    const state = TestBed.inject(SessionState);
+    state.keyAccepted = true;
+    const pending = firstValueFrom(http.get('/api/overview'));
+    backend.expectOne('/api/overview').flush({ result: { reports: [] } });
     await pending;
-    expect(navigate).toHaveBeenCalled();
+    await fail(401);
+    expect(state.cookieNotKept()).toBe(false);
   });
 
   it('passes a success through', async () => {
