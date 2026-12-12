@@ -1,0 +1,99 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Router, provideRouter } from '@angular/router';
+import { SignInPage } from './sign-in';
+
+const KEY = 'atr.0a1b2c3d.' + 'k'.repeat(64);
+
+describe('SignInPage', () => {
+  let backend: HttpTestingController;
+  let fixture: ComponentFixture<SignInPage>;
+  let navigateByUrl: ReturnType<typeof vi.spyOn>;
+
+  async function open(returnUrl?: string) {
+    TestBed.configureTestingModule({
+      imports: [SignInPage],
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+    });
+    backend = TestBed.inject(HttpTestingController);
+    navigateByUrl = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    fixture = TestBed.createComponent(SignInPage);
+    fixture.componentRef.setInput('returnUrl', returnUrl);
+    await fixture.whenStable();
+  }
+
+  afterEach(() => backend.verify());
+
+  const page = () => fixture.nativeElement as HTMLElement;
+  const field = () => page().querySelector('input') as HTMLInputElement;
+  const button = () => page().querySelector('button') as HTMLButtonElement;
+
+  async function submit(value: string) {
+    field().value = value;
+    page()
+      .querySelector('form')
+      ?.dispatchEvent(new Event('submit', { cancelable: true }));
+    await fixture.whenStable();
+  }
+
+  it('posts the key once, clears the field and opens the address the reader came from', async () => {
+    await open('/report/layout');
+    await submit(`  ${KEY}\n`);
+    const request = backend.expectOne('/api/session');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({ apiKey: KEY });
+    expect(field().value).toBe('');
+    expect(button().disabled).toBe(true);
+
+    request.flush({ result: { expiresAt: '2027-03-12T10:00:00Z' } });
+    await fixture.whenStable();
+    expect(navigateByUrl).toHaveBeenCalledWith('/report/layout');
+  });
+
+  it('opens the overview when the return address is not a path of this application', async () => {
+    await open('//attacker.example/');
+    await submit(KEY);
+    backend.expectOne('/api/session').flush({ result: { expiresAt: '2027-03-12T10:00:00Z' } });
+    await fixture.whenStable();
+    expect(navigateByUrl).toHaveBeenCalledWith('/');
+  });
+
+  it.each([
+    [401, 'does not accept this key'],
+    [429, 'Too many keys were refused'],
+    [403, 'refused this page as the origin'],
+  ])('says why a %i refused the key and takes another', async (status, message) => {
+    await open();
+    await submit(KEY);
+    backend
+      .expectOne('/api/session')
+      .flush(
+        { responseStatus: { errorCode: 'X', message: 'server text' } },
+        { status, statusText: 'X' },
+      );
+    await fixture.whenStable();
+    expect(page().querySelector('[role=alert]')?.textContent).toContain(message);
+    expect(page().textContent).not.toContain(KEY);
+    expect(navigateByUrl).not.toHaveBeenCalled();
+    expect(button().disabled).toBe(false);
+
+    await submit(KEY);
+    backend.expectOne('/api/session').flush({ result: { expiresAt: '2027-03-12T10:00:00Z' } });
+    await fixture.whenStable();
+    expect(page().querySelector('[role=alert]')).toBeNull();
+    expect(navigateByUrl).toHaveBeenCalledWith('/');
+  });
+
+  it('sends nothing for an empty field', async () => {
+    await open();
+    await submit('   ');
+    backend.expectNone('/api/session');
+  });
+
+  it('keeps the key out of the page: a password field the browser does not complete', async () => {
+    await open();
+    expect(field().type).toBe('password');
+    expect(field().autocomplete).toBe('off');
+  });
+});

@@ -42,10 +42,52 @@ describe('errorInterceptor', () => {
     expect((error as { status: number }).status).toBe(status);
   });
 
-  it.each([400, 404, 410])('leaves a %i to the page', async (status) => {
+  it.each([400, 403, 404, 410, 429])('leaves a %i to the page', async (status) => {
     const error = await fail(status);
     expect(navigate).not.toHaveBeenCalled();
     expect((error as { status: number }).status).toBe(status);
+  });
+
+  it('opens the key page on a 401, with the address to come back to', async () => {
+    vi.spyOn(TestBed.inject(Router), 'url', 'get').mockReturnValue('/report/layout');
+    const error = await fail(401);
+    expect(navigate).toHaveBeenCalledWith(['/sign-in'], {
+      queryParams: { returnUrl: '/report/layout' },
+    });
+    expect((error as { status: number }).status).toBe(401);
+  });
+
+  it('opens the key page without a return address from the overview', async () => {
+    await fail(401);
+    expect(navigate).toHaveBeenCalledWith(['/sign-in'], { queryParams: {} });
+  });
+
+  it('stays on the key page when a 401 arrives there', async () => {
+    vi.spyOn(TestBed.inject(Router), 'url', 'get').mockReturnValue(
+      '/sign-in?returnUrl=%2Freport%2Flayout',
+    );
+    await fail(401);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('leaves the 401 of a refused key to the key page', async () => {
+    const pending = firstValueFrom(http.post('/api/session', { apiKey: 'x' })).catch(
+      (thrown: unknown) => thrown,
+    );
+    backend
+      .expectOne('/api/session')
+      .flush({ responseStatus: { errorCode: 'Unauthorized' } }, { status: 401, statusText: 'X' });
+    expect(((await pending) as { status: number }).status).toBe(401);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('opens the key page when the sign-out finds no session', async () => {
+    const pending = firstValueFrom(http.delete('/api/session')).catch((thrown: unknown) => thrown);
+    backend
+      .expectOne('/api/session')
+      .flush({ responseStatus: { errorCode: 'Unauthorized' } }, { status: 401, statusText: 'X' });
+    await pending;
+    expect(navigate).toHaveBeenCalled();
   });
 
   it('passes a success through', async () => {
