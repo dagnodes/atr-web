@@ -98,11 +98,13 @@ line is readable by every account on the host while `curl` runs.
 A browser opens `http://atr.localhost:28626`, which needs `127.0.0.1 atr.localhost` in `/etc/hosts`, and asks for the
 key once: the service answers with the cookie `__Host-atr-session` (`Secure; HttpOnly; SameSite=Strict`), and the page
 does not keep the key. The session ends after 30 days without a request and at the latest 90 days after the sign-in
-(`Session:IdleTimeoutDays`, `Session:AbsoluteLifetimeDays`); "Sign out" in the page header ends it in that
-browser.
+(`Session:IdleTimeoutDays`, `Session:AbsoluteLifetimeDays`). "Sign out" in the page header removes the cookie
+from that browser. It does not revoke the session: the service does not keep a list of sessions, so a copy of the
+cookie works until the session's end, and another tab whose request is answered after the sign-out can set the
+cookie again. Removing the key's line, or replacing the session key, ends its sessions at the restart.
 
 The browser signs in under `atr.localhost` alone (`Session:Host`); under `localhost` or `127.0.0.1` the sign-in is
-a 403. A browser keeps a cookie for a host name and sends it to every port of that name, so a cookie set under
+a 403, and the page shows the address to open. A browser keeps a cookie for a host name and sends it to every port of that name, so a cookie set under
 `127.0.0.1` would go to every other program that listens on the loopback address. Under `atr.localhost` it goes to
 this service, and to a listener that another local program opens when the operator visits it as
 `http://atr.localhost:<its port>`: do not open such an address while signed in. An API key in `X-Api-Key` is
@@ -127,10 +129,11 @@ sudo systemctl restart atr-webui.service
 
 `--new-api-key` writes a new key to the invoking operator's `~/.config/atr-webui/api-key` and replaces that
 operator's line in `api-keys`, so the previous key stops working at the restart; another operator's line stays.
-A second operator gets a key the same way.
+A second operator gets a key the same way. `install.sh` runs one at a time on a host, and a run that was stopped
+between the two files is finished by that operator's next run, which prints what it did.
 
-Ten refused keys within a minute stop every key check until that minute ends (429 with `Retry-After`); a browser
-that is signed in keeps working meanwhile. The service log names a key by its prefix, the second field of its line.
+Once ten key checks of the last minute have failed, no key is checked until the oldest of them is a minute old
+(429 with `Retry-After`); a browser that is signed in keeps working meanwhile. The service log names a key by its prefix, the second field of its line.
 
 The port's SELinux type still decides which confined programs reach the listener at all: `ai_tools_t`, an ATR
 agent session, may connect to `http_port_t`, and with ATR's `localipc` group to unlabeled, unreserved and ephemeral
