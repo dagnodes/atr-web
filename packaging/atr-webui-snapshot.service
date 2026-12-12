@@ -11,6 +11,11 @@
 # and runuser, transition into rpm's and semodule's SELinux domains, and the entrypoint check fetches a release
 # manifest with curl. NoNewPrivileges, a capability bounding set, a system-call filter or an address restriction would
 # turn one of those into a report that fails, so the unit sets only protections those commands do not use.
+#
+# RestrictSUIDSGID=yes also binds the collector itself: a chmod that carries the set-group-ID bit is refused, also
+# one that only keeps the bit on the setgid snapshot directories. The script therefore changes a directory's mode
+# only where it is not the expected one, and tests/packaging/collector.sh runs it against a chmod that refuses as
+# the filter does.
 [Unit]
 Description=ATR Web: save a snapshot of ATR's reports
 Documentation=https://github.com/dagnodes/atr-webui

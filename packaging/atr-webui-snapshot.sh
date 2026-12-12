@@ -32,6 +32,14 @@ utc_now() { date -u +"$1"; }
 # ACL and the umask is not applied. The umask above still holds a file between its creation and its chmod.
 readonly DIR_MODE=2750 FILE_MODE=0640
 
+# ensure_dir_mode <dir>: gives the directory DIR_MODE where it has another mode, and leaves one that has it alone.
+# A directory made under the setgid snapshot root with the umask above has it already. The check is what lets
+# the script run in atr-webui-snapshot.service: RestrictSUIDSGID=yes refuses a chmod that carries the set-group-ID
+# bit, also one that only keeps the bit a directory has, so an unconditional chmod ends every run with EPERM.
+ensure_dir_mode() {
+    [[ "$(stat -c '%a' -- "$1")" == "${DIR_MODE}" ]] || chmod "${DIR_MODE}" -- "$1"
+}
+
 # new_file <path>: an empty file of FILE_MODE, which a later redirection into it keeps.
 new_file() {
     : > "$1"
@@ -85,11 +93,11 @@ main() {
     id="$(utc_now '%Y%m%dT%H%M%SZ')"
     started="$(utc_now '%Y-%m-%dT%H:%M:%SZ')"
     mkdir -p "${ROOT}/runs"
-    chmod "${DIR_MODE}" -- "${ROOT}/runs"
+    ensure_dir_mode "${ROOT}/runs"
     run="${ROOT}/runs/${id}"
     # No -p: a second run in the same second fails here instead of writing into the first.
     mkdir "${run}"
-    chmod "${DIR_MODE}" -- "${run}"
+    ensure_dir_mode "${run}"
 
     collect "${run}" layout "${ADMIN}" system layout --check --all --format tsv
     collect "${run}" post-upgrade "${ADMIN}" system post-upgrade --check --all --format tsv

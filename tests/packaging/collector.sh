@@ -188,6 +188,50 @@ check "the collector exits non-zero when it cannot write the run" test "${status
 check "a failed run leaves current where it was" test "$(readlink "${failing}/current")" = "runs/${previous}"
 check "a failed run leaves the previous run" kept "${failing}" 600
 
+# The unit's RestrictSUIDSGID=yes refuses a chmod whose mode carries the set-group-ID bit, also one that only keeps
+# the bit a directory has. A chmod stub stands in for that filter. On a snapshot root as tmpfiles makes it, with no
+# ACL, the directories take their mode from the setgid root and the umask, and the collector has to finish two runs
+# without such a call. An earlier collector that set the mode of runs/ on every run ended each one with EPERM.
+if command -v setfacl > /dev/null; then
+    mkdir "${work}/strictbin"
+    cat > "${work}/strictbin/chmod" <<'STUB'
+#!/usr/bin/env bash
+for arg in "$@"; do
+    case "${arg}" in
+        [2467][0-7][0-7][0-7] | 0[2467][0-7][0-7][0-7])
+            printf 'chmod: mode %s: Operation not permitted\n' "${arg}" >&2
+            exit 1
+            ;;
+    esac
+    if [[ -d "${arg}" && -g "${arg}" ]]; then
+        printf 'chmod: %s keeps its set-group-ID bit: Operation not permitted\n' "${arg}" >&2
+        exit 1
+    fi
+done
+exec /usr/bin/chmod "$@"
+STUB
+    chmod 755 "${work}/strictbin/chmod"
+    strict="${work}/strict"
+    mkdir "${strict}"
+    setfacl -b -k "${strict}"
+    chgrp "${group}" "${strict}"
+    chmod 2750 "${strict}"
+    status=0
+    PATH="${work}/strictbin:${PATH}" ATR_WEBUI_ROOT="${strict}" "${COLLECTOR}" || status=$?
+    check "the first run under RestrictSUIDSGID exits 0" test "${status}" -eq 0
+    # A run id has a resolution of one second, and the collector refuses a second run within it.
+    sleep 1.1
+    status=0
+    PATH="${work}/strictbin:${PATH}" ATR_WEBUI_ROOT="${strict}" "${COLLECTOR}" || status=$?
+    check "a second run, with runs/ in place, exits 0" test "${status}" -eq 0
+    check "its runs/ is 2750" test "$(stat -c '%a' "${strict}/runs")" = 2750
+    check "its run directory is 2750" test "$(stat -c '%a' "${strict}/$(readlink "${strict}/current")")" = 2750
+    check "its files are 0640" \
+        test -z "$(find "${strict}/$(readlink "${strict}/current")" -type f ! -perm 0640 -print -quit)"
+else
+    printf 'skip  the runs under RestrictSUIDSGID: need setfacl for a root without an ACL\n'
+fi
+
 if ((failures > 0)); then
     printf '%d check(s) failed\n' "${failures}" >&2
     exit 1
