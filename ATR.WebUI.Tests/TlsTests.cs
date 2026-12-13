@@ -8,6 +8,8 @@ using ATR.WebUI.Configure;
 using ATR.WebUI.ServiceInterface.Access;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 
 namespace ATR.WebUI.Tests;
 
@@ -208,7 +210,7 @@ public sealed class TlsTests
             .ConfigureAwait(false);
 
         using var certificate = ServerCertificates.Load(Chain, new TlsHostPolicy(AtrLocalhost, "atr.localhost"),
-            development: false, DateTimeOffset.UtcNow);
+            development: false, new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero));
         var control = new TcpListener(IPAddress.Loopback, 0);
         control.Start();
         try
@@ -317,5 +319,48 @@ public sealed class TlsTests
         var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(tls: TestPki.TlsFilesOf(files)))
             .ConfigureAwait(false);
         Assert.That(thrown!.Message, Does.Contain("50-operator.key is not the key of the leaf"));
+    }
+}
+
+/// <summary>What the start logs about the certificate: the file, the subject, the algorithm, the fingerprint and the
+/// end, with a warning under 30 days to the chain's end. Never the key.</summary>
+[TestFixture]
+public sealed class CertificateStartLogTests
+{
+    [TestCase(400, false)]
+    [TestCase(10, true)]
+    public async Task TheStartNamesThePairAndWarnsBeforeItsEnd(int daysLeft, bool warns)
+    {
+        var logger = new CapturingLogger<Tls.CertificateAtStart>();
+        var time = new FakeTimeProvider(TestPki.Until.AddDays(-daysLeft));
+        await using var app = TestHost.Build("Production", configure: builder =>
+        {
+            builder.Services.AddSingleton<TimeProvider>(time);
+            builder.Services.AddSingleton<ILogger<Tls.CertificateAtStart>>(logger);
+        });
+        await app.StartAsync().ConfigureAwait(false);
+        await app.StopAsync().ConfigureAwait(false);
+        var fingerprint = string.Join(':', Convert.ToHexString(TestCredentials.TlsLeaf.Certificate.GetCertHash(
+            System.Security.Cryptography.HashAlgorithmName.SHA256)).Chunk(2).Select(pair => new string(pair)));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(logger.Lines.Single(line => line.Level == LogLevel.Information).Text,
+                Does.Contain("Presenting the TLS certificate 0-self-signed.cert").And.Contain(fingerprint).And.Contain("ECDSA P-256"));
+            Assert.That(logger.Lines.Any(line => line.Level == LogLevel.Warning && line.Text.Contains($"has {daysLeft} days left",
+                StringComparison.Ordinal)), Is.EqualTo(warns));
+            Assert.That(logger.Lines.Select(line => line.Text), Has.None.Contains("PRIVATE KEY"));
+        }
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, string Text)> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Lines.Add((logLevel, formatter(state, exception)));
     }
 }

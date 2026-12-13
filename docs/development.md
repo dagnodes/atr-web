@@ -87,8 +87,12 @@ curl -s --cacert .scratch/credentials/tls_0-self-signed-ca.pem \
   fails a check, stops the start in Development too.
 - The path is absolute: the backend refuses a relative `CREDENTIALS_DIRECTORY`.
 - In this sandbox an agent session reads back the files named `*.key` and `*.pem` it writes, although the
-  sandbox's rules class those names as the operator's; the tests do not rely on it. The backend's tests draw their
-  pairs in memory, and the shell tests print `skip` for a check whose file the session cannot open.
+  sandbox's rules class those names as the operator's, until the project is claimed again: on 2026-12-13 such
+  a file in `.scratch/` became unreadable to the session minutes after it was written, and a shell suite that ran
+  that long stopped with `Permission denied`. The backend's tests draw their pairs in memory. The shell suites exit
+  77 when the session cannot read such a file at their start; in an agent session, run them with their scratch
+  directory under `/tmp`, which they execute nothing from:
+  `TMPDIR="$(mktemp -d /tmp/atr-suite.XXXXXX)" bash tests/packaging/certificate.sh`.
 - The tests do not use this directory: `TestCredentials` draws a key and a session key into a temporary directory
   for each run, and a TLS pair in memory.
 - `curl` reads the header from a file descriptor (`-H @file`), so the key is not in a command line that other

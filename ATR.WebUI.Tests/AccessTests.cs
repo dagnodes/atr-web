@@ -771,6 +771,24 @@ public sealed class CredentialStartTests
     }
 
     [Test]
+    public async Task TheHostDoesNotStartWithoutACertificateOutsideDevelopment()
+    {
+        await using var app = Build(TestCredentials.Directory, builder => builder.Services.AddSingleton(new TlsFiles([], _ => [])));
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => app.StartAsync()).ConfigureAwait(false);
+        Assert.That(thrown!.Message, Does.Contain("No TLS certificate was passed"));
+    }
+
+    [Test]
+    public async Task DevelopmentDrawsACertificateWhenNoneIsPassed()
+    {
+        await using var app = TestHost.Build("Development",
+            configure: builder => builder.Services.AddSingleton(new TlsFiles([], _ => [])));
+        await app.StartAsync().ConfigureAwait(false);
+        Assert.That(app.Services.GetRequiredService<ServerCertificate>().IsEphemeral, Is.True);
+        await app.StopAsync().ConfigureAwait(false);
+    }
+
+    [Test]
     public async Task TheHostStartsWithAKeyFileAndA32ByteSessionKey()
     {
         await using var app = Build(TestCredentials.Write("# the operator's key\n" + GoodKeys, new byte[32]));

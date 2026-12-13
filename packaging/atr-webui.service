@@ -37,9 +37,11 @@ Restart=on-failure
 # credential once, at start, so a changed file takes effect with a restart.
 LoadCredential=api-keys:/etc/atr-webui/api-keys
 LoadCredential=session-key:/etc/atr-webui/session-key
-# The certificate directory: every regular file of ws-certs.d becomes the credential tls_<file name>, copied when the
-# service starts, so a replaced certificate reaches the service at its next restart. The service presents the .cert
-# last in byte order with the .key of its name, and does not start when that pair fails its checks.
+# The certificate directory: every file of ws-certs.d becomes the credential tls_<file name>, copied when the service
+# starts, so a replaced certificate reaches the service at its next restart. systemd loads the directory recursively
+# and ignores a symbolic link, so atr-webui-certificate.sh check refuses a subdirectory, whose files would reach the
+# service beside the selected pair. The service presents the .cert last in byte order with the .key of its name, and
+# does not start when that pair fails its checks.
 LoadCredential=tls:/etc/atr-webui/ws-certs.d
 
 # Privileges

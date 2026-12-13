@@ -44,7 +44,7 @@ public sealed class ServerCertificatesTests
     [TestCase(new[] { "50-a.cert", "50-B.cert", "9-z.cert", "Z.cert", "a.cert", "a-b.cert" }, "a.cert")]
     [TestCase(new[] { "10-a.cert", "9-a.cert", "100-a.cert" }, "9-a.cert")]
     [TestCase(new[] { "0-self-signed.cert", ".z.cert", "z.CERT", "z.crt", "z.key", "z-ca.pem" }, "0-self-signed.cert")]
-    [TestCase(new[] { "a.cert", "a_b.cert" }, "a_b.cert")]
+    [TestCase(new[] { "a.cert", "a_b.cert", "old_50-x.cert" }, "a.cert")]
     public void TheLastCertificateByCompleteFileNameIsSelected(string[] names, string selected)
     {
         var selection = ServerCertificates.Select(names)!;
@@ -60,6 +60,8 @@ public sealed class ServerCertificatesTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(ServerCertificates.Select([long65, "-a.cert", "a b.cert", "a.cert.bak", "a.key", "a-ca.pem"]), Is.Null);
+            // systemd names a file of a subdirectory after its path with _: old/50-x.cert is tls_old_50-x.cert.
+            Assert.That(ServerCertificates.Select(["a_b.cert", "old_50-x.cert"]), Is.Null);
             Assert.That(ServerCertificates.Select([long64])?.CertificateFile, Is.EqualTo(long64));
         }
     }
@@ -404,6 +406,7 @@ public sealed class ServerCertificatesTests
 
     [TestCase(TestKey.P384)]
     [TestCase(TestKey.Rsa3072)]
+    [TestCase(TestKey.Rsa3072Pss)]
     [TestCase(TestKey.MLDsa65)]
     public void ARootOfEachAlgorithmIsToldBySignature(TestKey key)
     {
@@ -417,6 +420,66 @@ public sealed class ServerCertificatesTests
         var leaf = TestPki.Leaf(intermediate, AtrLocalhost, key: key == TestKey.MLDsa65 ? TestKey.MLDsa65 : TestKey.P256);
         AssertRefused(TestPki.Files("50-x", leaf, [intermediate, root]), "certificate 2 is a root, signed by its own key");
     }
+
+    /// <summary>Without a -ca.pem, a .cert that ends in a root is refused whatever the root's signature algorithm, one
+    /// the self-signature check does not know included: here an algorithm the root names but does not sign with.</summary>
+    [Test]
+    public void ARootOfAnAlgorithmOutsideTheTableIsRefusedAtTheEnd()
+    {
+        var root = TestPki.Root("Operator-Root", signatureOid: "1.2.840.10045.4.3.1");
+        var intermediate = TestPki.Intermediate(root);
+        var leaf = TestPki.Leaf(intermediate, AtrLocalhost);
+        AssertRefused(TestPki.Files("50-x", leaf, [intermediate, root]), "certificate 2 is a root");
+    }
+
+    /// <summary>A self-signed leaf may be its own -ca.pem: the chain is that one certificate, as openssl verify
+    /// counts it.</summary>
+    [Test]
+    public void ASelfSignedLeafMayBeItsOwnRoot()
+    {
+        var leaf = TestPki.Leaf(null, AtrLocalhost);
+        using var loaded = Load(new Dictionary<string, string>
+        {
+            ["50-x.cert"] = leaf.CertificatePem,
+            ["50-x.key"] = leaf.KeyPem,
+            ["50-x-ca.pem"] = leaf.CertificatePem,
+        });
+        Assert.That(loaded.Root?.Thumbprint, Is.EqualTo(leaf.Certificate.Thumbprint));
+    }
+
+    [Test]
+    public void ALeafSignedWithAnAlgorithmOutsideTheListIsRefused()
+    {
+        var root = TestPki.Root();
+        AssertRefused(TestPki.Files("50-x", TestPki.Leaf(root, AtrLocalhost, signatureOid: "1.2.840.10045.4.3.1"), root: root),
+            "holds a leaf signed with");
+    }
+
+    [Test]
+    public void WithoutARootTheChainsOtherStatusesStillCount()
+    {
+        var (_, intermediate, _) = Chain();
+        var leaf = TestPki.Leaf(intermediate, AtrLocalhost, change: request =>
+            request.CertificateExtensions.Add(new X509Extension(new Oid("1.3.6.1.4.1.99999.1"), [0x05, 0x00], true)));
+        AssertRefused(TestPki.Files("50-x", leaf, [intermediate]), "HasNotSupportedCriticalExtension");
+    }
+
+    /// <summary>Every certificate of the chain may serve a TLS server: an intermediate restricted to client
+    /// authentication does not issue a server's certificate.</summary>
+    [Test]
+    public void AnIntermediateForClientsAloneIsRefused()
+    {
+        var root = TestPki.Root("Operator-Root");
+        var intermediate = TestPki.Intermediate(root, change: request =>
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.2")], false)));
+        AssertRefused(TestPki.Files("50-x", TestPki.Leaf(intermediate, AtrLocalhost), [intermediate], root),
+            "does not verify under 50-x-ca.pem");
+    }
+
+    [Test]
+    public void TheDevelopmentCertificateCoversTheAllowedHosts() =>
+        AssertRefused(new Dictionary<string, string>(), "AllowedHosts holds other.localhost",
+            new TlsHostPolicy(["atr-dev.localhost", "other.localhost"], "atr-dev.localhost"), development: true);
 
     // --- The names ---------------------------------------------------------------------------------------------------
 

@@ -167,12 +167,13 @@ fi
 readonly cert_scope
 cert() { bash "${CERT_SCRIPT}" "$1" "${cert_scope[@]}" --lock-fd 9 "${@:2}"; }
 
-# owner_alone_opens <file>: no ACL entry but the owner's grants access to the file. Without getfacl (a scratch
-# install) the mode says it all.
+# owner_alone_opens <path>: no ACL entry but the owner's grants access to the path. A directory's default entries
+# grant nothing on it, since they only seed the ACL of what is created in it. Without getfacl (a scratch install) the
+# mode says it all.
 owner_alone_opens() {
     command -v getfacl > /dev/null || return 0
     getfacl --absolute-names --omit-header -- "$1" 2> /dev/null | awk '
-        /^#/ || /^$/ || /^user::/ || /^mask::/ { next }
+        /^#/ || /^$/ || /^user::/ || /^mask::/ || /^default:/ { next }
         {
             granted = $1
             sub(/^[^:]*:[^:]*:/, "", granted)
@@ -182,22 +183,47 @@ owner_alone_opens() {
         END { exit opened }'
 }
 
-# exposed_by_the_move: the entries of /etc/atr-webui that are private through its 0700 alone, one per line. A file
-# stays private in a 0755 directory when it is a regular file of mode 0600, owned by root on the host, that no ACL
-# entry opens; the three directories of the certificate layout are expected. The script does not correct a file it
-# did not create.
+# private_by_its_mode <path>: a regular file of mode 0600, or a directory of mode 0700, owned by root on the host,
+# that no ACL entry opens: what it holds stays private whatever the mode of the directory around it.
+private_by_its_mode() {
+    local mode
+    [[ ! -L "$1" ]] || return 1
+    mode="$(stat -c '%a' -- "$1")"
+    { [[ -f "$1" && "${mode}" == 600 ]] || [[ -d "$1" && "${mode}" == 700 ]]; } \
+        && { ((EUID != 0)) || [[ "$(stat -c '%U:%G' -- "$1")" == root:root ]]; } \
+        && owner_alone_opens "$1"
+}
+
+# public_certificate_file <file>: a .cert or a -ca.pem that holds no private key, which others may read on purpose.
+# A file the script cannot read is not counted as one.
+public_certificate_file() {
+    [[ -f "$1" && ! -L "$1" && ("$1" == *.cert || "$1" == *-ca.pem) ]] || return 1
+    local status=0
+    grep -q 'PRIVATE KEY' -- "$1" 2> /dev/null || status=$?
+    ((status == 1))
+}
+
+# exposed_by_the_move: the entries of /etc/atr-webui that are private through its 0700 alone, one per line. An entry
+# stays private in a 0755 directory when it is private by its own mode; in ws-certs.d, whose files the move opens with
+# it, a .cert or a -ca.pem that holds no private key is public on purpose, and every other entry, a subdirectory
+# included, is listed: systemd loads a subdirectory's files as credentials too. ws-certs.new and ws-certs.previous are
+# the certificate script's 0700 directories. The script does not correct a file it did not create.
 exposed_by_the_move() {
-    local entry name
+    local entry name inner
     for entry in "${ETC}"/* "${ETC}"/.[!.]* "${ETC}"/..?*; do
         [[ -e "${entry}" || -L "${entry}" ]] || continue
         name="${entry##*/}"
-        if [[ -d "${entry}" && ! -L "${entry}" ]]; then
-            case "${name}" in
-                ws-certs.d | ws-certs.new | ws-certs.previous) continue ;;
-            esac
-        elif [[ -f "${entry}" && ! -L "${entry}" && "$(stat -c '%a' -- "${entry}")" == 600 ]] \
-            && { ((EUID != 0)) || [[ "$(stat -c '%U:%G' -- "${entry}")" == root:root ]]; } \
-            && owner_alone_opens "${entry}"; then
+        if [[ "${name}" == ws-certs.d && -d "${entry}" && ! -L "${entry}" ]]; then
+            for inner in "${entry}"/* "${entry}"/.[!.]* "${entry}"/..?*; do
+                [[ -e "${inner}" || -L "${inner}" ]] || continue
+                private_by_its_mode "${inner}" && [[ -f "${inner}" ]] && continue
+                public_certificate_file "${inner}" && continue
+                printf '%s\n' "${name}/${inner##*/}"
+            done
+            continue
+        fi
+        if private_by_its_mode "${entry}" \
+            && { [[ -f "${entry}" ]] || [[ "${name}" == ws-certs.new || "${name}" == ws-certs.previous ]]; }; then
             continue
         fi
         printf '%s\n' "${name}"
@@ -219,6 +245,13 @@ cert_state="$(cert state 2>&1)" || die "atr-webui-certificate.sh state: ${cert_s
   Nothing was changed"
 case "${cert_state%%$'\n'*}" in
     absent)
+        # A first generation that was stopped and is no longer intact or valid is withdrawn or undone by the next
+        # run of the certificate script, which generates nothing in that run: that run is the operator's, before this
+        # one changes anything.
+        if [[ "${cert_state}" == *$'\n'"pending withdraw"* || "${cert_state}" == *$'\n'"pending undo"* ]]; then
+            die "an earlier first generation stopped, and its set is no longer intact or valid; nothing was changed.
+  sudo bash ${CERT_SCRIPT} generate withdraws it and changes nothing else; then run install.sh again"
+        fi
         # A first install, or the upgrade from a build without HTTPS: the generated set, whose inputs and tools the
         # dry run checks now.
         certificate_step=generate
@@ -550,7 +583,8 @@ printf '  curl -s %shttps://atr.localhost:%s/up\n' "${cacert}" "${PORT}"
 printf "  curl -s %s-H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) https://atr.localhost:%s/api/overview\n" \
     "${cacert}" "${PORT}"
 printf '                                                 # as the operator, not root: the reports, and 401 without the header\n'
-printf '  %s check   # the pair, and an openssl s_client line that verifies the connection\n' "${INSTALLED_CERT_SCRIPT}"
+printf '  sudo %s check   # the pair, and an openssl s_client line that verifies the connection\n' \
+    "${INSTALLED_CERT_SCRIPT}"
 printf '  systemd-analyze security atr-webui.service    # the exposure rating, about 0.5\n'
 printf '  journalctl -b -p warning -u atr-webui.socket -u atr-webui.service -u atr-webui-snapshot.service\n'
 printf '                                                 # nothing at warning or above, no EPERM\n'

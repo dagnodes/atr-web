@@ -52,8 +52,10 @@ gate_api() {
 
 # ShellCheck over every tracked shell script, the systemd files through systemd's own tools, a collector dry run against
 # stub ATR commands, install.sh against a scratch root, and the certificate script against scratch trees. Needs the
-# tools shellcheck, systemd-analyze and openssl. Root is not required; without it units.sh skips its ownership checks.
-# The certificate suite exits 77 when it could run none of its checks, which the gate reports as not run, not passed.
+# tools shellcheck, systemd-analyze and openssl, and script and setsid for the kept root's passphrase, without which
+# those checks print skip. Root is not required; without it units.sh skips its ownership checks. The installer's and
+# the certificate script's suites exit 77 when they could run none of their checks, which the gate reports as not run,
+# not passed.
 gate_packaging() {
     local -a scripts
     mapfile -t scripts < <(git ls-files '*.sh')
@@ -67,14 +69,15 @@ gate_packaging() {
         trap 'rm -rf -- "${TMPDIR}"' EXIT
         tests/packaging/units.sh
         tests/packaging/collector.sh
-        tests/packaging/install.sh
-        status=0
-        tests/packaging/certificate.sh || status=$?
-        if ((status == 77)); then
-            printf 'verify.sh packaging: tests/packaging/certificate.sh ran none of its checks (status 77); the gate did not run\n' >&2
-            exit 77
-        fi
-        exit "${status}"
+        for suite in tests/packaging/install.sh tests/packaging/certificate.sh; do
+            status=0
+            "${suite}" || status=$?
+            if ((status == 77)); then
+                printf 'verify.sh packaging: %s ran none of its checks (status 77); the gate did not run\n' "${suite}" >&2
+                exit 77
+            fi
+            ((status == 0)) || exit "${status}"
+        done
     )
 }
 

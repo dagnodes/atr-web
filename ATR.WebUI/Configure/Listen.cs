@@ -55,12 +55,18 @@ internal static class Listen
     public static WebApplicationBuilder AddListen(this WebApplicationBuilder builder)
     {
         var kestrelEndpoints = builder.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any();
+        // preferHostingUrls makes Kestrel bind the hosting URLs (urls, ASPNETCORE_URLS) in place of the endpoints
+        // configured below, without TLS. Kestrel reads "true" in any letter case, and "1".
+        var preferHostingUrls = builder.Configuration[WebHostDefaults.PreferHostingUrlsKey] is { } prefer
+            && (string.Equals(prefer, "true", StringComparison.OrdinalIgnoreCase) || prefer == "1");
         builder.Services.TryAddSingleton(_ => SystemdSockets.FromEnvironment());
         builder.Services.AddOptions<ListenOptions>()
             .BindConfiguration(ListenOptions.Section)
             .ValidateDataAnnotations()
             .Validate(_ => !kestrelEndpoints,
                 "Kestrel:Endpoints is not supported; set Listen:Url, or add a ListenStream in a drop-in of atr-webui.socket.")
+            .Validate(_ => !preferHostingUrls,
+                "preferHostingUrls is not supported: it would replace the HTTPS listeners with the hosting URLs.")
             .Validate(options => TryParse(options) is not null,
                 "Listen:Url must be https://<loopback address or localhost>:<port>; a non-loopback address also needs Listen:AllowNonLoopback=true.")
             .ValidateOnStart();

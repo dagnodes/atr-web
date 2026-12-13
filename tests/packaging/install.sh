@@ -41,6 +41,16 @@ if command -v setfacl > /dev/null; then
     setfacl -d -m u::rwx,g::rwx,o::rwx "${scratch}"
 fi
 
+# Every install now generates or checks a certificate, which reads the files named *.key it writes. A session whose
+# sandbox keeps such files from it can run none of the checks below, so the run says so and stops: status 77 tells
+# a gate that nothing ran.
+printf 'probe\n' > "${scratch}/probe.key"
+if ! head -c1 "${scratch}/probe.key" > /dev/null 2>&1; then
+    printf 'skip  every check: this account cannot read the files named *.key it writes\n'
+    exit 77
+fi
+rm -f "${scratch}/probe.key"
+
 # install_under <umask> <install.sh argument...>
 install_under() {
     local mask="$1"
@@ -135,26 +145,12 @@ check "a second run leaves no staging directory" \
     test -z "$(find "${root}/usr/local/lib" -maxdepth 1 -name '.atr-webui.*' -print -quit)"
 
 # --- The certificate directory ----------------------------------------------------------------------------------------
+stopped_before_the_build() { [[ -e "$1/usr/local/lib/atr-webui/Previous.dll" ]]; }
 certs="${etc}/ws-certs.d"
 GEN=0-self-signed
 # certificate <root> <command...>: the checkout's certificate script on a scratch root.
 readonly CERT_SCRIPT="${here}/../../packaging/atr-webui-certificate.sh"
 certificate() { bash "${CERT_SCRIPT}" "$2" --root "$1" "${@:3}"; }
-# A session whose sandbox keeps files named *.key and *.pem from it cannot read the generated set; the checks that
-# open those files say skip there.
-printf 'probe\n' > "${scratch}/probe.key"
-keys_readable=no
-if head -c1 "${scratch}/probe.key" > /dev/null 2>&1; then
-    keys_readable=yes
-fi
-# reading <label> <command...>: a check that opens a key or a certificate.
-reading() {
-    if [[ "${keys_readable}" == yes ]]; then
-        check "$@"
-    else
-        printf 'skip  %s: this account cannot read the files named *.key it writes\n' "$1"
-    fi
-}
 check "the first run generated the set" \
     test -f "${certs}/${GEN}.cert" -a -f "${certs}/${GEN}.key" -a -f "${certs}/${GEN}-ca.pem"
 check "the certificate directory is 0755" mode_is 755 "${certs}"
@@ -166,7 +162,7 @@ check "the first run names the root clients trust" grep -qF -- "Clients trust ${
 check "the first run checked the pair it generated" grep -q -- "checking ${certs}/${GEN}.cert" "${scratch}/first-run"
 check "the service unit loads the certificate directory" \
     grep -qx 'LoadCredential=tls:/etc/atr-webui/ws-certs.d' "${root}/etc/systemd/system/atr-webui.service"
-reading "the first set's root carries the organisation and the unit" \
+check "the first set's root carries the organisation and the unit" \
     grep -q 'O=DagNodes, OU=TEST' <(openssl x509 -in "${certs}/${GEN}-ca.pem" -noout -subject -nameopt RFC2253,sep_comma_plus_space,-dn_rev)
 check "the second run kept the pair" cmp -s "${certs}/${GEN}.cert" "${scratch}/leaf.first"
 install_under 022 --root "${root}" --publish "${publish}" --tls-org Other > "${scratch}/out" 2>&1
@@ -219,10 +215,76 @@ check "the directory keeps its private mode" mode_is "${exposed_mode}" "${expose
 check "the refused run installed nothing and generated nothing" \
     test ! -e "${exposed}/usr" -a ! -e "${exposed}/etc/atr-webui/ws-certs.d"
 
+# A key inside ws-certs.d that is private through /etc/atr-webui's 0700 alone stops the run before the directory
+# opens, as does a readable copy of a key beside a correct pair, and a ws-certs.new another mode than the script's.
+mkdir -p "${scratch}/donor/etc/atr-webui"
+certificate "${scratch}/donor" generate --tls-org Operator --tls-unit OPS > /dev/null
+donor="${scratch}/donor/etc/atr-webui/ws-certs.d"
+for case in readable-key key-copy open-staging; do
+    tree="${scratch}/exposed-${case}"
+    mkdir -p "${tree}/etc"
+    mkdir -m 0700 "${tree}/etc/atr-webui"
+    cp -- "${etc}/api-keys" "${etc}/session-key" "${tree}/etc/atr-webui/"
+    chmod 0600 "${tree}/etc/atr-webui/api-keys" "${tree}/etc/atr-webui/session-key"
+    mkdir -m 0755 "${tree}/etc/atr-webui/ws-certs.d"
+    for suffix in .cert .key -ca.pem; do
+        cp -- "${donor}/${GEN}${suffix}" "${tree}/etc/atr-webui/ws-certs.d/50-op${suffix}"
+    done
+    chmod 0644 "${tree}/etc/atr-webui/ws-certs.d/50-op.cert" "${tree}/etc/atr-webui/ws-certs.d/50-op-ca.pem"
+    chmod 0600 "${tree}/etc/atr-webui/ws-certs.d/50-op.key"
+    case "${case}" in
+        readable-key) chmod 0644 "${tree}/etc/atr-webui/ws-certs.d/50-op.key" ; listed=ws-certs.d/50-op.key ;;
+        key-copy)
+            cp -- "${donor}/${GEN}.key" "${tree}/etc/atr-webui/ws-certs.d/50-op.key.bak"
+            chmod 0644 "${tree}/etc/atr-webui/ws-certs.d/50-op.key.bak"
+            listed=ws-certs.d/50-op.key.bak
+            ;;
+        open-staging) mkdir -m 0755 "${tree}/etc/atr-webui/ws-certs.new" ; listed=ws-certs.new ;;
+    esac
+    tree_mode="$(stat -c '%a' "${tree}/etc/atr-webui")"
+    install_under 022 --root "${tree}" --publish "${publish}" > "${scratch}/out" 2>&1 && status=0 || status=$?
+    check "the ${case} tree stops the run" test "${status}" != 0
+    check "the ${case} refusal lists ${listed}" grep -q -- "private through its mode alone: .*${listed}" "${scratch}/out"
+    check "the ${case} tree keeps /etc/atr-webui private" mode_is "${tree_mode}" "${tree}/etc/atr-webui"
+    check "the ${case} run installed nothing" absent "${tree}/usr"
+done
+
+# After the move, check stops an install over a readable copy of a key or a subdirectory, whose files systemd would pass.
+for case in readable-copy subdirectory; do
+    tree="${scratch}/after-${case}"
+    check "the ${case} tree installs" install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}"
+    printf 'previous build' > "${tree}/usr/local/lib/atr-webui/Previous.dll"
+    if [[ "${case}" == readable-copy ]]; then
+        cp -- "${tree}/etc/atr-webui/ws-certs.d/${GEN}.key" "${tree}/etc/atr-webui/ws-certs.d/key.bak"
+        chmod 0644 "${tree}/etc/atr-webui/ws-certs.d/key.bak"
+        reason='holds a private key that other accounts can read'
+    else
+        mkdir "${tree}/etc/atr-webui/ws-certs.d/old"
+        reason='is a directory: systemd passes the files under it'
+    fi
+    install_under 022 --root "${tree}" --publish "${publish}" > "${scratch}/out" 2>&1 && status=0 || status=$?
+    check "an install over a ${case} in ws-certs.d is refused" test "${status}" != 0
+    check "the ${case} refusal says why" grep -q -- "${reason}" "${scratch}/out"
+    check "the ${case} run left the previous build" stopped_before_the_build "${tree}"
+done
+
+# A first generation that was stopped and no longer holds together stops a first install before its first change.
+tree="${scratch}/withdrawn"
+mkdir -p "${tree}/etc"
+mkdir -m 0700 "${tree}/etc/atr-webui"
+ATR_WEBUI_CERT_STOP_AFTER=staged certificate "${tree}" generate --tls-org A --tls-unit B > /dev/null 2>&1 || true
+cp -- "${donor}/${GEN}.cert" "${tree}/etc/atr-webui/ws-certs.new/${GEN}.cert"
+check "the stopped first generation is pending a withdrawal" \
+    test "$(certificate "${tree}" state | tr '\n' ' ')" = "absent pending withdraw "
+tree_mode="$(stat -c '%a' "${tree}/etc/atr-webui")"
+install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1 && status=0 || status=$?
+check "a first install over it is refused" test "${status}" != 0
+check "the refusal names the command that withdraws it" grep -q 'generate withdraws it and changes nothing else' "${scratch}/out"
+check "the refused install changed nothing" test ! -e "${tree}/usr" -a "$(stat -c '%a' "${tree}/etc/atr-webui")" = "${tree_mode}"
+
 # An operator's pair in place before the first install is checked and kept; nothing is generated beside it.
 operator="${scratch}/operator"
-mkdir -p "${scratch}/donor/etc/atr-webui" "${operator}/etc/atr-webui/ws-certs.d"
-certificate "${scratch}/donor" generate --tls-org Operator --tls-unit OPS > /dev/null
+mkdir -p "${operator}/etc/atr-webui/ws-certs.d"
 for suffix in .cert .key -ca.pem; do
     cp -- "${scratch}/donor/etc/atr-webui/ws-certs.d/${GEN}${suffix}" "${operator}/etc/atr-webui/ws-certs.d/50-operator${suffix}"
 done
@@ -236,10 +298,9 @@ check "the operator's files are as they were" \
 
 # A run that would leave the service without a pair, or with one that fails its check, stops before the build is
 # exchanged: the file the previous build shipped is still there.
-stopped_before_the_build() { [[ -e "$1/usr/local/lib/atr-webui/Previous.dll" ]]; }
 for case in emptied leftover broken; do
     tree="${scratch}/${case}"
-    install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}" > /dev/null 2>&1
+    check "the ${case} tree installs" install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}"
     printf 'previous build' > "${tree}/usr/local/lib/atr-webui/Previous.dll"
     case "${case}" in
         emptied) rm -f -- "${tree}/etc/atr-webui/ws-certs.d"/* ;;
@@ -261,13 +322,13 @@ check "the broken pair's refusal names the check" \
 # the pair in place.
 for step in staged replaced-cert new-root published; do
     tree="${scratch}/stopped-${step}"
-    install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}" > /dev/null 2>&1
+    check "the ${step} tree installs" install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}"
     ATR_WEBUI_CERT_STOP_AFTER="${step}" certificate "${tree}" generate --replace > /dev/null 2>&1 && status=0 || status=$?
     check "a generation stopped after ${step} exits 97" test "${status}" = 97
     check "the next install after ${step} exits 0" install_under 022 --root "${tree}" --publish "${publish}"
     check "after ${step} the publication is resolved" test "$(certificate "${tree}" state)" = "pair ${GEN}.cert"
     check "after ${step} nothing is staged" absent "${tree}/etc/atr-webui/ws-certs.new"
-    reading "after ${step} the pair holds together" \
+    check "after ${step} the pair holds together" \
         openssl verify -trusted "${tree}/etc/atr-webui/ws-certs.d/${GEN}-ca.pem" "${tree}/etc/atr-webui/ws-certs.d/${GEN}.cert"
 done
 

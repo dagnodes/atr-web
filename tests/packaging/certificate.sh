@@ -302,11 +302,15 @@ check "a lower-case name sorts after an upper-case one" state_is "${sel}" "pair 
 cp -- "${sdir}/a-lower.cert" "${sdir}/.z-hidden.cert"
 ln -s a-lower.cert "${sdir}/z-link.cert"
 mkdir "${sdir}/z-dir.cert"
-check "a hidden name, a link and a directory do not count" state_is "${sel}" "pair a-lower.cert"
+# systemd names a file of a subdirectory after its path, old/z.cert as tls_old_z.cert, so a name with _ never counts.
+cp -- "${sdir}/a-lower.cert" "${sdir}/z_old.cert"
+cp -- "${sdir}/a-lower.key" "${sdir}/z_old.key"
+check "a hidden name, a link, a directory and a name with _ do not count" state_is "${sel}" "pair a-lower.cert"
 cert "${sel}" check || true
 check "check reports the hidden file" said '.z-hidden.cert is a hidden file'
 check "check reports the link" said 'z-link.cert is a symbolic link'
 check "check reports the directory" said 'z-dir.cert is a directory'
+check "check reports the name with _" said 'z_old.cert is a name outside'
 
 # --- check's findings ----------------------------------------------------------------------------------------------
 # finding <label> <pattern> <setup...>: in a fresh tree with one operator pair 50-x, after the setup, check fails and
@@ -332,6 +336,10 @@ make_chain "$(certs "${scratch}/finding")" 50-x
 check "an intact operator pair with an intermediate passes" cert "${scratch}/finding" check
 key_open() { chmod 0644 "${X}.key"; }
 finding "a key readable by others fails" 'is 644 and owned' key_open
+subdirectory() { mkdir -p "$(dirname "${X}")/old" && cp -- "${X}.cert" "${X}.key" "$(dirname "${X}")/old/"; }
+finding "a subdirectory, whose files systemd passes too, fails" 'is a directory: systemd passes the files under it' subdirectory
+readable_copy() { cp -- "${X}.key" "${X}.key.bak" && chmod 0644 "${X}.key.bak"; }
+finding "a readable copy of a key under another name fails" 'holds a private key that other accounts can read' readable_copy
 other_key() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "${X}.key" 2> /dev/null; chmod 0600 "${X}.key"; }
 finding "a key of another certificate fails" 'the key does not belong to the leaf' other_key
 no_key() { rm "${X}.key"; }
@@ -997,6 +1005,96 @@ else
     done
     check "a kept root's options outside generate are refused" fails bash "${SCRIPT}" check --root "${tree}" --tls-root-key "${kept_key}"
 
+    # A kept root without an address permits none: its key cannot sign a leaf for one.
+    check "a kept root without --tls-ip excludes every address" \
+        grep -q 'Excluded:;IP:0.0.0.0/0.0.0.0;IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0;' <(ext_of "${kept_root}" nameConstraints)
+    ip_leaf_verifies() {
+        local work status=0
+        work="$(mktemp -d)"
+        openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${work}/leaf-key.txt" -subj /CN=ip \
+            2> /dev/null \
+            | openssl x509 -req -in /dev/stdin -CA "${kept_root}" -days 1 \
+                -CAkey <(openssl pkey -in "${kept_key}" -passin fd:3 3< <(printf '%s\n' "${PASSPHRASE}")) \
+                -extfile <(printf '%s\n' 'subjectAltName = IP:10.9.8.7' 'basicConstraints = critical,CA:FALSE' \
+                    'extendedKeyUsage = serverAuth') -out "${work}/leaf.pem" 2> /dev/null || status=1
+        if ((status == 0)); then
+            openssl verify -trusted "${kept_root}" -purpose sslserver "${work}/leaf.pem" > /dev/null 2>&1 || status=$?
+        fi
+        rm -rf -- "${work}"
+        return "${status}"
+    }
+    check "a leaf for an address, signed with the kept key, does not verify under the root" fails ip_leaf_verifies
+
+    # Typed after the prompts, as a person types: the terminal does not echo the passphrase.
+    late_command="$(printf '%q ' bash "${SCRIPT}" generate --root "${tree}" --replace --tls-root-key "${kept_key}")"
+    cp -- "${dir}/${GEN}.cert" "${scratch}/before-late.cert"
+    { sleep 3; printf '%s\n' "${PASSPHRASE}"; } | script -qec "${late_command} > /dev/null 2>&1" /dev/null > "${scratch}/terminal"
+    check "a regeneration typed after its prompt signed a new leaf" fails same "${dir}/${GEN}.cert" "${scratch}/before-late.cert"
+    check "the terminal showed the prompt" grep -q 'the passphrase of' "${scratch}/terminal"
+    check "the terminal did not echo the passphrase" fails grep -qF -- "${PASSPHRASE}" "${scratch}/terminal"
+    keep_command="$(printf '%q ' bash "${SCRIPT}" generate --root "${tree}" --replace --tls-keep-root "${vault}")"
+    { sleep 3; printf '%s\n' 'not the one we keep'; sleep 2; printf '%s\n' 'another one entirely'; } \
+        | script -qec "${keep_command} > /dev/null 2>&1" /dev/null > "${scratch}/terminal" || true
+    check "the terminal asked twice for a kept root's passphrase" grep -q 'the same passphrase again' "${scratch}/terminal"
+    check "the terminal echoed neither entry" fails grep -qE -- 'not the one we keep|another one entirely' "${scratch}/terminal"
+    cp -- "${dir}/${GEN}.cert" "${scratch}/kept-second.cert"
+
+    # A key beside another root's certificate, a key that is not encrypted, and a key inside /etc/atr-webui.
+    other_vault="${scratch}/other-vault"
+    mkdir -p "${other_vault}"
+    cp -- "${kept_key}" "${other_vault}/atr-webui-root_kept_20260101T000000Z.key"
+    cp -- "${ca}" "${other_vault}/atr-webui-root_kept_20260101T000000Z.pem"
+    check "a key beside another root's certificate is refused" fails typed "${PASSPHRASE}"$'\n' \
+        generate --replace --tls-root-key "${other_vault}/atr-webui-root_kept_20260101T000000Z.key" --tls-org DagNodes \
+        --tls-unit PROD --tls-node node-a
+    check "the refusal says the key is not that root's" said 'is not the key of'
+    openssl pkey -in "${kept_key}" -passin fd:3 3< <(printf '%s\n' "${PASSPHRASE}") \
+        > "${other_vault}/atr-webui-root_kept_plain.key" 2> /dev/null
+    cp -- "${kept_root}" "${other_vault}/atr-webui-root_kept_plain.pem"
+    check "a kept key that is not encrypted is refused" fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace \
+        --tls-root-key "${other_vault}/atr-webui-root_kept_plain.key"
+    cp -- "${kept_key}" "${kept_root}" "${tree}/etc/atr-webui/"
+    check "a kept key inside /etc/atr-webui is refused" fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace \
+        --tls-root-key "${tree}/etc/atr-webui/${kept_key##*/}"
+    rm -f -- "${tree}/etc/atr-webui/${kept_key##*/}" "${tree}/etc/atr-webui/${kept_root##*/}"
+
+    # openssl, but breaking where WRAP says: pkcs8 fails, pkcs8 writes a key that does not open, verify fails after
+    # the kept files exist, or a signal reaches the run while pkcs8 writes. Each run fails and keeps nothing.
+    openssl_breaking() {
+        case "${WRAP:-}:$1" in
+            pkcs8-fails:pkcs8 | verify-fails:verify) return 1 ;;
+            pkcs8-garbles:pkcs8)
+                printf -- '-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n'
+                return 0
+                ;;
+            pkcs8-interrupted:pkcs8)
+                kill -TERM "${BASHPID}"
+                return 1
+                ;;
+        esac
+        command openssl "$@"
+    }
+    # breaking <wrap> <typed argument...>: typed, with openssl replaced by openssl_breaking.
+    breaking() (
+        # The script calls it, as openssl, through the exported function.
+        # shellcheck disable=SC2317
+        openssl() { openssl_breaking "$@"; }
+        export -f openssl openssl_breaking
+        export WRAP="$1"
+        shift
+        typed "$@"
+    )
+    nothing_kept() {
+        [[ "$(kept_files "${vault}")" == "$1" && -z "$(find "${vault}" -name '.atr-webui-root.*' -print -quit)" ]] \
+            && same "${dir}/${GEN}.cert" "${scratch}/kept-second.cert" && [[ ! -e "${tree}/etc/atr-webui/ws-certs.new" ]]
+    }
+    before="$(kept_files "${vault}")"
+    for wrap in pkcs8-fails pkcs8-garbles verify-fails pkcs8-interrupted; do
+        check "a kept root whose ${wrap} stops the run" \
+            fails breaking "${wrap}" "${PASSPHRASE}"$'\n'"${PASSPHRASE}"$'\n' generate --replace --tls-keep-root "${vault}"
+        check "after ${wrap} nothing is kept and nothing changed" nothing_kept "${before}"
+    done
+
     # Files at every name the next few seconds' root could take: a kept root is never written over one.
     start="$(date -u +%s)"
     for ((t = start; t < start + 20; t++)); do
@@ -1039,8 +1137,11 @@ else
         tree="${scratch}/kept-ml-dsa"
         mkdir -p "${tree}/etc/atr-webui"
         check "an ML-DSA-65 root is kept" typed "${PASSPHRASE}"$'\n'"${PASSPHRASE}"$'\n' \
-            generate --tls-org A --tls-unit B --tls-node mldsa --tls-algorithm ml-dsa-65 --tls-keep-root "${vault}"
+            generate --tls-org A --tls-unit B --tls-node mldsa --tls-algorithm ml-dsa-65 --tls-ip 127.0.0.1 \
+            --tls-keep-root "${vault}"
         ml_key="$(find "${vault}" -name 'atr-webui-root_mldsa_*.key')"
+        check "a kept root given an address permits it, with no exclusion" \
+            test "$(ext_of "${ml_key%.key}.pem" nameConstraints | grep -c 'Excluded')" = 0
         check "the passphrase opens the kept ML-DSA-65 key" opens_as_root "${ml_key}" "${ml_key%.key}.pem" "${PASSPHRASE}"
         check "a leaf is signed under the kept ML-DSA-65 root" typed "${PASSPHRASE}"$'\n' \
             generate --replace --tls-root-key "${ml_key}"

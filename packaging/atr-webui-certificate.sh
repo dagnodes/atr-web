@@ -39,7 +39,9 @@
 #
 # The service selects the .cert whose complete file name is last in byte order, with the .key of the same base name,
 # as cockpit-tls does. A file counts when it is a regular file, not a link, named <base>.cert, <base>.key or
-# <base>-ca.pem, the base matching [A-Za-z0-9][A-Za-z0-9._-]{0,63}; check reports every other entry.
+# <base>-ca.pem, the base matching [A-Za-z0-9][A-Za-z0-9.-]{0,63}; check reports every other entry. A name with _ never
+# counts: systemd loads the directory recursively and names a file below it after its path, / turned into _, so a pair
+# in a subdirectory, which check refuses, is never selected either.
 # atr-webui.service loads the directory with LoadCredential=, which copies the files when the service starts: a
 # changed file reaches the service at its next restart.
 #
@@ -113,7 +115,7 @@ readonly LIFETIME_DAYS=397 WARN_DAYS=30 PORT=28626 DEV_PORT=38610
 # A kept root (--tls-keep-root): how long it lasts, and how its key is encrypted.
 readonly KEPT_ROOT_DAYS=1826 MAX_ROOT_DAYS=3650 MIN_PASSPHRASE=12 KEPT_KEY_ITERATIONS=600000
 readonly SUFFIXES=(.cert .key -ca.pem)
-readonly BASE_FORM='[A-Za-z0-9][A-Za-z0-9._-]{0,63}'
+readonly BASE_FORM='[A-Za-z0-9][A-Za-z0-9.-]{0,63}'
 readonly ORG_FORM='^[A-Za-z0-9]([A-Za-z0-9 ._-]*[A-Za-z0-9._-])?$'
 readonly NODE_FORM='^[a-z0-9][a-z0-9.-]*$'
 readonly DNS_FORM='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
@@ -1128,8 +1130,9 @@ issue_set() (
     if [[ -n "${root_key}" ]]; then
         ca_signing_key_pem="$(openssl pkey -in "${root_key}" -passin fd:3 3< <(printf '%s\n' "${passphrase}") \
             2>> "${issue_log}")" || exit 9
-        [[ "$(openssl pkey -in <(printf '%s\n' "${ca_signing_key_pem}") -pubout 2> /dev/null)" \
-            == "$(public_key_of_cert "${kept_root_cert}")" ]] || exit 10
+        local signing_public
+        signing_public="$(openssl pkey -in <(printf '%s\n' "${ca_signing_key_pem}") -pubout 2> /dev/null)"
+        [[ -n "${signing_public}" && "${signing_public}" == "$(public_key_of_cert "${kept_root_cert}")" ]] || exit 10
         cp -- "${kept_root_cert}" "$(staged_path -ca.pem)" 2>> "${issue_log}" || exit 11
     else
         ca_signing_key_pem="$(openssl genpkey "${key_options_list[@]}" 2>> "${issue_log}")" || exit 1
@@ -1150,29 +1153,37 @@ issue_set() (
                 'subjectKeyIdentifier = hash' 'authorityKeyIdentifier = keyid') \
             -out "$(staged_path .cert)" 2>> "${issue_log}" || exit 3
     if [[ -n "${keep_root}" ]]; then
-        # set -C: each file is created, never replaced, and a failure removes the files this subshell created alone,
-        # never one that was there; stage_set refused names that exist. Each file takes its mode before it is written,
-        # so that a default ACL on the directory does not open the key; a file system with modes of its own keeps
-        # them, which report_kept_root says.
+        # The key goes into a file mktemp creates 0600 from its first moment, which a default ACL on the directory does
+        # not widen, and is renamed to its name without replacing a file there; the root is created with set -C.
+        # A failure, or a signal while they are written, removes what this subshell created and never a file that was
+        # there; stage_set refused names that exist. A file system with modes of its own keeps them, which
+        # report_kept_root says.
+        local -a created=()
+        local key_temp kept_public root_public
+        trap 'rm -f -- "${created[@]}"; exit 130' INT TERM HUP
+        key_temp="$(mktemp "${keep_root%/}/.atr-webui-root.XXXXXX")" || exit 8
+        created=("${key_temp}")
+        if ! openssl pkcs8 -topk8 -in <(printf '%s\n' "${ca_signing_key_pem}") -v2 aes-256-cbc -v2prf hmacWithSHA256 \
+            -iter "${KEPT_KEY_ITERATIONS}" -passout fd:3 3< <(printf '%s\n' "${passphrase}") \
+            > "${key_temp}" 2>> "${issue_log}" \
+            || ! mv -n -T -- "${key_temp}" "${kept_key}" 2>> "${issue_log}" || [[ -e "${key_temp}" ]]; then
+            rm -f -- "${created[@]}"
+            exit 8
+        fi
+        created=("${kept_key}")
         set -C
-        : > "${kept_key}" || exit 8
-        if ! { { chmod 0600 -- "${kept_key}" 2> /dev/null || :; } \
-            && openssl pkcs8 -topk8 -in <(printf '%s\n' "${ca_signing_key_pem}") -v2 aes-256-cbc -v2prf hmacWithSHA256 \
-                -iter "${KEPT_KEY_ITERATIONS}" -passout fd:3 3< <(printf '%s\n' "${passphrase}") \
-                >> "${kept_key}" 2>> "${issue_log}"; }; then
-            rm -f -- "${kept_key}"
+        if ! { : > "${kept_cert}" && created+=("${kept_cert}") && { chmod 0644 -- "${kept_cert}" 2> /dev/null || :; } \
+            && cat -- "$(staged_path -ca.pem)" >> "${kept_cert}"; }; then
+            rm -f -- "${created[@]}"
             exit 8
         fi
-        if ! : > "${kept_cert}"; then
-            rm -f -- "${kept_key}"
+        kept_public="$(openssl pkey -in "${kept_key}" -passin fd:3 -pubout 3< <(printf '%s\n' "${passphrase}") 2> /dev/null)"
+        root_public="$(public_key_of_cert "$(staged_path -ca.pem)")"
+        if [[ -z "${kept_public}" || "${kept_public}" != "${root_public}" ]]; then
+            rm -f -- "${created[@]}"
             exit 8
         fi
-        if ! { { chmod 0644 -- "${kept_cert}" 2> /dev/null || :; } && cat -- "$(staged_path -ca.pem)" >> "${kept_cert}"; } \
-            || [[ "$(openssl pkey -in "${kept_key}" -passin fd:3 -pubout 3< <(printf '%s\n' "${passphrase}") 2> /dev/null)" \
-                != "$(public_key_of_cert "$(staged_path -ca.pem)")" ]]; then
-            rm -f -- "${kept_key}" "${kept_cert}"
-            exit 8
-        fi
+        trap - INT TERM HUP
     fi
 )
 
@@ -1222,6 +1233,11 @@ stage_set() {
         fi
         alt_names+=",IP:${name}"
     done
+    if [[ -n "${keep_root}" && ${#ips[@]} -eq 0 ]]; then
+        # A kind of name that no constraint mentions is not restricted (RFC 5280, 4.2.1.10): a kept root without an
+        # address excludes every address, so its key cannot sign a leaf for one.
+        permitted+=",excluded;IP:0.0.0.0/0.0.0.0,excluded;IP:::/::"
+    fi
 
     issue_log="$(mktemp)"
     make_private_dir "${STAGING_DIR}"
@@ -1244,6 +1260,7 @@ stage_set() {
             9) failed="openssl could not open ${root_key} with that passphrase" ;;
             10) failed="${root_key} is not the key of ${kept_root_cert}" ;;
             11) failed="${kept_root_cert} could not be copied into ${STAGING_DIR}" ;;
+            130) failed="the run was interrupted while it wrote the kept root, whose files it removed" ;;
             *) failed="openssl could not issue the leaf" ;;
         esac
         die "${failed}; ${STAGING_DIR} is removed and nothing else was changed:
@@ -1476,10 +1493,18 @@ check_inventory() {
             name="${name#"${PREFIX}"}"
         fi
         kind=""
+        if [[ -f "${path}" && ! -L "${path}" ]] && ! { is_certificate_filename "${name}" && [[ "${name}" == *.key ]]; } \
+            && (("8#$(stat -c '%a' -- "${path}")" & 8#077)) && grep -q 'PRIVATE KEY' -- "${path}" 2> /dev/null; then
+            fail "${PREFIX}${name} holds a private key that other accounts can read (mode $(stat -c '%a' -- "${path}")); move it
+  out of the directory, or make it 0600"
+        fi
         if [[ -L "${path}" ]]; then
             kind="a symbolic link, which systemd does not pass"
         elif [[ -d "${path}" ]]; then
-            kind="a directory"
+            # systemd loads a credential directory recursively, so the files below it would reach the service beside
+            # the selected pair, under names this check does not see.
+            fail "${PREFIX}${name} is a directory: systemd passes the files under it to the service too; move it out"
+            continue
         elif [[ ! -f "${path}" ]]; then
             kind="not a regular file"
         elif [[ "${name}" == .* ]]; then

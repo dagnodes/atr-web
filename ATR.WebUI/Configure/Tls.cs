@@ -35,7 +35,7 @@ internal static partial class Tls
     /// <summary>Loads the certificate when the host starts and logs what clients will see: the file, the subject, the
     /// algorithm, the SHA-256 fingerprint and the end, with a warning when the chain ends within
     /// <see cref="ServerCertificates.WarningDays"/> days.</summary>
-    private sealed partial class CertificateAtStart(ServerCertificate certificate, TimeProvider time,
+    internal sealed partial class CertificateAtStart(ServerCertificate certificate, TimeProvider time,
         ILogger<CertificateAtStart> logger) : IHostedService
     {
         public Task StartAsync(CancellationToken cancellationToken)

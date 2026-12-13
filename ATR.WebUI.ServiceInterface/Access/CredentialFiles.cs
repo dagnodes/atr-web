@@ -95,15 +95,25 @@ public static class CredentialFiles
     {
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (stream.Length > maxLength)
+            // Read through the handle alone: a FileStream keeps its own buffer, which would hold a second copy of a key
+            // after the loader has cleared the array it was given.
+            using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var length = RandomAccess.GetLength(handle);
+            if (length > maxLength)
             {
                 throw new InvalidOperationException($"{path} is larger than {maxLength} bytes.");
             }
 
-            var bytes = new byte[stream.Length];
-            stream.ReadExactly(bytes);
-            return bytes;
+            var bytes = new byte[length];
+            var read = 0;
+            while (read < bytes.Length && RandomAccess.Read(handle, bytes.AsSpan(read), read) is var count and > 0)
+            {
+                read += count;
+            }
+
+            return read == bytes.Length
+                ? bytes
+                : throw new InvalidOperationException($"{path} changed while it was read.");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

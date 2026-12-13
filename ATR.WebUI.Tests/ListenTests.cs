@@ -1,5 +1,6 @@
 using System.Net;
 using ATR.WebUI.Configure;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using KestrelServerOptions = Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions;
@@ -80,8 +81,9 @@ public sealed class ListenTests
         Assert.That(thrown!.Message, Does.Contain("Kestrel:Endpoints"));
     }
 
+    /// <summary>The guard's validation alone: the test server binds nothing, and TlsTests binds the listeners.</summary>
     [Test]
-    public async Task TheHostStartsOnTheDefaultAndOnAnAllowedAddress()
+    public async Task TheListenGuardAcceptsTheDefaultAndAnAllowedAddress()
     {
         await using var defaults = TestHost.Build("Production");
         await using var allowed = TestHost.Build("Production", configure: builder =>
@@ -93,6 +95,30 @@ public sealed class ListenTests
         await allowed.StartAsync().ConfigureAwait(false);
         await defaults.StopAsync().ConfigureAwait(false);
         await allowed.StopAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>preferHostingUrls would make Kestrel bind the hosting URLs in place of the HTTPS listeners.</summary>
+    [TestCase("true")]
+    [TestCase("True")]
+    [TestCase("1")]
+    public async Task TheHostDoesNotStartWhenHostingUrlsWouldReplaceTheListeners(string value)
+    {
+        await using var app = TestHost.Build("Production", configure: builder => builder.Configuration["preferHostingUrls"] = value);
+        var thrown = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync()).ConfigureAwait(false);
+        Assert.That(thrown!.Message, Does.Contain("preferHostingUrls"));
+    }
+
+    /// <summary>The configuration files are read once, so a file changed while the service runs adds no listener and
+    /// widens no AllowedHosts past what the start checked.</summary>
+    [Test]
+    public void TheConfigurationFilesAreReadOnce()
+    {
+        var files = Program.CreateBuilder([]).Configuration.Sources.OfType<FileConfigurationSource>().ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(files, Is.Not.Empty);
+            Assert.That(files.Select(source => source.ReloadOnChange), Has.All.False);
+        }
     }
 
     [Test]

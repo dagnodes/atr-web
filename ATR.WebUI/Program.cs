@@ -13,7 +13,7 @@ public sealed class Program
         Log.Logger = new LoggerConfiguration().WriteTo.Console().CreateBootstrapLogger();
         try
         {
-            var app = Build(WebApplication.CreateBuilder(args));
+            var app = Build(CreateBuilder(args));
             await app.RunAsync().ConfigureAwait(false);
             return 0;
         }
@@ -27,6 +27,14 @@ public sealed class Program
             await Log.CloseAndFlushAsync().ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// The builder <see cref="Main"/> uses. The configuration files are read once, at start, so what the start checks
+    /// against them holds while the process runs: a file changed later cannot add a listener or widen
+    /// <c>AllowedHosts</c> past the certificate's names.
+    /// </summary>
+    internal static WebApplicationBuilder CreateBuilder(string[] args) =>
+        WebApplication.CreateBuilder([.. args, "--hostBuilder:reloadConfigOnChange=false"]);
 
     /// <summary>
     /// Registers the services and builds the pipeline. <paramref name="mapEndpoints"/> runs after the application's

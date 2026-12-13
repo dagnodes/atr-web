@@ -16,9 +16,29 @@ public enum TestKey
     BrainpoolP256,
     Rsa2048,
     Rsa3072,
+    Rsa3072Pss,
     MLDsa44,
     MLDsa65,
     MLDsa87,
+}
+
+/// <summary>Signs as <c>inner</c> does and names another algorithm in the certificate.</summary>
+internal sealed class MislabelledSigner(X509SignatureGenerator inner, string oid) : X509SignatureGenerator
+{
+    public override byte[] GetSignatureAlgorithmIdentifier(HashAlgorithmName hashAlgorithm)
+    {
+        var writer = new System.Formats.Asn1.AsnWriter(System.Formats.Asn1.AsnEncodingRules.DER);
+        using (writer.PushSequence())
+        {
+            writer.WriteObjectIdentifier(oid);
+        }
+
+        return writer.Encode();
+    }
+
+    public override byte[] SignData(byte[] data, HashAlgorithmName hashAlgorithm) => inner.SignData(data, hashAlgorithm);
+
+    protected override PublicKey BuildPublicKey() => inner.PublicKey;
 }
 
 /// <summary>A certificate drawn in memory, its private key in PEM, and the signer of what it issues.</summary>
@@ -46,22 +66,28 @@ internal static class TestPki
 
     private const string ServerAuth = "1.3.6.1.5.5.7.3.1";
 
+    /// <param name="signatureOid">Names this signature algorithm in the certificate, while the key signs as it
+    /// would: a certificate whose algorithm a check does not take.</param>
     public static TestPair Root(string name = "Test Root", DateTimeOffset? from = null, DateTimeOffset? until = null,
-        TestKey key = TestKey.P256) =>
-        Issue(name, null, key, from, until, AddAuthority);
+        TestKey key = TestKey.P256, string? signatureOid = null) =>
+        Issue(name, null, key, from, until, AddAuthority, signatureOid);
 
     /// <summary>A CA issued by <paramref name="issuer"/>. With the issuer's own name, it is the certificate a CA's key
-    /// rollover issues: the same name, another key.</summary>
+    /// rollover issues: the same name, another key. <paramref name="change"/> adds or replaces extensions.</summary>
     public static TestPair Intermediate(TestPair issuer, string? name = null, DateTimeOffset? from = null,
-        DateTimeOffset? until = null, TestKey key = TestKey.P256) =>
-        Issue(name ?? "Test Intermediate", issuer, key, from, until, AddAuthority);
+        DateTimeOffset? until = null, TestKey key = TestKey.P256, Action<CertificateRequest>? change = null) =>
+        Issue(name ?? "Test Intermediate", issuer, key, from, until, request =>
+        {
+            AddAuthority(request);
+            change?.Invoke(request);
+        });
 
     /// <summary>A TLS server certificate for <paramref name="dnsNames"/> and <paramref name="addresses"/>, issued by
     /// <paramref name="issuer"/> or, without one, signed by its own key. <paramref name="change"/> adds or replaces
     /// extensions after the usual ones.</summary>
     public static TestPair Leaf(TestPair? issuer, IEnumerable<string> dnsNames, IEnumerable<string>? addresses = null,
         TestKey key = TestKey.P256, DateTimeOffset? from = null, DateTimeOffset? until = null,
-        Action<CertificateRequest>? change = null)
+        Action<CertificateRequest>? change = null, string? signatureOid = null)
     {
         var dns = dnsNames.ToList();
         return Issue(dns.FirstOrDefault() ?? "Test Leaf", issuer, key, from, until, request =>
@@ -82,7 +108,7 @@ internal static class TestPki
             request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(ServerAuth)], false));
             change?.Invoke(request);
-        });
+        }, signatureOid);
     }
 
     /// <summary>Puts <paramref name="extension"/> in place of the request's extension of the same type.</summary>
@@ -126,7 +152,7 @@ internal static class TestPki
     }
 
     private static TestPair Issue(string commonName, TestPair? issuer, TestKey kind, DateTimeOffset? from,
-        DateTimeOffset? until, Action<CertificateRequest> extensions)
+        DateTimeOffset? until, Action<CertificateRequest> extensions, string? signatureOid = null)
     {
         var subject = new X500DistinguishedName("CN=" + commonName);
         var (request, keyPem, signer) = Request(subject, kind);
@@ -138,8 +164,9 @@ internal static class TestPki
         extensions(request);
         var serial = RandomNumberGenerator.GetBytes(16);
         serial[0] &= 0x7f;
-        var certificate = request.Create(issuer?.Certificate.SubjectName ?? subject, issuer?.Signer ?? signer,
-            from ?? From, until ?? Until, serial);
+        var signing = issuer?.Signer ?? signer;
+        var certificate = request.Create(issuer?.Certificate.SubjectName ?? subject,
+            signatureOid is null ? signing : new MislabelledSigner(signing, signatureOid), from ?? From, until ?? Until, serial);
         return new TestPair { Certificate = certificate, KeyPem = keyPem, Signer = signer };
     }
 
@@ -158,10 +185,11 @@ internal static class TestPki
                 });
                 return (new CertificateRequest(subject, ec, kind == TestKey.P384 ? HashAlgorithmName.SHA384 : HashAlgorithmName.SHA256),
                     ec.ExportPkcs8PrivateKeyPem(), X509SignatureGenerator.CreateForECDsa(ec));
-            case TestKey.Rsa2048 or TestKey.Rsa3072:
+            case TestKey.Rsa2048 or TestKey.Rsa3072 or TestKey.Rsa3072Pss:
                 var rsa = RSA.Create(kind == TestKey.Rsa2048 ? 2048 : 3072);
-                return (new CertificateRequest(subject, rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1),
-                    rsa.ExportPkcs8PrivateKeyPem(), X509SignatureGenerator.CreateForRSA(rsa, RSASignaturePadding.Pkcs1));
+                var padding = kind == TestKey.Rsa3072Pss ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1;
+                return (new CertificateRequest(subject, rsa, HashAlgorithmName.SHA256, padding),
+                    rsa.ExportPkcs8PrivateKeyPem(), X509SignatureGenerator.CreateForRSA(rsa, padding));
             default:
                 var mlDsa = MLDsa.GenerateKey(kind switch
                 {

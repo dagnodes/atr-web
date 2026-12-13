@@ -112,14 +112,17 @@ a crypto-policy subpolicy of the host (`update-crypto-policies`), not a setting 
 | `<name>-ca.pem` | 0644 | the root the chain ends in, for clients to trust; the service does not send it |
 
 A file counts when it is a regular file named `<base>.cert`, `<base>.key` or `<base>-ca.pem`, the base matching
-`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. The service presents the `.cert` whose complete file name is last in byte order,
+`[A-Za-z0-9][A-Za-z0-9.-]{0,63}`; a name with `_` never counts, since systemd names a file in a subdirectory after its
+path with `_`. The service presents the `.cert` whose complete file name is last in byte order,
 with the `.key` of the same base name, as `cockpit-tls` does, and does not start when that pair fails a check: it
 does not fall back to an earlier pair. `/etc/atr-webui` is `root:root 0755`, so a client reads the public files in
 place; `api-keys`, `session-key` and every `.key` stay 0600.
 
 `atr-webui.service` loads the directory with `LoadCredential=tls:/etc/atr-webui/ws-certs.d`, which copies each file
 when the service starts: a replaced file reaches the service at its next restart. The service receives every key of
-the directory, so a backup or a replaced set is kept outside it. At start it checks the selected pair: the key
+the directory, so a backup or a replaced set is kept outside it. systemd loads the directory recursively, so `check`
+refuses a subdirectory, whose files would reach the service too, and a key that other accounts can read under any
+name. At start it checks the selected pair: the key
 against the leaf, the dates of every certificate, a leaf that is not a CA and serves TLS, its key (ECDSA on P-256,
 P-384 or P-521, RSA of 3072 bits or more, ML-DSA-65 or ML-DSA-87), the chain under the `-ca.pem` where there is one,
 no root inside the `.cert`, and every name in `AllowedHosts` among the certificate's names. The journal names the file,
@@ -174,9 +177,10 @@ The first command writes the new root's key and certificate into the named direc
 reads from the terminal, never from an argument, the environment or a file. A kept root lasts five years
 (`--tls-root-days` changes it); each leaf lasts 397 days, and ends with the root at the latest. The second command
 reads the passphrase once and signs a new leaf under the kept root, so the clients keep the root they trust. Its
-names stay inside the root's name constraints: a new name needs a new root. A root used once and dropped stays the
-stronger form, and the default: a kept key that leaks signs for those names until the root ends. `install.sh` never
-keeps a root.
+names stay inside the root's name constraints: a new name needs a new root. A kept root made without `--tls-ip`
+excludes every IP address. A root used once and dropped stays the stronger form, and the default: a kept key that
+leaks signs, for a client that honours name constraints, for the root's DNS names and the names below them, and its
+addresses, until the root ends. `install.sh` never keeps a root.
 
 ### An operator's pair
 

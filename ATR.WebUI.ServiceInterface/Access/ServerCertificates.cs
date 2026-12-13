@@ -107,7 +107,9 @@ public sealed class ServerCertificate : IDisposable
 /// The certificate directory in the form <c>packaging/atr-webui-certificate.sh</c> writes and checks, read from the
 /// credentials systemd passes: <c>LoadCredential=tls:/etc/atr-webui/ws-certs.d</c> gives each file of the directory
 /// as <c>tls_&lt;file name&gt;</c>. A file counts when its name is <c>&lt;base&gt;.cert</c>, <c>&lt;base&gt;.key</c>
-/// or <c>&lt;base&gt;-ca.pem</c>, the base matching <c>[A-Za-z0-9][A-Za-z0-9._-]{0,63}</c>. The service presents the
+/// or <c>&lt;base&gt;-ca.pem</c>, the base matching <c>[A-Za-z0-9][A-Za-z0-9.-]{0,63}</c>. systemd loads the directory
+/// recursively and names a file below it after its path, <c>/</c> turned into <c>_</c>, so a name with <c>_</c> never
+/// counts: a pair in a subdirectory is never selected. The service presents the
 /// <c>.cert</c> whose complete file name is last in byte order, with the <c>.key</c> of its base name, as cockpit-tls
 /// does, and refuses to start when that pair fails a check: it does not fall back to an earlier pair.
 /// </summary>
@@ -163,7 +165,7 @@ public static partial class ServerCertificates
     private const X509ChainStatusFlags AllowedStatusesWithoutRoot =
         X509ChainStatusFlags.PartialChain | X509ChainStatusFlags.UntrustedRoot;
 
-    [GeneratedRegex(@"^(?<base>[A-Za-z0-9][A-Za-z0-9._-]{0,63})(?<suffix>\.cert|\.key|-ca\.pem)\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<base>[A-Za-z0-9][A-Za-z0-9.-]{0,63})(?<suffix>\.cert|\.key|-ca\.pem)\z", RegexOptions.CultureInvariant)]
     private static partial Regex FileName();
 
     /// <summary>
@@ -294,6 +296,7 @@ public static partial class ServerCertificates
             CheckChain(leaf, intermediates, root, selection, now);
             ValidateHostCoverage(leaf, policy, selection.CertificateFile);
             var loaded = new ServerCertificate(selection.CertificateFile, leaf, intermediates, root, algorithm);
+            CheckSentChain(loaded, selection);
             fileCertificates[0].Dispose();
             return loaded;
         }
@@ -305,6 +308,24 @@ public static partial class ServerCertificates
             }
 
             throw;
+        }
+    }
+
+    /// <summary>
+    /// The handshake sends the intermediates of the .cert, all of them and no other. The runtime builds the context's
+    /// chain again under the host's trust store and stops at the first root it trusts there, so a .cert whose
+    /// intermediate is a cross-signed form of a root the host trusts would be sent shorter than it is.
+    /// </summary>
+    private static void CheckSentChain(ServerCertificate loaded, TlsSelection selection)
+    {
+        var sent = loaded.Context.IntermediateCertificates.Select(certificate => certificate.Thumbprint).ToList();
+        var held = loaded.Intermediates.Select(certificate => certificate.Thumbprint).ToList();
+        if (!sent.SequenceEqual(held, StringComparer.Ordinal))
+        {
+            loaded.Dispose();
+            throw Refused(selection.CertificateFile, $"holds {held.Count} intermediate(s), and the handshake would send "
+                + $"{sent.Count}: this host's trust store holds a root the chain reaches first, so a client that trusts "
+                + "the -ca.pem alone would not verify it; leave that certificate out of the .cert");
         }
     }
 
@@ -598,7 +619,10 @@ public static partial class ServerCertificates
                 }
             }
 
-            if (elements.Count > fileCertificates.Count + (root is null ? 0 : 1))
+            // A self-signed leaf may be its own -ca.pem, and is then the chain's one element.
+            var rootIsTheLeaf = root is not null && root.RawData.AsSpan().SequenceEqual(leaf.RawData);
+            var expected = fileCertificates.Count + (root is null || rootIsTheLeaf ? 0 : 1);
+            if (elements.Count > expected)
             {
                 throw Refused(selection.CertificateFile, $"ends in certificate {fileCertificates.Count - 1}, whose issuer "
                     + $"{elements[fileCertificates.Count].Certificate.Subject} came from elsewhere; the service sends the "
@@ -607,16 +631,27 @@ public static partial class ServerCertificates
 
             if (root is not null)
             {
-                if (!built || elements.Count != fileCertificates.Count + 1
+                if (!built || elements.Count != expected
                     || !elements[^1].Certificate.RawData.AsSpan().SequenceEqual(root.RawData))
                 {
                     throw Refused(selection.CertificateFile, $"does not verify under {selection.RootCertificateFile}: {Statuses(chain)}");
                 }
             }
-            else if ((chain.ChainStatus.Aggregate(X509ChainStatusFlags.NoError, (all, status) => all | status.Status)
-                      & ~AllowedStatusesWithoutRoot) != X509ChainStatusFlags.NoError)
+            else
             {
-                throw Refused(selection.CertificateFile, $"does not verify: {Statuses(chain)}");
+                var problems = chain.ChainStatus.Aggregate(X509ChainStatusFlags.NoError, (all, status) => all | status.Status);
+                // A self-signed top is a root, whatever its signature algorithm: it is the leaf alone, or the .cert
+                // ends in a root, which goes in the -ca.pem.
+                if (fileCertificates.Count > 1 && problems.HasFlag(X509ChainStatusFlags.UntrustedRoot))
+                {
+                    throw Refused(selection.CertificateFile, $"certificate {fileCertificates.Count - 1} is a root; a .cert "
+                        + "holds the leaf and its intermediates, and the root goes in the -ca.pem");
+                }
+
+                if ((problems & ~AllowedStatusesWithoutRoot) != X509ChainStatusFlags.NoError)
+                {
+                    throw Refused(selection.CertificateFile, $"does not verify: {Statuses(chain)}");
+                }
             }
         }
         finally
