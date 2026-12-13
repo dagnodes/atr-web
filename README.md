@@ -217,11 +217,25 @@ curl --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem https://atr.localho
 ```
 
 A browser imports the selected pair's `-ca.pem` as a certificate authority, after the operator compares its SHA-256
-fingerprint with the one the script printed: in Firefox, Settings, Privacy & Security, View Certificates,
-Authorities, Import, trusted to identify websites; in Chrome, Settings, Privacy and security, Security, Manage
-certificates, then the authorities installed by the user. A managing machine keeps the root under the name `check`
-prints, `atr-webui-root_<node>_<time>.pem`. Not checked yet: the import in either browser on EL10, which is the
-operator's host run.
+fingerprint with the one the script printed. The root goes under **Authorities**, not *Your Certificates*, which
+holds the browser's own client certificates and their keys. In Firefox:
+
+1. Where an exception was accepted for the address before, remove it: Settings, Privacy & Security, Certificates,
+   View Certificates, **Servers**, the entry for `atr.localhost:28626`, Delete. An exception hides whether the root
+   works.
+2. **Authorities**, Import, and the file `/etc/atr-webui/ws-certs.d/0-self-signed-ca.pem`; in the file dialog,
+   Ctrl+L takes a typed path. Tick **Trust this CA to identify websites** alone.
+3. View the imported authority and compare its SHA-256 fingerprint with the root's that `generate` and `check`
+   print.
+4. Open `https://atr.localhost:28626` in a new tab: no warning page, and the padlock names the root.
+
+The root's name constraints permit the leaf's names alone, so a browser that honours them, as Firefox and Chrome
+do, does not take the root's word for another site. After `generate --replace` the new root is imported the same
+way, and the old one is deleted from Authorities once the service presents the new leaf (the yearly replacement in
+[The generated set](#the-generated-set)). In Chrome: Settings, Privacy and security, Security, Manage certificates,
+then the authorities installed by the user. A managing machine keeps the root under the name `check` prints,
+`atr-webui-root_<node>_<time>.pem`. Not checked yet: the import in Chrome on EL10, which is the operator's host
+run.
 
 ### Addresses: socket drop-ins
 
