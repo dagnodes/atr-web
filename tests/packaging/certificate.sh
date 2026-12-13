@@ -25,14 +25,18 @@ skip() {
 check() {
     local label="$1"
     shift
-    if "$@"; then
+    # The command's own output goes to a file, and its last lines follow a FAIL, where they say why.
+    if "$@" > "${scratch}/check-output" 2>&1; then
         printf 'ok    %s\n' "${label}"
     else
         printf 'FAIL  %s\n' "${label}"
+        tail -n 5 -- "${scratch}/check-output" | sed 's/^/      /'
         failures=$((failures + 1))
     fi
 }
 fails() { ! "$@" > /dev/null 2>&1; }
+# into_out <command...>: the command, its output in ${scratch}/out for the checks that read it.
+into_out() { "$@" > "${scratch}/out" 2>&1; }
 absent() { [[ ! -e "$1" ]]; }
 mode_is() { [[ -e "$2" && "$(stat -c '%a' "$2")" == "$1" ]]; }
 same() { cmp -s "$1" "$2"; }
@@ -974,7 +978,7 @@ else
     check "another algorithm than the kept root's is refused" \
         fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-key "${kept_key}" --tls-algorithm ml-dsa-87
     check "the dry run under a kept root names it" \
-        bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-key "${kept_key}" > "${scratch}/out" 2>&1
+        into_out bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-key "${kept_key}"
     check "and gives its end" said 'root        the kept root O=DagNodes, OU=PROD, CN=DagNodes PROD (kept) ATR Web Root CA'
     check "a run without a terminal is refused" \
         fails setsid -w bash "${SCRIPT}" generate --root "${tree}" --replace --tls-root-key "${kept_key}"

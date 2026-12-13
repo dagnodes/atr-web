@@ -90,9 +90,19 @@ curl -s --cacert .scratch/credentials/tls_0-self-signed-ca.pem \
   sandbox's rules class those names as the operator's, until the project is claimed again: on 2026-12-13 such
   a file in `.scratch/` became unreadable to the session minutes after it was written, and a shell suite that ran
   that long stopped with `Permission denied`. The backend's tests draw their pairs in memory. The shell suites exit
-  77 when the session cannot read such a file at their start; in an agent session, run them with their scratch
-  directory under `/tmp`, which they execute nothing from:
-  `TMPDIR="$(mktemp -d /tmp/atr-suite.XXXXXX)" bash tests/packaging/certificate.sh`.
+  77 when the session cannot read such a file at their start.
+- A shell suite run by hand takes its scratch directory from `TMPDIR`, removes what it wrote there, and leaves the
+  directory itself, so one parent holds them, `.scratch/tmp/`, and each run's directory goes afterwards:
+
+  ```bash
+  mkdir -p .scratch/tmp && t="$(mktemp -d "$PWD/.scratch/tmp/suite.XXXXXX")"
+  TMPDIR="$t" bash tests/packaging/certificate.sh; rm -rf -- "$t"
+  ```
+
+  `verify.sh packaging` makes and removes its own, `.scratch/packaging.XXXXXX`. The directory is in the checkout
+  because `/tmp` is mounted `noexec` on the host and the installer suite runs stub programs from it in its
+  user-namespace cases. An agent session skips those cases, so there `/tmp` serves (`mktemp -d /tmp/atr-suite.XXXXXX`)
+  and keeps the suite clear of the project's claim.
 - The tests do not use this directory: `TestCredentials` draws a key and a session key into a temporary directory
   for each run, and a TLS pair in memory.
 - `curl` reads the header from a file descriptor (`-H @file`), so the key is not in a command line that other

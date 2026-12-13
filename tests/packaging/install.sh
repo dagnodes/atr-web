@@ -26,10 +26,12 @@ failures=0
 check() {
     local label="$1"
     shift
-    if "$@"; then
+    # The command's own output goes to a file, and its last lines follow a FAIL, where they say why.
+    if "$@" > "${scratch}/check-output" 2>&1; then
         printf 'ok    %s\n' "${label}"
     else
         printf 'FAIL  %s\n' "${label}"
+        tail -n 5 -- "${scratch}/check-output" | sed 's/^/      /'
         failures=$((failures + 1))
     fi
 }
@@ -68,6 +70,8 @@ only_mode() {
 }
 absent() { [[ ! -e "$1" ]]; }
 fails() { ! "$@" > /dev/null 2>&1; }
+# into_out <command...>: the command, its output in ${scratch}/out for the checks that read it.
+into_out() { "$@" > "${scratch}/out" 2>&1; }
 
 publish="${scratch}/publish"
 mkdir -p "${publish}/wwwroot/media"
@@ -290,7 +294,7 @@ for suffix in .cert .key -ca.pem; do
 done
 chmod 0600 "${operator}/etc/atr-webui/ws-certs.d/50-operator.key"
 check "a first install with an operator's pair needs no --tls- option" \
-    install_under 022 --root "${operator}" --publish "${publish}" > "${scratch}/out" 2>&1
+    into_out install_under 022 --root "${operator}" --publish "${publish}"
 check "it checked the operator's pair" grep -q -- 'checking .*/50-operator.cert' "${scratch}/out"
 check "it generated no set beside it" absent "${operator}/etc/atr-webui/ws-certs.d/${GEN}.cert"
 check "the operator's files are as they were" \
@@ -346,9 +350,11 @@ check "and the pair stays" cmp -s "${certs}/${GEN}.cert" "${scratch}/leaf.first"
 
 # The two steps that depend on the host's policy, the module and the port label, against stubs: each has to stop
 # install.sh before it installs a file or runs another host step. A user namespace gives the script the root it asks
-# for and no way to write the real host; as real root the checks are skipped, since a stub that failed to take effect
-# would install for real.
-if ((EUID != 0)) && unshare -r true 2> /dev/null; then
+# for and no way to write the real host, and a mount namespace of its own gives it a /run/lock to take its lock in: the
+# host's is root:root 0755, which the namespace's root cannot write, so without it the run stops at the lock, before
+# the steps under test. As real root the checks are skipped, since a stub that failed to take effect would install for
+# real.
+if ((EUID != 0)) && unshare -r --mount sh -c 'mount -t tmpfs tmpfs /run/lock' 2> /dev/null; then
     stubs="${scratch}/stubs"
     mkdir "${stubs}"
     # semodule -l lists what ${scratch}/modules holds; semodule -i records the call and fails when told to.
@@ -370,7 +376,8 @@ STUB
     chmod 755 "${stubs}"/*
     # host_run: install.sh as the namespace's root with the stubs first on PATH; its output goes to ${scratch}/out.
     host_run() {
-        PATH="${stubs}:${PATH}" unshare -r bash "${INSTALL}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1
+        PATH="${stubs}:${PATH}" unshare -r --mount sh -c 'mount -t tmpfs tmpfs /run/lock && exec bash "$@"' sh \
+            "${INSTALL}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1
     }
 
     printf 'nginx_upstream\n' > "${scratch}/modules"
@@ -388,7 +395,7 @@ STUB
     check "that refusal says that nothing was installed" grep -q 'nothing was installed' "${scratch}/out"
     check "that refused run ran no host step" absent "${scratch}/host-step-ran"
 else
-    printf 'skip  the module and port-label refusals: need a user namespace and a non-root caller\n'
+    printf 'skip  the module and port-label refusals: need a user and a mount namespace and a non-root caller\n'
 fi
 # --new-api-key: the operator's line is replaced, so the previous key is revoked, and another operator's line, a
 # comment and the session key stay.
