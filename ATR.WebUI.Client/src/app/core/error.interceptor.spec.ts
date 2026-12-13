@@ -110,13 +110,27 @@ describe('errorInterceptor', () => {
     const signOut = firstValueFrom(http.delete('/api/session'));
     const read = backend.expectOne('/api/overview');
 
-    state.leaving.next();
+    state.leaving.next(true);
     expect(read.cancelled).toBe(true);
     expect(ended).toBe(true);
     expect(answered).toBe(false);
 
     backend.expectOne('/api/session').flush({ result: {} });
     await expect(signOut).resolves.toEqual({ result: {} });
+  });
+
+  it('sends no request while a sign-out waits for its answer, and sends them again after it', async () => {
+    const state = TestBed.inject(SessionState);
+    let ended = false;
+    state.leaving.next(true);
+    http.get('/api/overview').subscribe({ complete: () => (ended = true) });
+    backend.expectNone('/api/overview');
+    expect(ended).toBe(true);
+
+    state.leaving.next(false);
+    const pending = firstValueFrom(http.get('/api/overview'));
+    backend.expectOne('/api/overview').flush({ result: { reports: [] } });
+    await expect(pending).resolves.toEqual({ result: { reports: [] } });
   });
 
   it('passes a success through', async () => {

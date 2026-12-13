@@ -8,7 +8,14 @@
           >Sign-out failed; the session is still open.</span
         >
       }
-      <button type="button" class="text-sky-700 underline" (click)="signOut()">Sign out</button>
+      <button
+        type="button"
+        class="text-sky-700 underline disabled:text-slate-400"
+        [disabled]="signingOut()"
+        (click)="signOut()"
+      >
+        Sign out
+      </button>
     </span>
   }
 </header>

@@ -55,12 +55,25 @@ describe('App', () => {
 
   it("ends the page's requests before it asks the service to sign out", async () => {
     let left = false;
-    TestBed.inject(SessionState).leaving.subscribe(() => {
-      left = true;
-      backend.expectNone('/api/session');
+    const leaving = TestBed.inject(SessionState).leaving;
+    leaving.subscribe((value) => {
+      if (value) {
+        left = true;
+        backend.expectNone('/api/session');
+      }
     });
     signOut()?.click();
     expect(left).toBe(true);
+    backend.expectOne('/api/session').flush({ result: {} });
+    await fixture.whenStable();
+    expect(leaving.value).toBe(false);
+  });
+
+  it('sends one sign-out while its answer is pending, and disables the button', async () => {
+    signOut()?.click();
+    signOut()?.click();
+    await fixture.whenStable();
+    expect(signOut()?.disabled).toBe(true);
     backend.expectOne('/api/session').flush({ result: {} });
     await fixture.whenStable();
   });
@@ -74,6 +87,7 @@ describe('App', () => {
     const alert = (fixture.nativeElement as HTMLElement).querySelector('header [role=alert]');
     expect(router.url).toBe('/');
     expect(alert?.textContent).toContain('the session is still open');
+    expect(signOut()?.disabled).toBe(false);
 
     signOut()?.click();
     backend.expectOne('/api/session').flush({ result: {} });

@@ -2,7 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
-import { SIGN_IN, SessionApi } from './core/session-api';
+import { SIGN_IN, SessionApi, SessionState } from './core/session-api';
 
 @Component({
   imports: [RouterOutlet, RouterLink],
@@ -25,8 +25,14 @@ export class App {
   /** Set while the last sign-out was not answered, so the header does not show an open session as ended. */
   protected readonly signOutFailed = signal(false);
 
-  /** Asks the service to expire the cookie and opens the key page once it has. */
+  /** True while a sign-out waits for its answer; the button is disabled for that time. */
+  protected readonly signingOut = toSignal(inject(SessionState).leaving, { requireSync: true });
+
+  /** Asks the service to expire the cookie and opens the key page once it has. One sign-out runs at a time. */
   protected signOut(): void {
+    if (this.signingOut()) {
+      return;
+    }
     this.session.signOut().subscribe({
       next: () => {
         this.signOutFailed.set(false);

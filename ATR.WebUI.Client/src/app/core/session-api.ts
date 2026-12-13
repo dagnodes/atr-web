@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
-import { Observable, Subject, tap } from 'rxjs';
+import { BehaviorSubject, Observable, defer, finalize, tap } from 'rxjs';
 import { ApiConfiguration } from '../../api/api-configuration';
 import { createSession, deleteSession } from '../../api/functions';
 import { CreateSessionResponse, DeleteSessionResponse } from '../../api/models';
@@ -15,15 +15,15 @@ export const SIGN_IN = '/sign-in';
  * `awaitingFirstAnswer` holds from an accepted sign-in until the first request the service answers, so a 401 in
  * between means the browser did not send the cookie back, which the key page then says (`cookieNotKept`).
  *
- * `leaving` emits when a sign-out starts. The interceptor ends this page's other requests on it: an answer that
- * renews the cookie and arrives after the sign-out's answer would set the cookie again. A request from another tab
- * is not this page's to end.
+ * `leaving` is true from the start of a sign-out until its answer. The interceptor ends this page's other requests
+ * when it turns true and starts none while it is: an answer that renews the cookie and arrives after the sign-out's
+ * answer would set the cookie again. A request from another tab is not this page's to end.
  */
 @Injectable({ providedIn: 'root' })
 export class SessionState {
   awaitingFirstAnswer = false;
   readonly cookieNotKept = signal(false);
-  readonly leaving = new Subject<void>();
+  readonly leaving = new BehaviorSubject(false);
 }
 
 /**
@@ -45,8 +45,10 @@ export class SessionApi {
   }
 
   signOut(): Observable<DeleteSessionResponse> {
-    this.state.leaving.next();
-    return deleteSession(this.http, this.rootUrl).pipe(unwrap<DeleteSessionResponse>());
+    return defer(() => {
+      this.state.leaving.next(true);
+      return deleteSession(this.http, this.rootUrl).pipe(unwrap<DeleteSessionResponse>());
+    }).pipe(finalize(() => this.state.leaving.next(false)));
   }
 }
 

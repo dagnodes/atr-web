@@ -1,7 +1,7 @@
 import { HttpErrorResponse, HttpInterceptorFn, HttpResponse } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { EMPTY, catchError, takeUntil, tap, throwError } from 'rxjs';
+import { EMPTY, catchError, filter, takeUntil, tap, throwError } from 'rxjs';
 import { createSession } from '../../api/functions';
 import { SIGN_IN, SessionState } from './session-api';
 
@@ -20,8 +20,9 @@ export const errorInterceptor: HttpInterceptorFn = (request, next) => {
   const state = inject(SessionState);
   const session = request.url.endsWith(createSession.PATH);
   return next(request).pipe(
-    // A sign-out ends the page's other requests, so none of them is answered after it with a renewed cookie.
-    takeUntil(session ? EMPTY : state.leaving),
+    // A sign-out ends the page's other requests, so none of them is answered after it with a renewed cookie. A
+    // request made while the sign-out waits for its answer ends before it is sent: takeUntil hears `leaving` first.
+    takeUntil(session ? EMPTY : state.leaving.pipe(filter((leaving) => leaving))),
     tap((event) => {
       if (event instanceof HttpResponse && !session) {
         state.awaitingFirstAnswer = false;
