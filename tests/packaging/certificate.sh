@@ -254,16 +254,19 @@ make_chain() {
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${work}/root.key" \
         -subj /CN=Operator-Root -days "${ROOT_DAYS:-30}" -addext basicConstraints=critical,CA:TRUE \
         -addext keyUsage=critical,keyCertSign -out "${work}/root.pem" 2> /dev/null
+    # INT_SUBJECT gives the intermediate its issuer's name, as a CA's key rollover does; the key identifiers tell
+    # the two apart.
     openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${work}/int.key" \
-        -subj /CN=Operator-Intermediate 2> /dev/null \
+        -subj "/CN=${INT_SUBJECT:-Operator-Intermediate}" 2> /dev/null \
         | openssl x509 -req -in /dev/stdin -CA "${work}/root.pem" -CAkey "${work}/root.key" -days 30 \
-            -extfile <(printf '%s\n' basicConstraints=critical,CA:TRUE,pathlen:0 keyUsage=critical,keyCertSign) \
+            -extfile <(printf '%s\n' basicConstraints=critical,CA:TRUE,pathlen:0 keyUsage=critical,keyCertSign \
+                subjectKeyIdentifier=hash authorityKeyIdentifier=keyid) \
             -out "${work}/int.pem" 2> /dev/null
     openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${where}/${base}.key" \
         -subj /CN=atr.localhost 2> /dev/null \
         | openssl x509 -req -in /dev/stdin -CA "${work}/int.pem" -CAkey "${work}/int.key" -days 30 \
             -extfile <(printf '%s\n' subjectAltName=DNS:atr.localhost basicConstraints=critical,CA:FALSE \
-                keyUsage=critical,digitalSignature extendedKeyUsage=serverAuth "$@") \
+                keyUsage=critical,digitalSignature extendedKeyUsage=serverAuth authorityKeyIdentifier=keyid "$@") \
             -out "${work}/leaf.pem" 2> /dev/null
     cat "${work}/leaf.pem" "${work}/int.pem" > "${where}/${base}.cert"
     cp -- "${work}/root.pem" "${where}/${base}-ca.pem"
@@ -847,7 +850,49 @@ chmod 0644 "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.key"
 check "restore of a set whose key became readable to others exits 0" cert "${tree}" restore
 check "the restored key is 0600 in the certificate directory" mode_is 600 "$(certs "${tree}")/${GEN}.key"
 root_in_cert() { cat "${X}-ca.pem" >> "${X}.cert"; }
-finding "a root after the intermediates of a .cert fails" 'is a root, its own issuer' root_in_cert
+finding "the pair's root after the intermediates of a .cert fails" 'is 50-x-ca.pem; a .cert holds the leaf' root_in_cert
+root_without_ca() {
+    cat "${X}-ca.pem" >> "${X}.cert"
+    rm -- "${X}-ca.pem"
+}
+finding "a root after the intermediates fails without a -ca.pem too" 'is a root, signed by its own key' root_without_ca
+rm -rf -- "${scratch}/finding"
+mkdir -p "$(certs "${scratch}/finding")"
+INT_SUBJECT=Operator-Root make_chain "$(certs "${scratch}/finding")" 50-x
+check "an intermediate with its issuer's name, as a CA's key rollover issues, passes" cert "${scratch}/finding" check
+rollover_then_root() {
+    rm -- "${X}.cert" "${X}.key" "${X}-ca.pem"
+    INT_SUBJECT=Operator-Root make_chain "$(dirname "${X}")" 50-x
+    cat "${X}-ca.pem" >> "${X}.cert"
+}
+finding "the root after such an intermediate fails" 'is 50-x-ca.pem; a .cert holds the leaf' rollover_then_root
+
+# --- A restore whose published set ends before the run that finishes it -----------------------------------------------
+for step in previous-removed previous-kept; do
+    tree="${scratch}/late-restore-${step}"
+    mkdir -p "${tree}/etc/atr-webui"
+    cert "${tree}" generate --tls-org A --tls-unit B
+    cp -- "$(certs "${tree}")/${GEN}.cert" "${scratch}/a.cert"
+    cert "${tree}" generate --replace
+    cp -- "$(certs "${tree}")/${GEN}.cert" "${scratch}/b.cert"
+    a_end="$(date -u -d "$(openssl x509 -in "${scratch}/a.cert" -noout -enddate | cut -d= -f2)" +%s)"
+    check "a restore stops after ${step}" stopped "${tree}" "${step}" restore
+    export ATR_WEBUI_NOW="${a_end}"
+    check "after ${step} and the restored set's end, state names the pair in place" state_is "${tree}" "pair ${GEN}.cert"
+    check "after ${step}, state says the finished publication is not usable" pending_is "${tree}" complete-unusable
+    check "after ${step}, restore again fails" fails cert "${tree}" restore
+    check "after ${step}, it says the publication finished and its set is not valid" \
+        said 'the stopped publication is finished, but the set it published is not valid at'
+    check "after ${step}, it names the previous set as valid" said 'restore returns to the previous set, which is valid then'
+    check "after ${step}, the restored set is in place" same "$(certs "${tree}")/${GEN}.cert" "${scratch}/a.cert"
+    check "after ${step}, the set it replaced is the previous one" \
+        same "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.cert" "${scratch}/b.cert"
+    check "after ${step}, nothing is staged" absent "${tree}/etc/atr-webui/ws-certs.new"
+    check "after ${step}, an explicit restore returns to the valid set" cert "${tree}" restore
+    check "after ${step}, that set is in use" same "$(certs "${tree}")/${GEN}.cert" "${scratch}/b.cert"
+    check "after ${step}, check passes" cert "${tree}" check
+    unset ATR_WEBUI_NOW
+done
 
 check "an unknown command is refused" fails bash "${SCRIPT}" sign --root "${root}"
 check "a --tls- option outside generate is refused" fails bash "${SCRIPT}" check --root "${root}" --tls-org A

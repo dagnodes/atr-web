@@ -510,6 +510,14 @@ read_origin() {
     fi
 }
 
+# self_signed <certificate>: the certificate's own key verifies its signature (RFC 5280, 3.2), as a root's does.
+# A self-issued certificate whose names match but which another key signed, as in a CA's key rollover, is not.
+self_signed() { openssl verify -no_check_time -check_ss_sig -trusted "$1" "$1" > /dev/null 2>&1; }
+
+same_certificate() {
+    [[ "$(openssl x509 -in "$1" -outform DER 2> /dev/null | sha256sum)" == "$(openssl x509 -in "$2" -outform DER 2> /dev/null | sha256sum)" ]]
+}
+
 # live_set_intact: the certificate directory holds the generated set whole, and intact.
 live_set_intact() {
     verify_generated_set_integrity "$(live_generated_path .cert)" "$(live_generated_path .key)" \
@@ -520,10 +528,10 @@ live_set_intact() {
 # PUBLICATION is idle (no publication); discard (a set that was never checked, nothing replaced yet); complete
 # (a pending set that is intact and valid now); withdraw (a checked set that no longer is, before anything was
 # replaced); undo (the same once the replacement began); commit (only ws-certs.previous is left to set, the set in
-# place intact); or ambiguous, with PUBLICATION_REASON. recover, state and generate --dry-run all read it, so they
-# agree.
+# place intact; COMMIT_USABLE says whether that set is also valid now); or ambiguous, with PUBLICATION_REASON.
+# recover, state and generate --dry-run all read it, at one captured time, so they agree.
 classify_publication() {
-    PUBLICATION=idle PUBLICATION_REASON=""
+    PUBLICATION=idle PUBLICATION_REASON="" COMMIT_USABLE=yes PUBLICATION_TIME="$(now)"
     if [[ ! -e "${STAGING_DIR}" && ! -L "${STAGING_DIR}" ]]; then
         return 0
     fi
@@ -531,8 +539,8 @@ classify_publication() {
         PUBLICATION=ambiguous PUBLICATION_REASON="${STAGING_DIR} is not a directory"
         return 0
     fi
-    local phase t suffix
-    phase="$(read_phase)" t="$(now)"
+    local phase t="${PUBLICATION_TIME}" suffix
+    phase="$(read_phase)"
     case "${phase}" in
         "")
             if [[ -e "${DISPLACED_DIR}" ]]; then
@@ -568,6 +576,10 @@ classify_publication() {
             if [[ "${PUBLICATION}" == commit ]] && ! live_set_intact; then
                 PUBLICATION=ambiguous
                 PUBLICATION_REASON="the committing phase finds no intact generated set in ${CERT_DIR}"
+            elif [[ "${PUBLICATION}" == commit ]] \
+                && ! valid_at "${t}" "$(live_generated_path .cert)" "$(live_generated_path -ca.pem)"; then
+                # Published already: the bookkeeping is finished, and the run then says the set is not valid now.
+                COMMIT_USABLE=no
             fi
             ;;
         *) PUBLICATION=ambiguous PUBLICATION_REASON="${PHASE_FILE} names the phase ${phase}" ;;
@@ -678,7 +690,7 @@ drop_pending_set() {
 }
 
 # recover: finishes, withdraws or undoes what a stopped publication left. RECOVERY is none, discarded, completed,
-# withdrawn or undone.
+# completed-unusable (finished, and the set it had published is not valid now), withdrawn or undone.
 recover() {
     RECOVERY=none
     classify_publication
@@ -693,6 +705,9 @@ recover() {
             say "an earlier run stopped while it published a set that checks out; finishing that publication"
             publish_pending_set
             RECOVERY=completed
+            if [[ "${COMMIT_USABLE}" == no ]]; then
+                RECOVERY=completed-unusable
+            fi
             ;;
         withdraw)
             say "an earlier run stopped before it published a set that is no longer intact or not valid now; withdrawing it, and the set in use stays"
@@ -719,6 +734,14 @@ stop_after_recovery() {
             say "$1 makes no further change in this run; running it again starts a new one. The set in use:"
             report_set
             exit 0
+            ;;
+        completed-unusable)
+            local leaf
+            leaf="$(live_generated_path .cert)"
+            die "the stopped publication is finished, but the set it published is not valid at
+  $(utc "${PUBLICATION_TIME}") (its leaf runs from $(utc "$(date_of "${leaf}" startdate)") to $(utc "$(date_of "${leaf}" enddate)")),
+  and clients refuse it. $(if previous_usable "${PUBLICATION_TIME}"; then printf 'restore returns to the previous set, which is valid then.'; else printf 'There is no previous set valid then; generate --replace draws a new one.'; fi)
+  $1 made no other change"
             ;;
         undone | withdrawn)
             die "the set in use is the one the stopped run would have replaced; $1 made no other change, and running
@@ -787,7 +810,14 @@ cmd_state() {
         fi
     fi
     case "${PUBLICATION}" in
-        complete | commit) printf 'pending complete\n' ;;
+        complete) printf 'pending complete\n' ;;
+        commit)
+            if [[ "${COMMIT_USABLE}" == yes ]]; then
+                printf 'pending complete\n'
+            else
+                printf 'pending complete-unusable\n'
+            fi
+            ;;
         undo) printf 'pending undo\n' ;;
         withdraw) printf 'pending withdraw\n' ;;
         discard) printf 'pending discard\n' ;;
@@ -1039,9 +1069,10 @@ root_export_filename() {
     printf 'atr-webui-root_%s_%s.pem\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 }
 
-# previous_usable: the previous generated set checks out and is valid now, so restore can return to it.
+# previous_usable [time]: the previous generated set checks out and is valid at the time, now by default, so restore
+# can return to it.
 previous_usable() {
-    validate_activation_candidate "$(now)" "$(previous_path .cert)" "$(previous_path .key)" "$(previous_path -ca.pem)"
+    validate_activation_candidate "${1:-$(now)}" "$(previous_path .cert)" "$(previous_path .key)" "$(previous_path -ca.pem)"
 }
 
 # report_set: the generated set in place, the set restore would return to, and the trust it asks of clients.
@@ -1098,6 +1129,9 @@ dry_run_generate() {
     case "${PUBLICATION}" in
         complete | commit)
             say "a stopped publication of a set that checks out is pending: the next run finishes it and generates no other set"
+            if [[ "${COMMIT_USABLE}" == no ]]; then
+                say "the set it published is not valid at $(utc "${PUBLICATION_TIME}"), and that run fails"
+            fi
             return 0
             ;;
         undo | withdraw)
@@ -1375,11 +1409,14 @@ cmd_check() {
         pass "the leaf is not a CA, and its usages allow a TLS server"
     fi
 
-    # A .cert holds the leaf and its intermediates: a certificate after the leaf that is its own issuer is a root,
-    # which goes in the -ca.pem.
+    # A .cert holds the leaf and its intermediates; the root goes in the -ca.pem. A certificate after the leaf is
+    # a root when it is the -ca.pem itself, or when its own key signed it. Matching names alone do not make one:
+    # a CA that rolls its key over issues its new key a certificate under its old one, with the same name.
     for ((i = 1; i < count; i++)); do
-        if [[ "$(subject_of "${work_dir}/${i}.pem")" == "$(openssl x509 -in "${work_dir}/${i}.pem" -noout -issuer -nameopt RFC2253 | sed 's/^issuer=//')" ]]; then
-            fail "certificate ${i} of ${PREFIX}${selected_base}.cert is a root, its own issuer; a .cert holds the leaf and its intermediates, and the root goes in ${PREFIX}${selected_base}-ca.pem"
+        if [[ "${has_root}" == yes ]] && same_certificate "${work_dir}/${i}.pem" "${ca}"; then
+            fail "certificate ${i} of ${PREFIX}${selected_base}.cert is ${PREFIX}${selected_base}-ca.pem; a .cert holds the leaf and its intermediates, and the root goes in the -ca.pem alone"
+        elif self_signed "${work_dir}/${i}.pem"; then
+            fail "certificate ${i} of ${PREFIX}${selected_base}.cert is a root, signed by its own key; a .cert holds the leaf and its intermediates, and the root goes in ${PREFIX}${selected_base}-ca.pem"
         fi
     done
     # Each certificate of the file is issued by the next, read as its own trust anchor; the last one by the root,
