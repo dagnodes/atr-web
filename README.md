@@ -120,7 +120,9 @@ place; `api-keys`, `session-key` and every `.key` stay 0600.
 
 `atr-webui.service` loads the directory with `LoadCredential=tls:/etc/atr-webui/ws-certs.d`, which copies each file
 when the service starts: a replaced file reaches the service at its next restart. The service receives every key of
-the directory, so a backup or a replaced set is kept outside it. systemd loads the directory recursively, so `check`
+the directory, so a backup or a replaced set is kept outside it. systemd holds all of the unit's credentials to 1 MB
+together, and the service reads a `.cert`, a `.key` or a `-ca.pem` of 256 KiB (262144 bytes) at most; `check` fails
+a selected file over that size. systemd loads the directory recursively, so `check`
 refuses a subdirectory, whose files would reach the service too, and a key that other accounts can read under any
 name. At start it checks the selected pair: the key
 against the leaf, the dates of every certificate, a leaf that is not a CA and serves TLS, its key (ECDSA on P-256,
@@ -156,9 +158,17 @@ the one it replaces; `--tls-host`, `--tls-ip`, `--tls-no-ip`, `--tls-node` and `
 returns to it while a client still trusts the old root. A run that was stopped in the middle is finished or undone
 by the next run of the script or of `install.sh`.
 
-The yearly replacement: generate the new set, import its root on every client, verify the service with it, restart
-the service, then remove the old root from the clients. An expired certificate is replaced the same way, on the host;
-until then a client that verifies the chain refuses the service.
+The yearly replacement, in this order:
+
+1. `generate --replace`, and compare the root's SHA-256 fingerprint it prints with the new `0-self-signed-ca.pem`;
+2. import the new root on every client, keeping the old one, which the running service's leaf still needs;
+3. `systemctl restart atr-webui.service`, which presents the new leaf from then on;
+4. verify the service under the new root alone, with the `openssl s_client` line that `check` prints or
+   `curl --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem https://atr.localhost:28626/up`;
+5. remove the old root from the clients.
+
+A `restore` takes effect the same way, at the service's next restart. An expired certificate is replaced the same
+way, on the host; until then a client that verifies the chain refuses the service.
 
 ### A kept root
 
@@ -235,9 +245,25 @@ a host with such an address has passed; until then it is the operator's test. It
   unit, with `FreeBind=yes` where the address comes up after the socket;
 - the firewall opening the port to those networks alone;
 - the name clients use in `AllowedHosts`, and in `Session:Host` when browsers sign in under it, as `Environment=`
-  lines in a drop-in of the service; with `Session:Host` set to that name, `atr.localhost` serves API keys alone;
-- a certificate that holds the name or the address (`generate --replace --tls-host … --tls-ip …`, or an operator's
-  pair);
+  lines in a drop-in of the service; with `Session:Host` set to that name, `atr.localhost` serves API keys alone:
+
+  ```ini
+  # /etc/systemd/system/atr-webui.service.d/name.conf
+  [Service]
+  Environment=AllowedHosts=atr.localhost;atr.example.org
+  Environment=Session__Host=atr.example.org
+  ```
+
+- a certificate that holds every name in `AllowedHosts`, or the service does not start. `--tls-host` states the
+  leaf's whole list of DNS names and `--tls-ip` its whole list of addresses, each list replacing the one the leaf
+  had, so a regeneration names `atr.localhost` again beside the new name, and an address again where it keeps one:
+
+  ```bash
+  sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh generate --replace \
+      --tls-host atr.localhost --tls-host atr.example.org --tls-ip 192.0.2.10
+  ```
+
+  An operator's pair serves as well;
 - for another port, `semanage port -a -t nginx_upstream_port_t -p tcp <port>`: `install.sh` labels 28626 alone.
 
 What it gives up: on this host the port's SELinux type keeps agent sessions away, while a remote client is held by TLS

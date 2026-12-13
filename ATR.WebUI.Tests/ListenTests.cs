@@ -44,6 +44,7 @@ public sealed class ListenTests
     [TestCase("https://127.0.0.1:8443/app")]
     [TestCase("https://127.0.0.1:8443/?x=1")]
     [TestCase("https://user@127.0.0.1:8443")]
+    [TestCase("https://localhost:0")]
     [TestCase("127.0.0.1:8443")]
     [TestCase("")]
     public void AUrlOutsideTheFormIsRefused(string url) =>

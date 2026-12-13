@@ -316,6 +316,39 @@ check "check reports the link" said 'z-link.cert is a symbolic link'
 check "check reports the directory" said 'z-dir.cert is a directory'
 check "check reports the name with _" said 'z_old.cert is a name outside'
 
+# A link under the generated name does not count, in the prediction as in the selection.
+tree="${scratch}/gen-link"
+mkdir -p "$(certs "${tree}")"
+make_chain "$(certs "${tree}")" 0-a
+ln -s 0-a.cert "$(certs "${tree}")/${GEN}.cert"
+check "state does not count a link under the generated name" state_is "${tree}" "pair 0-a.cert"
+cert "${tree}" check || true
+check "check selects the same pair" said "checking .*/0-a.cert"
+
+# --- A pair that sorts before the generated one ------------------------------------------------------------------
+# Replacing the generated pair takes its .cert away for a moment, and a start then would select a pair that sorts
+# before it; generate --replace and restore refuse while there is one, and change nothing.
+tree="${scratch}/lower"
+mkdir -p "${tree}/etc/atr-webui"
+cert "${tree}" generate --tls-org A --tls-unit B
+cert "${tree}" generate --replace
+sdir="$(certs "${tree}")"
+make_chain "${sdir}" 0-a
+check "the generated pair is selected over 0-a" state_is "${tree}" "pair ${GEN}.cert"
+cp -- "${sdir}/${GEN}.cert" "${scratch}/lower-current.cert"
+cp -- "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.cert" "${scratch}/lower-previous.cert"
+check "generate --replace is refused while 0-a.cert sorts before the generated pair" fails cert "${tree}" generate --replace
+check "the refusal names the pair" said "0-a.cert sorts before ${GEN}.cert"
+check "generate --replace --dry-run is refused too" fails cert "${tree}" generate --replace --dry-run
+check "restore is refused while 0-a.cert sorts before the generated pair" fails cert "${tree}" restore
+check "the restore's refusal names the pair" said "0-a.cert sorts before ${GEN}.cert"
+check "the refusals leave the current set" same "${sdir}/${GEN}.cert" "${scratch}/lower-current.cert"
+check "the refusals leave the previous set" same "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.cert" "${scratch}/lower-previous.cert"
+check "the refusals stage nothing" absent "${tree}/etc/atr-webui/ws-certs.new"
+check "the refusals leave the set whole" set_holds "${sdir}" ""
+mv -- "${sdir}/0-a.cert" "${sdir}/0-a.cert.off"
+check "without it, generate --replace runs" cert "${tree}" generate --replace
+
 # --- check's findings ----------------------------------------------------------------------------------------------
 # finding <label> <pattern> <setup...>: in a fresh tree with one operator pair 50-x, after the setup, check fails and
 # says the pattern.
@@ -370,6 +403,26 @@ ca_leaf() { rm "${X}.cert" "${X}.key"; make_chain "$(dirname "${X}")" 50-x basic
 finding "a leaf that is a CA fails" 'the leaf is a CA certificate' ca_leaf
 weak_rsa() { openssl req -x509 -newkey rsa:2048 -nodes -keyout "${X}.key" -subj /CN=atr.localhost -days 3 -addext basicConstraints=critical,CA:FALSE -out "${X}.cert" 2> /dev/null; chmod 0600 "${X}.key"; rm "${X}-ca.pem"; }
 finding "an RSA key of 2048 bits fails" 'RSA of 3072 bits or more' weak_rsa
+repeated() { cat "${X}.int" >> "${X}.cert"; }
+finding "a repeated intermediate fails" 'certificate 2 of 50-x.cert repeats certificate 1' repeated
+repeated_without_root() { cat "${X}.int" >> "${X}.cert"; rm "${X}-ca.pem"; }
+finding "a repeated intermediate without a -ca.pem fails" 'certificate 2 of 50-x.cert repeats certificate 1' repeated_without_root
+# The same certificate wrapped at 76 columns: compared as DER, it is still the same.
+rewrapped() { { printf -- '-----BEGIN CERTIFICATE-----\n'; openssl x509 -in "${X}.int" -outform DER | base64 -w 76; printf -- '-----END CERTIFICATE-----\n'; } >> "${X}.cert"; }
+finding "a repeated intermediate in other PEM lines fails" 'certificate 2 of 50-x.cert repeats certificate 1' rewrapped
+empty_block() { printf -- '-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n' >> "${X}.cert"; }
+finding "a CERTIFICATE block that does not decode fails with its position" \
+    'FAIL  certificate 2 of 50-x.cert is a CERTIFICATE block that does not decode' empty_block
+bad_root() { printf -- '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n' > "${X}-ca.pem"; }
+finding "a -ca.pem block that does not decode fails" 'FAIL  50-x-ca.pem holds a CERTIFICATE block that does not decode' bad_root
+# pad <file> <bytes>: blank lines, which PEM allows, up to the size.
+pad() {
+    local size
+    size="$(stat -c '%s' "$1")"
+    head -c $(($2 - size)) /dev/zero | tr '\0' '\n' >> "$1"
+}
+over_limit() { pad "${X}.cert" 262145; }
+finding "a .cert one byte over the service's limit fails" '50-x.cert is 262145 bytes; the service reads a TLS file of 262144 bytes at most' over_limit
 gen_without_root() { rm "${X}.cert" "${X}.key" "${X}-ca.pem"; cp "${scratch}/leaf.first" "$(dirname "${X}")/${GEN}.cert"; cp "${scratch}/key.first" "$(dirname "${X}")/${GEN}.key"; chmod 0600 "$(dirname "${X}")/${GEN}.key"; }
 finding "the generated pair without its root fails" 'the generated pair is checked under its root' gen_without_root
 soon() { export ATR_WEBUI_NOW=$(($(date -u +%s) + 25 * 86400)); }
@@ -380,6 +433,16 @@ soon
 check "a leaf that expires in under 30 days passes" cert "${scratch}/finding" check
 check "and is warned about" said 'warn  the chain expires in'
 unset ATR_WEBUI_NOW
+pad "$(certs "${scratch}/finding")/50-x.cert" 262144
+check "a .cert of the service's limit passes" cert "${scratch}/finding" check
+# Clients read the public files in place: a directory or a root others cannot read is warned about, with its mode.
+# Five digits: the scratch directory is set-group-ID, which a four-digit chmod of a directory leaves set.
+chmod 00700 "$(certs "${scratch}/finding")"
+chmod 0600 "$(certs "${scratch}/finding")/50-x-ca.pem"
+check "a private certificate directory and root pass" cert "${scratch}/finding" check
+check "the directory is warned about with the mode to set" said "warn  .*/ws-certs.d is 700, so other accounts cannot read the root in place; chmod 0755"
+check "the root is warned about with the mode to set" said "warn  50-x-ca.pem is 600, so other accounts cannot read it in place; chmod 0644"
+check "check leaves their modes" test "$(stat -c '%a' "$(certs "${scratch}/finding")" "$(certs "${scratch}/finding")/50-x-ca.pem" | tr '\n' ' ')" = "700 600 "
 
 # --- A publication stopped after each step, then the next run -------------------------------------------------------
 # stopped <tree> <step> <command...>: the command stops after the step, as a run killed there would.
@@ -456,6 +519,21 @@ check "the next run publishes it" cert "${tree}" check
 check "the published first set holds together" set_holds "$(certs "${tree}")" ""
 check "the published first directory is 0755" mode_is 755 "$(certs "${tree}")"
 
+# A first generation undone keeps its directory while another entry is there, a name that starts like the generated
+# set's included; the prediction says so before the undo, and the state after it agrees.
+tree="${scratch}/first-undo-other"
+mkdir -p "${tree}/etc/atr-webui"
+check "a first generation stops after its key" stopped "${tree}" new-key generate --tls-org A --tls-unit B
+make_chain "$(certs "${tree}")" "${GEN}-old"
+export ATR_WEBUI_NOW=$(($(date -u +%s) + 400 * 86400))
+check "the expired first set is to be undone" pending_is "${tree}" undo
+check "state predicts the pair that stays" state_is "${tree}" "pair ${GEN}-old.cert"
+cert "${tree}" check || true
+check "the undo ran" said 'putting back the set it replaced'
+check "after the undo, state reads the pair it predicted" state_is "${tree}" "pair ${GEN}-old.cert"
+check "the undo left the other pair" test -e "$(certs "${tree}")/${GEN}-old.cert"
+unset ATR_WEBUI_NOW
+
 tree="${scratch}/stop-restore"
 mkdir -p "${tree}/etc/atr-webui"
 cert "${tree}" generate --tls-org A --tls-unit B
@@ -530,6 +608,7 @@ check "the development key is 0600" mode_is 600 "${creds}/tls_${GEN}.key"
 check "the development leaf names atr-dev.localhost" test "$(ext_of "${creds}/tls_${GEN}.cert" subjectAltName)" = "DNS:atr-dev.localhost;"
 check "the other credentials are untouched" same "${creds}/api-keys" "${scratch}/api-keys.dev"
 check "check --credentials passes" dev check
+check "a private credentials directory is not warned about" fails said 'cannot read'
 check "it prints the development address" said 'openssl s_client -connect 127.0.0.1:38610 -servername atr-dev.localhost'
 check "a second generate --credentials is refused" fails dev generate --tls-org Dev --tls-unit DEV
 check "generate --credentials --replace exits 0" dev generate --replace

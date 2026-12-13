@@ -68,7 +68,7 @@ internal static class Listen
             .Validate(_ => !preferHostingUrls,
                 "preferHostingUrls is not supported: it would replace the HTTPS listeners with the hosting URLs.")
             .Validate(options => TryParse(options) is not null,
-                "Listen:Url must be https://<loopback address or localhost>:<port>; a non-loopback address also needs Listen:AllowNonLoopback=true.")
+                "Listen:Url must be https://<loopback address or localhost>:<port>, the port not 0 for localhost (https://127.0.0.1:0 takes any free port); a non-loopback address also needs Listen:AllowNonLoopback=true.")
             .ValidateOnStart();
         // HTTP/1.0 makes the Host header optional, and the host filter passes a request without one unless told
         // otherwise: such a request would reach the pipeline whatever AllowedHosts holds.
@@ -126,8 +126,8 @@ internal static class Listen
     /// <summary>
     /// Returns the address and port <see cref="ListenOptions.Url"/> names, the address null for <c>localhost</c>, or
     /// null when the URL is not <c>https</c> without a path, query, fragment or user information, has a host other
-    /// than <c>localhost</c> or an IP literal, or names an address outside loopback without
-    /// <see cref="ListenOptions.AllowNonLoopback"/>.
+    /// than <c>localhost</c> or an IP literal, names <c>localhost</c> with port 0, or names an address outside
+    /// loopback without <see cref="ListenOptions.AllowNonLoopback"/>.
     /// </summary>
     internal static (IPAddress? Address, int Port)? TryParse(ListenOptions options)
     {
@@ -138,9 +138,11 @@ internal static class Listen
             return null;
         }
 
+        // Kestrel binds localhost on both loopback addresses, one port for the two, and refuses port 0 there; an IP
+        // literal takes port 0.
         if (string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase))
         {
-            return (null, uri.Port);
+            return uri.Port == 0 ? null : (null, uri.Port);
         }
 
         if (!IPAddress.TryParse(uri.DnsSafeHost, out var address))

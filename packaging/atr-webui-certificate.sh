@@ -16,8 +16,9 @@
 #             process's memory is its own policy: a core dump piped to a program, as systemd-coredump takes one, is
 #             not bound by that limit (core(5)). Once the subshell ends nothing signs under that root, so a new leaf
 #             always comes with a new root, which every client imports again. Refused while 0-self-signed.cert
-#             exists unless --replace is given. No other name is touched: every other name in the directory is the
-#             operator's.
+#             exists unless --replace is given, and refused while the generated pair is selected and another .cert
+#             sorts before it, which a start in the middle of the replacement would select. No other name is
+#             touched: every other name in the directory is the operator's.
 #
 #             A kept root, where the operator asks for one: --tls-keep-root DIR writes the new root's key, encrypted
 #             under a passphrase, and its certificate into DIR, and the root lasts 1826 days; --tls-root-key FILE
@@ -25,17 +26,20 @@
 #             from the terminal alone. A root used once and dropped is the stronger form; a kept root saves the root
 #             import at every renewal, and its key has to be kept safe for as long as the root lasts.
 #   restore   puts the previous generated set back, and keeps the one it replaces as the previous. Refused when the
-#             previous set does not check out or is not valid now, before the current set is touched.
+#             previous set does not check out or is not valid now, and where generate --replace is, before the
+#             current set is touched.
 #   check     checks the files of every stored pair (a key's mode and owner, certificates alone in the public files),
 #             and the selected pair in full: the key against the leaf, the dates of the leaf, its intermediates and
 #             its root, the algorithm and the usages, each certificate of the .cert issued by the next, and the chain
-#             under the pair's -ca.pem as the one trust anchor where there is one. It prints what a client sees and an
+#             under the pair's -ca.pem as the one trust anchor where there is one, each file no larger than the
+#             service reads, and no certificate twice. It prints what a client sees and an
 #             openssl s_client line that verifies a connection. The checks that depend on the service's
 #             configuration (AllowedHosts, Session:Host) are the backend's at start.
-#   state     prints what the directory holds once a stopped publication is finished or undone: absent, pair <file>,
-#             none, or partial (files of the generated set without its .cert); and on a second line, when one is
-#             stopped, what the next run does with it: pending complete, pending undo or pending discard. Changes
-#             nothing, and fails where the next run would.
+#   state     predicts what the directory holds once a stopped publication is finished or undone: absent,
+#             pair <file> (the .cert the service selects, which may still fail check), none, or partial (files of the
+#             generated set without its .cert); and on a second line, when one is stopped, what the next run does
+#             with it: pending complete, pending complete-unusable (finished, and then not valid at that time),
+#             pending withdraw, pending undo or pending discard. Changes nothing, and fails where the next run would.
 #
 # The service selects the .cert whose complete file name is last in byte order, with the .key of the same base name,
 # as cockpit-tls does. A file counts when it is a regular file, not a link, named <base>.cert, <base>.key or
@@ -112,6 +116,8 @@ export LC_ALL=C
 
 readonly GENERATED_BASE=0-self-signed
 readonly LIFETIME_DAYS=397 WARN_DAYS=30 PORT=28626 DEV_PORT=38610
+# The largest TLS file the service reads (CredentialFiles.MaxTlsFileLength).
+readonly MAX_FILE_BYTES=262144
 # A kept root (--tls-keep-root): how long it lasts, and how its key is encrypted.
 readonly KEPT_ROOT_DAYS=1826 MAX_ROOT_DAYS=3650 MIN_PASSPHRASE=12 KEPT_KEY_ITERATIONS=600000
 readonly SUFFIXES=(.cert .key -ca.pem)
@@ -792,7 +798,8 @@ stop_after_recovery() {
 }
 
 # predict: the certificate directory once the next run has dealt with a stopped publication: EXISTS, GEN_CERT and
-# GEN_REST (a key or a root of the generated set) are yes or no.
+# GEN_REST (a key or a root of the generated set) are yes or no. GEN_CERT counts the generated .cert as the selection
+# counts any other, a regular file that is not a link, wherever it comes back from.
 predict() {
     EXISTS=no GEN_CERT=no GEN_REST=no
     if [[ -d "${CERT_DIR}" ]]; then EXISTS=yes; fi
@@ -805,20 +812,26 @@ predict() {
             ;;
         undo) ;;
         *)
-            if [[ -e "$(live_generated_path .cert)" ]]; then GEN_CERT=yes; fi
+            if eligible "$(live_generated_path .cert)"; then GEN_CERT=yes; fi
             if [[ -e "$(live_generated_path .key)" || -e "$(live_generated_path -ca.pem)" ]]; then GEN_REST=yes; fi
             return 0
             ;;
     esac
     # The undo: in the publishing phase the generated files in the directory leave; the replaced ones come back.
-    for suffix in "${SUFFIXES[@]}"; do
+    for suffix in .key -ca.pem; do
         if [[ -e "$(displaced_path "${suffix}")" ]] \
             || [[ "${phase}" == retiring && -e "$(live_generated_path "${suffix}")" ]]; then
-            if [[ "${suffix}" == .cert ]]; then GEN_CERT=yes; else GEN_REST=yes; fi
+            GEN_REST=yes
         fi
     done
+    if eligible "$(displaced_path .cert)" || { [[ "${phase}" == retiring ]] && eligible "$(live_generated_path .cert)"; }; then
+        GEN_CERT=yes
+    fi
+    # The undo removes a directory it created only when it is empty: the three files of the generated set leave it,
+    # and any other entry keeps it, a name that merely starts like theirs included.
     if [[ -e "${CREATED_MARK}" && "${GEN_CERT}${GEN_REST}" == nono ]] \
-        && [[ -z "$(find "${CERT_DIR}" -mindepth 1 -maxdepth 1 ! -name "${PREFIX}${GENERATED_BASE}*" -print -quit 2> /dev/null)" ]]; then
+        && [[ -z "$(find "${CERT_DIR}" -mindepth 1 -maxdepth 1 ! -name "${PREFIX}${GENERATED_BASE}.cert" \
+            ! -name "${PREFIX}${GENERATED_BASE}.key" ! -name "${PREFIX}${GENERATED_BASE}-ca.pem" -print -quit 2> /dev/null)" ]]; then
         EXISTS=no
     fi
     return 0
@@ -1339,12 +1352,34 @@ report_set() {
     fi
 }
 
+# refuse_while_lower_pair <command>: a publication takes the generated .cert out of the directory before it puts the
+# new one in, and a start in between selects whatever .cert is then last. Where the generated pair is the selected
+# one, that is no pair at all, and the start stops, unless a .cert sorts before the generated one: that pair would be
+# presented instead, to clients that trust the generated root alone. So the command is refused while one does, before
+# anything changes. A pair that sorts after the generated one stays selected throughout, and is no reason to refuse.
+refuse_while_lower_pair() {
+    select_pair && [[ "${selected_base}" == "${GENERATED_BASE}" ]] || return 0
+    local path name
+    local -a lower=()
+    for path in "${CERT_DIR}/${PREFIX}"*.cert; do
+        name="${path##*/}"
+        name="${name#"${PREFIX}"}"
+        if eligible "${path}" && is_certificate_filename "${name}" && [[ "${name}" < "${GENERATED_BASE}.cert" ]]; then
+            lower+=("${PREFIX}${name}")
+        fi
+    done
+    ((${#lower[@]} == 0)) || die "${lower[*]} sorts before ${PREFIX}${GENERATED_BASE}.cert, so a start while $1 replaces
+  the generated pair would present that pair instead. Rename it to sort after ${PREFIX}${GENERATED_BASE}.cert, which
+  makes it the selected pair, or move it out of ${CERT_DIR}; then run $1 again. Nothing was changed"
+}
+
 # refuse_unless_replaceable: generate does not draw over a set without --replace, nor over generated files it did
 # not leave complete.
 refuse_unless_replaceable() {
     if [[ -e "$(live_generated_path .cert)" && "${replace}" == no ]]; then
         die "$(live_generated_path .cert) exists; generate --replace draws a new set in its place, and restore returns to the one it replaces"
     fi
+    refuse_while_lower_pair "generate --replace"
     if [[ ! -e "$(live_generated_path .cert)" ]] && [[ -e "$(live_generated_path .key)" || -e "$(live_generated_path -ca.pem)" ]]; then
         die "${CERT_DIR} holds $(live_generated_path .key) or $(live_generated_path -ca.pem) without $(live_generated_path .cert);
   they are not a set this script left complete, so it does not replace them: move them out of the directory, then
@@ -1450,6 +1485,7 @@ cmd_restore() {
     fi
     verify_generated_set_integrity "$(previous_path .cert)" "$(previous_path .key)" "$(previous_path -ca.pem)" \
         || die "the previous set in ${PREVIOUS_DIR} does not check out; nothing was changed"
+    refuse_while_lower_pair restore
     local t
     t="$(now)"
     if ! validate_activation_candidate "${t}" "$(previous_path .cert)" "$(previous_path .key)" "$(previous_path -ca.pem)"; then
@@ -1477,13 +1513,19 @@ fail() {
 
 # check_inventory: every entry of the directory the service does not use, and the hygiene of every stored file: a
 # key is 0600 and its writer's, one private key in PEM; a .cert and a -ca.pem hold certificates alone. An unsafe file
-# of a pair that is not selected fails as well, since the directory is readable.
+# of a pair that is not selected fails as well, since the directory is readable. On the installed tree, clients read
+# the public files in place (README.md), so a directory or a public file that others cannot read is a warning naming
+# the mode to set: the service reads them either way, and the script does not change an operator's file. A development
+# credentials directory stays private.
 check_inventory() {
     local path name kind labels mode owner expected_owner key_rule
     if [[ "${owned_by_root}" == yes ]]; then
         expected_owner=0:0 key_rule="0600 and owned by root:root"
     else
         expected_owner="${EUID}" key_rule="0600 and owned by the account that runs the check"
+    fi
+    if [[ -z "${credentials}" ]] && (((8#$(stat -c '%a' -- "${CERT_DIR}") & 8#005) != 8#005)); then
+        warn "${CERT_DIR} is $(stat -c '%a' -- "${CERT_DIR}"), so other accounts cannot read the root in place; chmod 0755 ${CERT_DIR}"
     fi
     for path in "${CERT_DIR}"/* "${CERT_DIR}"/.[!.]* "${CERT_DIR}"/..?*; do
         [[ -e "${path}" || -L "${path}" ]] || continue
@@ -1533,6 +1575,8 @@ check_inventory() {
                     fail "${PREFIX}${name} is not PEM: it holds text outside a block, or a block that does not close"
                 elif [[ -z "${labels}" ]] || grep -qvx CERTIFICATE <<< "${labels}"; then
                     fail "${PREFIX}${name} holds $(tr '\n' ',' <<< "${labels}" | sed 's/,$//; s/,/, /g'); it holds certificates alone"
+                elif [[ -z "${credentials}" ]] && (((8#$(stat -c '%a' -- "${path}") & 8#004) == 0)); then
+                    warn "${name} is $(stat -c '%a' -- "${path}"), so other accounts cannot read it in place; chmod 0644 ${path}"
                 fi
                 if [[ "${name}" == *.cert && "${name%.cert}" != "${selected_base}" ]]; then
                     printf '  note  %s is not selected: %s.cert sorts after it\n' "${PREFIX}${name}" "${PREFIX}${selected_base}"
@@ -1559,6 +1603,13 @@ cmd_check() {
     ca="${CERT_DIR}/${PREFIX}${selected_base}-ca.pem"
     say "checking ${cert}"
     check_inventory
+    # The service reads the selected files alone, each up to MAX_FILE_BYTES, and stops at a larger one.
+    local file size
+    for file in "${cert}" "${key}" "${ca}"; do
+        if eligible "${file}" && size="$(stat -c '%s' -- "${file}")" && ((size > MAX_FILE_BYTES)); then
+            fail "${file##*/} is ${size} bytes; the service reads a TLS file of ${MAX_FILE_BYTES} bytes at most"
+        fi
+    done
     local has_key=no has_root=no
     if eligible "${key}"; then
         has_key=yes
@@ -1566,8 +1617,11 @@ cmd_check() {
         fail "${PREFIX}${selected_base}.key is missing or not a regular file: the service does not start with a certificate whose key it does not have"
     fi
     if eligible "${ca}"; then
-        if labels_are "${ca}" CERTIFICATE; then
+        if labels_are "${ca}" CERTIFICATE && openssl x509 -in "${ca}" -noout 2> /dev/null; then
             has_root=yes
+        elif labels_are "${ca}" CERTIFICATE; then
+            fail "${PREFIX}${selected_base}-ca.pem holds a CERTIFICATE block that does not decode as a certificate"
+            has_root=broken
         else
             fail "${PREFIX}${selected_base}-ca.pem is not one certificate in PEM"
             has_root=broken
@@ -1584,11 +1638,32 @@ cmd_check() {
         count="$(split_certs "${cert}" "${work_dir}")"
         pass "${PREFIX}${selected_base}.cert holds ${count} certificate(s) in PEM"
     fi
-    if ((count == 0)) || [[ "${has_root}" == broken ]]; then
+    # Every block decodes before a check reads one: a block that does not would stop a later read with no FAIL line.
+    local decoded=yes i
+    for ((i = 0; i < count; i++)); do
+        if ! openssl x509 -in "${work_dir}/${i}.pem" -noout 2> /dev/null; then
+            fail "certificate ${i} of ${PREFIX}${selected_base}.cert is a CERTIFICATE block that does not decode as a certificate"
+            decoded=no
+        fi
+    done
+    if ((count == 0)) || [[ "${has_root}" == broken || "${decoded}" == no ]]; then
         ((failures > 0)) || fail "${PREFIX}${selected_base}.cert holds no certificate"
         printf '%d check(s) failed\n' "${failures}" >&2
         exit 1
     fi
+    # A certificate the .cert holds twice: each one passes as its own issuer below, and the service, which checks
+    # every position of the chain it sends, stops at the repeat. Compared as DER, so the PEM's wrapping does not count.
+    local -a digests=()
+    local j
+    for ((i = 0; i < count; i++)); do
+        digests[i]="$(openssl x509 -in "${work_dir}/${i}.pem" -outform DER | sha256sum)"
+        for ((j = 0; j < i; j++)); do
+            if [[ "${digests[i]}" == "${digests[j]}" ]]; then
+                fail "certificate ${i} of ${PREFIX}${selected_base}.cert repeats certificate ${j}; a .cert holds each certificate once"
+                break
+            fi
+        done
+    done
 
     local leaf="${work_dir}/0.pem" i text
     if [[ "${has_key}" == yes ]] && [[ "$(public_key_of_key "${key}")" == "$(public_key_of_cert "${leaf}")" ]]; then

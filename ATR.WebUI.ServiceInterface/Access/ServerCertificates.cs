@@ -566,10 +566,10 @@ public static partial class ServerCertificates
     }
 
     /// <summary>
-    /// The <c>.cert</c> holds the leaf and its intermediates, each issued by the next, and no root; the chain verifies
-    /// under the pair's <c>-ca.pem</c>, with that root as its one trust anchor, where there is one. The chain is built
-    /// offline at <paramref name="now"/>, and its elements are exactly the certificates of the file, then the root
-    /// where there is one: an element from anywhere else would be one the service does not send. A critical
+    /// The <c>.cert</c> holds the leaf and its intermediates, each once and issued by the next, and no root; the chain
+    /// verifies under the pair's <c>-ca.pem</c>, with that root as its one trust anchor, where there is one. The chain
+    /// is built offline at <paramref name="now"/>, and its elements are exactly the certificates of the file, then the
+    /// root where there is one: an element from anywhere else would be one the service does not send. A critical
     /// extension the runtime does not know, a signature that does not verify, or a usage outside a TLS server fails it.
     /// </summary>
     private static void CheckChain(X509Certificate2 leaf, X509Certificate2Collection intermediates, X509Certificate2? root,
@@ -578,6 +578,16 @@ public static partial class ServerCertificates
         List<X509Certificate2> fileCertificates = [leaf, .. intermediates];
         for (var position = 1; position < fileCertificates.Count; position++)
         {
+            // A repeat would otherwise read as a link that does not issue the one before; check names it.
+            for (var earlier = 0; earlier < position; earlier++)
+            {
+                if (fileCertificates[position].RawData.AsSpan().SequenceEqual(fileCertificates[earlier].RawData))
+                {
+                    throw Refused(selection.CertificateFile, $"certificate {position} repeats certificate {earlier}; "
+                        + "a .cert holds each certificate once");
+                }
+            }
+
             if (root is not null && fileCertificates[position].RawData.AsSpan().SequenceEqual(root.RawData))
             {
                 throw Refused(selection.CertificateFile, $"certificate {position} is {selection.RootCertificateFile}; "

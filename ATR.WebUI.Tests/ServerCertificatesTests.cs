@@ -364,6 +364,18 @@ public sealed class ServerCertificatesTests
         AssertRefused(TestPki.Files("50-x", leaf, [upper, lower], root), "certificate 1 is not the issuer of certificate 0");
     }
 
+    /// <summary>A repeated intermediate passes openssl's link-by-link check as its own issuer, so the refusal names the
+    /// repeat, with a -ca.pem and without one.</summary>
+    [Test]
+    public void ARepeatedCertificateIsRefused()
+    {
+        var (root, intermediate, leaf) = Chain();
+        AssertRefused(TestPki.Files("50-x", leaf, [intermediate, intermediate], root),
+            "certificate 2 repeats certificate 1; a .cert holds each certificate once");
+        AssertRefused(TestPki.Files("50-x", leaf, [intermediate, intermediate]),
+            "certificate 2 repeats certificate 1");
+    }
+
     [Test]
     public void AMissingIntermediateIsRefused()
     {

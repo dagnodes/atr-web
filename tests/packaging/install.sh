@@ -300,9 +300,27 @@ check "it generated no set beside it" absent "${operator}/etc/atr-webui/ws-certs
 check "the operator's files are as they were" \
     cmp -s "${operator}/etc/atr-webui/ws-certs.d/50-operator.cert" "${scratch}/donor/etc/atr-webui/ws-certs.d/${GEN}.cert"
 
+# An operator's directory that others cannot read installs, and check names the modes that let clients read the root
+# in place; the operator's modes stay.
+private="${scratch}/operator-private"
+mkdir -p "${private}/etc/atr-webui"
+mkdir "${private}/etc/atr-webui/ws-certs.d"
+# Five digits: the scratch directory is set-group-ID, which a four-digit chmod of a directory leaves set.
+chmod 00700 "${private}/etc/atr-webui/ws-certs.d"
+for suffix in .cert .key -ca.pem; do
+    cp -- "${scratch}/donor/etc/atr-webui/ws-certs.d/${GEN}${suffix}" "${private}/etc/atr-webui/ws-certs.d/50-operator${suffix}"
+done
+chmod 0600 "${private}/etc/atr-webui/ws-certs.d/50-operator.key" "${private}/etc/atr-webui/ws-certs.d/50-operator-ca.pem"
+check "a first install over a private operator directory exits 0" \
+    into_out install_under 022 --root "${private}" --publish "${publish}"
+check "it names the directory's mode to set" grep -q -- 'ws-certs.d is 700, so other accounts cannot read the root in place; chmod 0755' "${scratch}/out"
+check "it names the root's mode to set" grep -q -- '50-operator-ca.pem is 600, so other accounts cannot read it in place; chmod 0644' "${scratch}/out"
+check "the operator's modes stay" \
+    test "$(stat -c '%a' "${private}/etc/atr-webui/ws-certs.d" "${private}/etc/atr-webui/ws-certs.d/50-operator-ca.pem" | tr '\n' ' ')" = "700 600 "
+
 # A run that would leave the service without a pair, or with one that fails its check, stops before the build is
 # exchanged: the file the previous build shipped is still there.
-for case in emptied leftover broken; do
+for case in emptied leftover broken repeated; do
     tree="${scratch}/${case}"
     check "the ${case} tree installs" install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}"
     printf 'previous build' > "${tree}/usr/local/lib/atr-webui/Previous.dll"
@@ -310,6 +328,11 @@ for case in emptied leftover broken; do
         emptied) rm -f -- "${tree}/etc/atr-webui/ws-certs.d"/* ;;
         leftover) rm -f -- "${tree}/etc/atr-webui/ws-certs.d/${GEN}.cert" "${tree}/etc/atr-webui/ws-certs.d/${GEN}-ca.pem" ;;
         broken) cp -- "${scratch}/donor/etc/atr-webui/ws-certs.d/${GEN}.key" "${tree}/etc/atr-webui/ws-certs.d/${GEN}.key" ;;
+        # The leaf twice: each copy passes as the other's issuer, and the service stops at the repeat.
+        repeated)
+            openssl x509 -in "${tree}/etc/atr-webui/ws-certs.d/${GEN}.cert" > "${scratch}/leaf.repeated"
+            cat -- "${scratch}/leaf.repeated" >> "${tree}/etc/atr-webui/ws-certs.d/${GEN}.cert"
+            ;;
     esac
     install_under 022 --root "${tree}" --publish "${publish}" > "${scratch}/out" 2>&1 && status=0 || status=$?
     check "an install over the ${case} certificate directory is refused" test "${status}" != 0
@@ -321,6 +344,8 @@ check "the leftover files' refusal says they make no pair" \
     grep -q 'without its certificate, which is no pair' <(install_under 022 --root "${scratch}/leftover" --publish "${publish}" 2>&1)
 check "the broken pair's refusal names the check" \
     grep -q 'fails atr-webui-certificate.sh check' <(install_under 022 --root "${scratch}/broken" --publish "${publish}" 2>&1)
+check "the repeated certificate's refusal names the repeat" \
+    grep -q 'certificate 1 of 0-self-signed.cert repeats certificate 0' <(install_under 022 --root "${scratch}/repeated" --publish "${publish}" 2>&1)
 
 # A publication the certificate script was stopped in is finished or undone by the next install, which then checks
 # the pair in place.
