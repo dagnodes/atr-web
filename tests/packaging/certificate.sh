@@ -17,7 +17,11 @@ readonly scratch
 trap 'rm -rf -- "${scratch}"' EXIT
 export LC_ALL=C
 
-failures=0
+failures=0 skipped=0
+skip() {
+    printf 'skip  %s\n' "$1"
+    skipped=$((skipped + 1))
+}
 check() {
     local label="$1"
     shift
@@ -42,8 +46,9 @@ fi
 # assertions need those files, so the run says so and stops.
 printf 'probe\n' > "${scratch}/probe.key"
 if ! head -c1 "${scratch}/probe.key" > /dev/null 2>&1; then
+    # Status 77 tells a gate that nothing ran: a suite that skipped every check has not passed.
     printf 'skip  every check: this account cannot read the files named *.key it writes\n'
-    exit 0
+    exit 77
 fi
 rm -f "${scratch}/probe.key"
 
@@ -67,14 +72,21 @@ fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256; }
 # set_holds <dir> <prefix>: the generated set in <dir> is one set: the key is the leaf's and the leaf verifies under
 # the root. A directory without the .cert holds no set and passes: a start there finds no generated pair.
 set_holds() {
-    local c="$1/$2${GEN}.cert" k="$1/$2${GEN}.key" r="$1/$2${GEN}-ca.pem"
+    local c="$1/$2${GEN}.cert" k="$1/$2${GEN}.key" r="$1/$2${GEN}-ca.pem" from_key from_cert
     [[ -e "${c}" ]] || return 0
     [[ -e "${k}" && -e "${r}" ]] || return 1
-    [[ "$(openssl pkey -in "${k}" -pubout)" == "$(openssl x509 -in "${c}" -noout -pubkey)" ]] || return 1
-    openssl verify -no_check_time -CAfile "${r}" "${c}" > /dev/null 2>&1
+    from_key="$(openssl pkey -in "${k}" -pubout)" && from_cert="$(openssl x509 -in "${c}" -noout -pubkey)" || return 1
+    [[ -n "${from_key}" && "${from_key}" == "${from_cert}" ]] || return 1
+    openssl verify -no_check_time -trusted "${r}" "${c}" > /dev/null 2>&1
 }
 readonly GEN=0-self-signed
-state_is() { [[ "$(bash "${SCRIPT}" state --root "$1")" == "$2" ]]; }
+state_is() {
+    local output
+    output="$(bash "${SCRIPT}" state --root "$1")" || return 1
+    [[ "${output%%$'\n'*}" == "$2" ]]
+}
+pending_is() { grep -qx -- "pending $2" <(bash "${SCRIPT}" state --root "$1"); }
+said_exactly() { grep -qF -- "$1" "${scratch}/out"; }
 
 # --- A first generation, under umask 000 ------------------------------------------------------------------------
 root="${scratch}/root"
@@ -86,7 +98,7 @@ check "--dry-run checks the inputs and writes nothing" \
     cert "${root}" generate --dry-run --tls-org DagNodes --tls-unit PROD --tls-node node-a
 check "--dry-run prints the root it would write" said 'O=DagNodes, OU=PROD, CN=DagNodes PROD (node-a) ATR Web Root CA <time>'
 check "the dry run wrote nothing" absent "$(certs "${root}")"
-check "state reports a directory that does not exist" test "$(bash "${SCRIPT}" state --root "${root}")" = absent
+check "state reports a directory that does not exist" state_is "${root}" absent
 
 before="$(date -u +%s)"
 MASK=000
@@ -146,7 +158,7 @@ check "the leaf is ECDSA P-384, signed with SHA-384" \
 check "check passes on the generated set" cert "${root}" check
 check "check prints the s_client line for atr.localhost on 28626" \
     said "openssl s_client -connect 127.0.0.1:28626 -servername atr.localhost -verify_hostname atr.localhost -verify_return_error -CAfile ${ca} -tls1_3 -brief"
-check "state reports the generated pair" test "$(bash "${SCRIPT}" state --root "${root}")" = "pair ${GEN}.cert"
+check "state reports the generated pair" state_is "${root}" "pair ${GEN}.cert"
 
 # --- The refusals and the names contract -------------------------------------------------------------------------
 cp -- "${leaf}" "${scratch}/leaf.first"
@@ -160,7 +172,7 @@ mkdir -p "${names}/etc/atr-webui"
 for bad in ATR.localhost '*.localhost' atr.localhost. 127.0.0.1 -atr.localhost 'atr_web.localhost'; do
     check "--tls-host ${bad} is refused" fails cert "${names}" generate --dry-run --tls-org A --tls-unit B --tls-host "${bad}"
 done
-for bad in '[::1]' 127.1 256.0.0.1 ::1::2 localhost 1.2.3.04; do
+for bad in '[::1]' 127.1 256.0.0.1 ::1::2 localhost 1.2.3.04 2001:db8::1: 1:2:3:4:5:6:7:8: :1::2; do
     check "--tls-ip ${bad} is refused" fails cert "${names}" generate --dry-run --tls-org A --tls-unit B --tls-ip "${bad}"
 done
 for bad in ',DagNodes' 'Dag/Nodes' '-DagNodes' 'DagNodes ' 'Dag=Nodes'; do
@@ -240,7 +252,7 @@ make_chain() {
     shift 2
     work="$(mktemp -d)"
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${work}/root.key" \
-        -subj /CN=Operator-Root -days 30 -addext basicConstraints=critical,CA:TRUE \
+        -subj /CN=Operator-Root -days "${ROOT_DAYS:-30}" -addext basicConstraints=critical,CA:TRUE \
         -addext keyUsage=critical,keyCertSign -out "${work}/root.pem" 2> /dev/null
     openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${work}/int.key" \
         -subj /CN=Operator-Intermediate 2> /dev/null \
@@ -264,8 +276,8 @@ mv "${dir}/50-operator.int" "${scratch}/operator-int.pem"
 check "check selects the operator's pair, which sorts after the generated one" cert "${root}" check
 check "check says the generated pair is not selected" said "${GEN}.cert is not selected: 50-operator.cert sorts after it"
 check "the operator's chain verifies under its root" said 'the chain verifies under'
-check "check reads the operator's intermediate" said 'the leaf and its 1 intermediate(s) are valid now'
-check "state reports the operator's pair" test "$(bash "${SCRIPT}" state --root "${root}")" = "pair 50-operator.cert"
+check "check reads the operator's intermediate" said 'the leaf, its 1 intermediate(s) and its root are valid now'
+check "state reports the operator's pair" state_is "${root}" "pair 50-operator.cert"
 cp -- "${dir}/50-operator.cert" "${scratch}/operator.cert"
 check "a regeneration while the operator's pair is selected exits 0" cert "${root}" generate --replace
 check "it says the generated set is not in use" said 'the generated set is not in use'
@@ -280,14 +292,14 @@ for base in 0-a 50-b 9-c B-d; do
     make_chain "${sdir}" "${base}"
     rm -f "${sdir}/${base}.int"
 done
-check "the last complete file name in byte order is selected" test "$(bash "${SCRIPT}" state --root "${sel}")" = "pair B-d.cert"
+check "the last complete file name in byte order is selected" state_is "${sel}" "pair B-d.cert"
 make_chain "${sdir}" a-lower
 rm -f "${sdir}/a-lower.int"
-check "a lower-case name sorts after an upper-case one" test "$(bash "${SCRIPT}" state --root "${sel}")" = "pair a-lower.cert"
+check "a lower-case name sorts after an upper-case one" state_is "${sel}" "pair a-lower.cert"
 cp -- "${sdir}/a-lower.cert" "${sdir}/.z-hidden.cert"
 ln -s a-lower.cert "${sdir}/z-link.cert"
 mkdir "${sdir}/z-dir.cert"
-check "a hidden name, a link and a directory do not count" test "$(bash "${SCRIPT}" state --root "${sel}")" = "pair a-lower.cert"
+check "a hidden name, a link and a directory do not count" state_is "${sel}" "pair a-lower.cert"
 cert "${sel}" check || true
 check "check reports the hidden file" said '.z-hidden.cert is a hidden file'
 check "check reports the link" said 'z-link.cert is a symbolic link'
@@ -322,7 +334,7 @@ finding "a key of another certificate fails" 'the key does not belong to the lea
 no_key() { rm "${X}.key"; }
 finding "a certificate without its key fails" '50-x.key is missing' no_key
 key_inside() { cat "${X}.key" >> "${X}.cert"; }
-finding "a private key inside the .cert fails" 'a .cert holds certificates alone' key_inside
+finding "a private key inside the .cert fails" 'it holds certificates alone' key_inside
 reversed() { cp "${X}.int" "${scratch}/int.pem"; openssl x509 -in "${X}.cert" > "${scratch}/leaf.pem"; cat "${scratch}/int.pem" "${scratch}/leaf.pem" > "${X}.cert"; }
 finding "a .cert that does not start with the leaf fails" 'the key does not belong to the leaf' reversed
 foreign_root() { openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /dev/null -subj /CN=Other -days 3 -out "${X}-ca.pem" 2> /dev/null; }
@@ -351,15 +363,17 @@ mkdir -p "$(certs "${scratch}/finding")"
 make_chain "$(certs "${scratch}/finding")" 50-x
 soon
 check "a leaf that expires in under 30 days passes" cert "${scratch}/finding" check
-check "and is warned about" said 'warn  the leaf expires in'
+check "and is warned about" said 'warn  the chain expires in'
 unset ATR_WEBUI_NOW
 
 # --- A publication stopped after each step, then the next run -------------------------------------------------------
 # stopped <tree> <step> <command...>: the command stops after the step, as a run killed there would.
+# The stop is status 97 with the step named, not any failure.
 stopped() {
-    local tree="$1" step="$2"
+    local tree="$1" step="$2" status=0
     shift 2
-    ATR_WEBUI_CERT_STOP_AFTER="${step}" bash "${SCRIPT}" "$1" --root "${tree}" "${@:2}" > "${scratch}/out" 2>&1
+    ATR_WEBUI_CERT_STOP_AFTER="${step}" bash "${SCRIPT}" "$1" --root "${tree}" "${@:2}" > "${scratch}/out" 2>&1 || status=$?
+    [[ "${status}" == 97 ]] && grep -q -- "stopped after ${step}, as the test asked" "${scratch}/out"
 }
 for step in staging staged replaced-cert replaced new-key new-root published previous-removed; do
     tree="${scratch}/stop-${step}"
@@ -370,7 +384,7 @@ for step in staging staged replaced-cert replaced new-key new-root published pre
     cert "${tree}" generate --replace
     cp -- "${sdir}/${GEN}.cert" "${scratch}/b.cert"
     cp -- "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.cert" "${scratch}/a-previous.cert"
-    check "a regeneration stopped after ${step} exits non-zero" fails stopped "${tree}" "${step}" generate --replace
+    check "a regeneration stops after ${step}" stopped "${tree}" "${step}" generate --replace
     check "after ${step}, no leaf is beside another generation's root" set_holds "${sdir}" ""
     if [[ "${step}" == replaced-cert ]]; then
         # The .cert selects the pair, so it is the first file of the replaced set to leave.
@@ -399,13 +413,13 @@ for step in replaced new-key; do
     sdir="$(certs "${tree}")"
     cp -- "${sdir}/${GEN}.cert" "${scratch}/b.cert"
     cp -- "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.cert" "${scratch}/a.cert"
-    stopped "${tree}" "${step}" generate --replace || true
+    check "a regeneration stops after ${step}" stopped "${tree}" "${step}" generate --replace
     # Another generation's leaf in place of the staged one: the staged set no longer holds together.
     cp -- "${scratch}/leaf.first" "${tree}/etc/atr-webui/ws-certs.new/${GEN}.cert"
     check "after ${step} with a broken staged set, state reports the replaced pair" \
-        test "$(bash "${SCRIPT}" state --root "${tree}")" = "pair ${GEN}.cert"
+        state_is "${tree}" "pair ${GEN}.cert"
     check "after ${step} with a broken staged set, the next run exits 0" cert "${tree}" check
-    check "it says it removed the staged set" said 'does not check out; removing it'
+    check "it says it removed the staged set" said 'does not check out; putting back the set it replaced'
     check "the replaced set is back" same "${sdir}/${GEN}.cert" "${scratch}/b.cert"
     check "the back set holds together" set_holds "${sdir}" ""
     check "the older previous set stays" same "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.cert" "${scratch}/a.cert"
@@ -415,14 +429,14 @@ done
 # staged, the next run publishes it.
 tree="${scratch}/first-staging"
 mkdir -p "${tree}/etc/atr-webui"
-stopped "${tree}" staging generate --tls-org A --tls-unit B || true
-check "a first generation stopped while written leaves state absent" test "$(bash "${SCRIPT}" state --root "${tree}")" = absent
+check "a first generation stops while it writes" stopped "${tree}" staging generate --tls-org A --tls-unit B
+check "a first generation stopped while written leaves state absent" state_is "${tree}" absent
 check "the next generation needs the inputs again" fails cert "${tree}" generate
 check "and runs with them" cert "${tree}" generate --tls-org A --tls-unit B
 tree="${scratch}/first-staged"
 mkdir -p "${tree}/etc/atr-webui"
-stopped "${tree}" staged generate --tls-org A --tls-unit B || true
-check "a first generation stopped once staged reports its pair" test "$(bash "${SCRIPT}" state --root "${tree}")" = "pair ${GEN}.cert"
+check "a first generation stops once staged" stopped "${tree}" staged generate --tls-org A --tls-unit B
+check "a first generation stopped once staged reports its pair" state_is "${tree}" "pair ${GEN}.cert"
 check "the next run publishes it" cert "${tree}" check
 check "the published first set holds together" set_holds "$(certs "${tree}")" ""
 check "the published first directory is 0755" mode_is 755 "$(certs "${tree}")"
@@ -432,7 +446,7 @@ mkdir -p "${tree}/etc/atr-webui"
 cert "${tree}" generate --tls-org A --tls-unit B
 cp -- "$(certs "${tree}")/${GEN}.cert" "${scratch}/a.cert"
 cert "${tree}" generate --replace
-check "a restore stopped once staged exits non-zero" fails stopped "${tree}" restore-staged restore
+check "a restore stops once staged" stopped "${tree}" restore-staged restore
 check "no leaf is beside another generation's root" set_holds "$(certs "${tree}")" ""
 check "the next run finishes the restore" cert "${tree}" check
 check "the restored set is in place" same "$(certs "${tree}")/${GEN}.cert" "${scratch}/a.cert"
@@ -440,9 +454,9 @@ check "the restored set is in place" same "$(certs "${tree}")/${GEN}.cert" "${sc
 # --- The empty and partial directories -----------------------------------------------------------------------------
 tree="${scratch}/partial"
 mkdir -p "$(certs "${tree}")"
-check "state reports an empty directory" test "$(bash "${SCRIPT}" state --root "${tree}")" = none
+check "state reports an empty directory" state_is "${tree}" none
 cp -- "${scratch}/key.first" "$(certs "${tree}")/${GEN}.key"
-check "state reports a generated key without its certificate" test "$(bash "${SCRIPT}" state --root "${tree}")" = partial
+check "state reports a generated key without its certificate" state_is "${tree}" partial
 check "generate does not replace files it did not leave complete" fails cert "${tree}" generate --tls-org A --tls-unit B
 check "that refusal says what to move" said 'move them out of the directory'
 
@@ -464,7 +478,7 @@ check "--lock-fd naming a closed descriptor is refused" fails cert "${tree}" che
 for algorithm in ml-dsa-65 ml-dsa-87; do
     upper="${algorithm^^}"
     if ! openssl list -signature-algorithms 2> /dev/null | grep -q -- "${upper}"; then
-        printf 'skip  %s: this openssl does not sign with it\n' "${algorithm}"
+        skip "${algorithm}: this openssl does not sign with it"
         continue
     fi
     tree="${scratch}/${algorithm}"
@@ -507,11 +521,231 @@ check "generate --credentials --replace exits 0" dev generate --replace
 check "the replaced development set is kept beside the directory" test -e "${creds}/ws-certs.previous/${GEN}.cert"
 check "nothing is staged in the credentials directory" absent "${creds}/ws-certs.new"
 
+# --- A command repeated after a stop makes one change ---------------------------------------------------------------
+tree="${scratch}/repeat-generate"
+mkdir -p "${tree}/etc/atr-webui"
+cert "${tree}" generate --tls-org A --tls-unit B
+cp -- "$(certs "${tree}")/${GEN}.cert" "${scratch}/a.cert"
+check "a regeneration stops once staged" stopped "${tree}" staged generate --replace
+cp -- "${tree}/etc/atr-webui/ws-certs.new/${GEN}.cert" "${scratch}/b.cert"
+check "generate --replace again exits 0" cert "${tree}" generate --replace
+check "it says it makes no further change" said 'generate makes no further change in this run'
+check "the stopped set is in use, and no third one" same "$(certs "${tree}")/${GEN}.cert" "${scratch}/b.cert"
+check "the first set is the previous one" same "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.cert" "${scratch}/a.cert"
+
+tree="${scratch}/repeat-restore"
+mkdir -p "${tree}/etc/atr-webui"
+cert "${tree}" generate --tls-org A --tls-unit B
+cp -- "$(certs "${tree}")/${GEN}.cert" "${scratch}/a.cert"
+cert "${tree}" generate --replace
+cp -- "$(certs "${tree}")/${GEN}.cert" "${scratch}/b.cert"
+check "a restore stops once staged" stopped "${tree}" restore-staged restore
+check "restore again exits 0" cert "${tree}" restore
+check "it says it makes no further change" said 'restore makes no further change in this run'
+check "the restored set stays in use" same "$(certs "${tree}")/${GEN}.cert" "${scratch}/a.cert"
+check "the set it replaced is the previous one" same "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.cert" "${scratch}/b.cert"
+
+# --- One explanation of a stopped publication ----------------------------------------------------------------------
+tree="${scratch}/explain"
+mkdir -p "${tree}/etc/atr-webui"
+cert "${tree}" generate --tls-org A --tls-unit B
+cert "${tree}" generate --replace
+check "a regeneration stops after new-key" stopped "${tree}" new-key generate --replace
+cp -- "${tree}/etc/atr-webui/ws-certs.new/${GEN}.cert" "${scratch}/c.cert"
+check "state names the pair the next run publishes" state_is "${tree}" "pair ${GEN}.cert"
+check "and that the publication is pending" pending_is "${tree}" complete
+check "--dry-run agrees, and does not refuse the files in between" cert "${tree}" generate --replace --dry-run
+check "it says the next run finishes the publication" said 'the next run finishes it and generates no other set'
+check "check finishes it" cert "${tree}" check
+check "the stopped set is in use" same "$(certs "${tree}")/${GEN}.cert" "${scratch}/c.cert"
+
+# --- A staged leaf that goes missing, and a stop during an undo ------------------------------------------------------
+tree="${scratch}/missing-leaf"
+mkdir -p "${tree}/etc/atr-webui"
+cert "${tree}" generate --tls-org A --tls-unit B
+cp -- "$(certs "${tree}")/${GEN}.cert" "${scratch}/a.cert"
+cert "${tree}" generate --replace
+cp -- "$(certs "${tree}")/${GEN}.cert" "${scratch}/b.cert"
+check "a regeneration stops once the current set is retired" stopped "${tree}" replaced generate --replace
+rm -- "${tree}/etc/atr-webui/ws-certs.new/${GEN}.cert"
+check "state predicts the retired set back" state_is "${tree}" "pair ${GEN}.cert"
+check "and an undo" pending_is "${tree}" undo
+check "the next run exits 0" cert "${tree}" check
+check "the retired set is in use again" same "$(certs "${tree}")/${GEN}.cert" "${scratch}/b.cert"
+check "it holds together" set_holds "$(certs "${tree}")" ""
+check "the older previous set stays" same "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.cert" "${scratch}/a.cert"
+
+for step in rollback-returned rollback-displaced; do
+    tree="${scratch}/${step}"
+    mkdir -p "${tree}/etc/atr-webui"
+    cert "${tree}" generate --tls-org A --tls-unit B
+    cert "${tree}" generate --replace
+    cp -- "$(certs "${tree}")/${GEN}.cert" "${scratch}/b.cert"
+    check "a regeneration stops after new-key, for ${step}" stopped "${tree}" new-key generate --replace
+    cp -- "${scratch}/leaf.first" "${tree}/etc/atr-webui/ws-certs.new/${GEN}.cert"
+    check "the undo of a broken staged set stops after ${step}" stopped "${tree}" "${step}" check
+    check "after ${step}, no leaf is beside another generation's root" set_holds "$(certs "${tree}")" ""
+    check "after ${step}, the next run exits 0" cert "${tree}" check
+    check "after ${step}, the replaced set is back" same "$(certs "${tree}")/${GEN}.cert" "${scratch}/b.cert"
+    check "after ${step}, it holds together" set_holds "$(certs "${tree}")" ""
+done
+
+tree="${scratch}/first-undo"
+mkdir -p "${tree}/etc/atr-webui"
+check "a first generation stops after new-key" stopped "${tree}" new-key generate --tls-org A --tls-unit B
+cp -- "${scratch}/leaf.first" "${tree}/etc/atr-webui/ws-certs.new/${GEN}.cert"
+check "state predicts no directory once the broken first set is undone" state_is "${tree}" absent
+check "check after the undo finds no certificate directory" fails cert "${tree}" check
+check "the directory the publication created is gone" absent "$(certs "${tree}")"
+check "nothing is staged" absent "${tree}/etc/atr-webui/ws-certs.new"
+
+check "--dry-run runs where /etc/atr-webui does not exist" cert "${scratch}/no-parent" generate --dry-run --tls-org A --tls-unit B
+check "the dry run created nothing" absent "${scratch}/no-parent"
+
+# --- Dates and the time in a root's name -----------------------------------------------------------------------------
+tree="${scratch}/dates"
+mkdir -p "${tree}/etc/atr-webui"
+cert "${tree}" generate --tls-org A --tls-unit B
+cert "${tree}" generate --replace
+cp -- "$(certs "${tree}")/${GEN}.cert" "${scratch}/b.cert"
+cp -- "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.cert" "${scratch}/a.cert"
+stamp_of() { name_of "$1" subject | grep -Eo '[0-9]{8}T[0-9]{6}Z$'; }
+check "two generations within a second carry different times" \
+    test "$(stamp_of "$(certs "${tree}")/${GEN}-ca.pem")" != "$(stamp_of "${tree}/etc/atr-webui/ws-certs.previous/${GEN}-ca.pem")"
+check "restore of a set that is not valid now is refused" \
+    fails env ATR_WEBUI_NOW=$(($(date -u +%s) + 400 * 86400)) bash "${SCRIPT}" restore --root "${tree}"
+check "that refusal left the set in use" same "$(certs "${tree}")/${GEN}.cert" "${scratch}/b.cert"
+check "and the previous one" same "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.cert" "${scratch}/a.cert"
+short_root() {
+    rm "${X}.cert" "${X}.key" "${X}-ca.pem"
+    ROOT_DAYS=10 make_chain "$(dirname "${X}")" 50-x
+    export ATR_WEBUI_NOW=$(($(date -u +%s) + 15 * 86400))
+}
+finding "a root that has expired fails, though the leaf is in its dates" 'the root 50-x-ca.pem expired at' short_root
+unset ATR_WEBUI_NOW
+other_trust() {
+    mkdir -p "${scratch}/trust"
+    cp -- "${X}-ca.pem" "${scratch}/trust/operator-root.pem"
+    openssl rehash "${scratch}/trust" 2> /dev/null
+    export SSL_CERT_DIR="${scratch}/trust"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /dev/null -subj /CN=Unrelated -days 3 \
+        -addext basicConstraints=critical,CA:TRUE -out "${X}-ca.pem" 2> /dev/null
+}
+finding "a -ca.pem that is not the chain's root fails while the default store holds that root" \
+    'the chain does not verify under' other_trust
+unset SSL_CERT_DIR
+
+# --- Every stored file, links, and names a shell reads -----------------------------------------------------------
+unselected_open_key() {
+    make_chain "$(dirname "${X}")" 10-y
+    chmod 0644 "$(dirname "${X}")/10-y.key"
+}
+finding "a key of a pair that is not selected, readable by others, fails" '10-y.key is 644' unselected_open_key
+linked_key() {
+    mv -- "${X}.key" "${X}.key.real"
+    ln -s 50-x.key.real "${X}.key"
+}
+finding "a key that is a symbolic link is not read" '50-x.key is missing or not a regular file' linked_key
+odd_tmp="${scratch}/tmp dir's"
+mkdir -p "${odd_tmp}"
+check_in_odd_tmp() { env TMPDIR="${odd_tmp}" bash "${SCRIPT}" check --root "${root}" > "${scratch}/out" 2>&1; }
+check "check runs under a temporary directory whose name holds a space and an apostrophe" check_in_odd_tmp
+check "and leaves that directory empty" test -z "$(ls -A "${odd_tmp}")"
+spaced="${scratch}/dev creds"
+mkdir -m 0700 "${spaced}"
+bash "${SCRIPT}" generate --credentials "${spaced}" --tls-org Dev --tls-unit DEV --tls-host atr-dev.localhost > /dev/null
+bash "${SCRIPT}" check --credentials "${spaced}" > "${scratch}/out" 2>&1 || true
+check "the printed command quotes the root's path for the shell" \
+    said_exactly "-CAfile $(printf '%q' "${spaced}/tls_${GEN}-ca.pem") -tls1_3 -brief"
+
+# --- The root's key stays in its subshell ----------------------------------------------------------------------------
+# openssl is replaced by an exported function. genpkey without -out prints a marker where the root's key would be;
+# req and x509 record their environment, and whether the marker reached them through the descriptor of -key or
+# -CAkey. The marker is not a key, so a trace shows where a key would go without tracing one.
+stand_in="${scratch}/stand-in"
+mkdir -p "${stand_in}"
+printf 'ATR-TEST-MARKER-%s-NOT-A-KEY\n' "$$" > "${stand_in}/marker"
+openssl_stand_in() {
+    local previous="" argument key_file="" out_file=""
+    for argument in "$@"; do
+        case "${previous}" in
+            -key | -CAkey) key_file="${argument}" ;;
+            -out) out_file="${argument}" ;;
+        esac
+        previous="${argument}"
+    done
+    if [[ "$1" == req && " $* " == *" -help "* ]]; then
+        printf ' -not_before\n'
+        return 0
+    fi
+    if [[ "$1" == genpkey && -z "${out_file}" ]]; then
+        cat -- "${STAND_IN}/marker"
+        return 0
+    fi
+    if [[ "${key_file}" == /dev/fd/* ]]; then
+        env > "${STAND_IN}/environment-$1"
+        if [[ "$(cat -- "${key_file}")" == "$(cat -- "${STAND_IN}/marker")" ]]; then
+            : > "${STAND_IN}/received-$1"
+        fi
+        if [[ "${STAND_IN_FAIL:-}" == "$1" ]]; then
+            printf 'stand-in: %s failed\n' "$1" >&2
+            return 1
+        fi
+    fi
+    if [[ -n "${out_file}" ]]; then
+        printf 'not a certificate\n' > "${out_file}"
+    elif [[ "$1" == req ]]; then
+        printf 'not a request\n'
+    fi
+}
+# with_stand_in <command...>: the command with openssl replaced; its output goes to ${stand_in}/out.
+with_stand_in() (
+    rm -f -- "${stand_in}"/environment-* "${stand_in}"/received-*
+    # The script calls it, as openssl, through the exported function.
+    # shellcheck disable=SC2317
+    openssl() { openssl_stand_in "$@"; }
+    export -f openssl openssl_stand_in
+    export STAND_IN="${stand_in}"
+    "$@" > "${stand_in}/out" 2>&1
+)
+escaped() {
+    local file
+    for file in "${stand_in}/out" "${stand_in}"/environment-*; do
+        if [[ -e "${file}" ]] && grep -qF -- "$(cat -- "${stand_in}/marker")" "${file}"; then
+            return 0
+        fi
+    done
+    return 1
+}
+tree="${scratch}/stand-in-tree"
+mkdir -p "${tree}/etc/atr-webui"
+generation=(generate --root "${tree}" --tls-org A --tls-unit B)
+with_stand_in bash -x "${SCRIPT}" "${generation[@]}" || true
+check "the stand-in received the marker as the root's key, for the root and the leaf" \
+    test -e "${stand_in}/received-req" -a -e "${stand_in}/received-x509"
+check "a trace of the script (bash -x) does not hold the root's key" fails escaped
+with_stand_in bash -a "${SCRIPT}" "${generation[@]}" || true
+check "automatic export (bash -a) does not put the root's key in openssl's environment" fails escaped
+with_stand_in env ca_signing_key_pem=inherited bash "${SCRIPT}" "${generation[@]}" || true
+check "an exported variable of the key's name does not carry the key to openssl" fails escaped
+check "nor does the inherited variable reach openssl" fails grep -q '^ca_signing_key_pem=' "${stand_in}/environment-req"
+for step in req x509; do
+    check "a ${step} that fails stops the generation" fails with_stand_in env STAND_IN_FAIL="${step}" bash "${SCRIPT}" "${generation[@]}"
+    check "that failure names the certificate" grep -q "could not issue the $(if [[ "${step}" == req ]]; then printf root; else printf leaf; fi)" "${stand_in}/out"
+    check "that failure's output does not hold the root's key" fails escaped
+    check "that failure left nothing staged" absent "${tree}/etc/atr-webui/ws-certs.new"
+done
+check "the stand-in runs left no certificate directory" absent "$(certs "${tree}")"
+
 check "an unknown command is refused" fails bash "${SCRIPT}" sign --root "${root}"
 check "a --tls- option outside generate is refused" fails bash "${SCRIPT}" check --root "${root}" --tls-org A
 
 if ((failures > 0)); then
-    printf '%d check(s) failed\n' "${failures}" >&2
+    printf '%d check(s) failed, %d skipped\n' "${failures}" "${skipped}" >&2
     exit 1
 fi
-printf 'all checks passed\n'
+if ((skipped > 0)); then
+    printf 'all checks passed, %d skipped\n' "${skipped}"
+else
+    printf 'all checks passed\n'
+fi

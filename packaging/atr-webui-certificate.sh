@@ -10,38 +10,47 @@
 #
 #   generate  writes the generated set: 0-self-signed.cert (the leaf), 0-self-signed.key (its key) and
 #             0-self-signed-ca.pem (the root that issued it), both certificates valid for the same 397 days. The
-#             root's key is drawn into a shell variable, reaches openssl through a pipe, and is gone when the script
-#             ends: it is never in a file or a command line, so nothing signs under that root afterwards and a new
-#             leaf always comes with a new root. Refused while 0-self-signed.cert exists unless --replace is given.
-#             No other name is touched: every other name in the directory is the operator's.
-#   restore   puts the previous generated set back, and keeps the one it replaces as the previous.
-#   check     checks the files of the pair the service selects: the PEM form, the key against the leaf, the dates,
-#             the algorithm and the usages, each certificate of the .cert issued by the next, and the chain under
-#             the pair's -ca.pem where there is one. It prints what a client sees and the openssl s_client line that
-#             verifies a connection. The checks that depend on the service's configuration (AllowedHosts,
-#             Session:Host) are the backend's at start.
-#   state     prints what the directory holds once a stopped run is finished or undone, for install.sh: absent,
-#             pair <file>, none, or partial (files of the generated set without its .cert). Changes nothing.
+#             root's key exists in one subshell, which turns off tracing, automatic export and core dumps, and hands
+#             the key to openssl through pipes. The key reaches no file, command line, environment of a command, or
+#             output of the script. Once the subshell ends nothing signs under that root, so a new leaf always comes
+#             with a new root. Refused while 0-self-signed.cert exists unless --replace is given. No other name is
+#             touched: every other name in the directory is the operator's.
+#   restore   puts the previous generated set back, and keeps the one it replaces as the previous. Refused when the
+#             previous set does not check out or is not valid now, before the current set is touched.
+#   check     checks the files of every stored pair (a key's mode and owner, certificates alone in the public files),
+#             and the selected pair in full: the key against the leaf, the dates of the leaf, its intermediates and
+#             its root, the algorithm and the usages, each certificate of the .cert issued by the next, and the chain
+#             under the pair's -ca.pem as the one trust anchor where there is one. It prints what a client sees and an
+#             openssl s_client line that verifies a connection. The checks that depend on the service's
+#             configuration (AllowedHosts, Session:Host) are the backend's at start.
+#   state     prints what the directory holds once a stopped publication is finished or undone: absent, pair <file>,
+#             none, or partial (files of the generated set without its .cert); and on a second line, when one is
+#             stopped, what the next run does with it: pending complete, pending undo or pending discard. Changes
+#             nothing, and fails where the next run would.
 #
 # The service selects the .cert whose complete file name is last in byte order, with the .key of the same base name,
-# as cockpit-tls does. A file counts when it is a regular file named <base>.cert, <base>.key or <base>-ca.pem, the
-# base matching [A-Za-z0-9][A-Za-z0-9._-]{0,63}; check reports every other entry. atr-webui.service loads the
-# directory with LoadCredential=, which copies the files when the service starts: a changed file reaches the service
-# at its next restart.
+# as cockpit-tls does. A file counts when it is a regular file, not a link, named <base>.cert, <base>.key or
+# <base>-ca.pem, the base matching [A-Za-z0-9][A-Za-z0-9._-]{0,63}; check reports every other entry.
+# atr-webui.service loads the directory with LoadCredential=, which copies the files when the service starts: a
+# changed file reaches the service at its next restart.
 #
-# Publication. The .cert selects a pair, so the generated set is published certificate last, and a run that stops
-# leaves the old set complete, no 0-self-signed.cert at all (a start then finds no generated pair and stops), or the
-# new set complete; never a leaf beside another generation's root:
+# Publication. The .cert selects a pair, so a set is published certificate last, and a run that stops leaves the old
+# set complete, no 0-self-signed.cert at all (a start then finds no generated pair and stops), or the new set
+# complete; never a leaf beside another generation's root. The steps, each named in ws-certs.new/phase before it
+# begins:
 #
-#   1. the new set is written into ws-certs.new (0700, beside the directory, which the unit does not load) and
-#      checked as a whole;
-#   2. the current generated set moves into ws-certs.new/replaced, its .cert first;
-#   3. the new key and the new root move into ws-certs.d, then the new .cert;
-#   4. ws-certs.new/replaced becomes ws-certs.previous, which restore returns to.
+#   staged      the new set is in ws-certs.new (0700, beside the directory, which the unit does not load), checked as
+#               a whole: modes, the key of the leaf, the leaf issued by the root, the names asked for. A set without
+#               this phase was not checked, and the next run drops it;
+#   retiring    the current generated set moves into ws-certs.new/replaced, its .cert first;
+#   publishing  the new key and the new root move into ws-certs.d, then the new .cert;
+#   committing  ws-certs.new/replaced becomes ws-certs.previous, which restore returns to, and ws-certs.new goes.
 #
-# The next run of any command finishes a staged set that still checks out, and otherwise puts the replaced set back
-# and removes the staged one: it does not draw a second generation over a stopped one. The replaced set stays in
-# ws-certs.new until step 4, so an undo tells it from an older previous set.
+# The phase says which generation each file belongs to, so the next run of any command finishes a pending set that
+# checks out, and otherwise puts the replaced set back and drops the pending one; a state it cannot explain stays as
+# it is, with the reason. A generate or a restore that finishes or undoes a stopped publication stops there:
+# running it again starts a new one. The time in a new root's name differs from the current and the previous root's,
+# since a generation in the same second as either waits for the next.
 #
 # Options:
 #
@@ -53,8 +62,8 @@
 #                       itself: /run/lock/atr-webui-install.lock, or the directory of --root or --credentials
 #   generate only:
 #   --replace           replace an existing generated set
-#   --tls-org ORG       the organisation in both subjects; letters, digits, space . _ -, starting with a letter or
-#                       a digit. A first generation needs it; a regeneration keeps the root's
+#   --tls-org ORG       the organisation in both subjects: letters, digits, space . _ -, starting with a letter or
+#                       a digit and not ending in a space. A first generation needs it; a regeneration keeps the root's
 #   --tls-unit UNIT     the organisational unit, in the same form and with the same rule
 #   --tls-node LABEL    what the root vouches for, in its common name: [a-z0-9][a-z0-9.-]*; default the host's short
 #                       name in lower case, or the root's on a regeneration
@@ -65,17 +74,19 @@
 #   --tls-no-ip         no IP address
 #   --tls-algorithm A   ecdsa-p384 (default, with SHA-384), ml-dsa-65 or ml-dsa-87, for the root and the leaf alike;
 #                       a regeneration keeps the leaf's
-#   --dry-run           check the inputs and print what would be generated; change nothing
+#   --dry-run           check the inputs and print what would be generated; change nothing, take no lock
 #
-# Test hooks, read only with --root or --credentials: ATR_WEBUI_CERT_STOP_AFTER=<step> exits where a run could be
-# stopped (staging, staged, replaced-cert, replaced, new-key, new-root, published, previous-removed, restore-staged),
-# and ATR_WEBUI_NOW (Unix seconds) is the time check compares the dates with.
+# Test hooks, read only with --root or --credentials: ATR_WEBUI_CERT_STOP_AFTER=<step> exits with status 97 where a
+# run could be stopped (staging, staged, replaced-cert, replaced, new-key, new-root, published, previous-removed,
+# restore-staged, rollback-returned, rollback-displaced), and ATR_WEBUI_NOW (Unix seconds) is the time check and
+# restore compare the dates with.
 set -euo pipefail
 umask 077
 export LC_ALL=C
 
-readonly GEN=0-self-signed
+readonly GENERATED_BASE=0-self-signed
 readonly LIFETIME_DAYS=397 WARN_DAYS=30 PORT=28626 DEV_PORT=38610
+readonly SUFFIXES=(.cert .key -ca.pem)
 readonly BASE_FORM='[A-Za-z0-9][A-Za-z0-9._-]{0,63}'
 readonly ORG_FORM='^[A-Za-z0-9]([A-Za-z0-9 ._-]*[A-Za-z0-9._-])?$'
 readonly NODE_FORM='^[a-z0-9][a-z0-9.-]*$'
@@ -136,8 +147,11 @@ while (($# > 0)); do
         *) die "unknown argument $1; ${usage}" ;;
     esac
 done
-if [[ "${command}" != generate ]] && [[ "${replace}${dry_run}${hosts_given}${ips_given}" != nononono \
-    || -n "${org}${unit}${node}${algorithm}" ]]; then
+generation_options_given() {
+    [[ "${replace}" == yes || "${dry_run}" == yes || "${hosts_given}" == yes || "${ips_given}" == yes ]] \
+        || [[ -n "${org}${unit}${node}${algorithm}" ]]
+}
+if [[ "${command}" != generate ]] && generation_options_given; then
     die "the --tls- options, --replace and --dry-run belong to generate"
 fi
 [[ -z "${root}" || -z "${credentials}" ]] || die "--root and --credentials exclude each other"
@@ -146,14 +160,17 @@ if [[ -n "${credentials}" ]]; then
     [[ "${credentials}" == /* && -d "${credentials}" ]] || die "--credentials needs an existing absolute directory"
 fi
 
-# The certificate directory, the two directories beside it, and the prefix its files carry. A development credentials
+# The certificate directory, the directories beside it, and the prefix its files carry. A development credentials
 # directory holds what systemd would pass: the files with the prefix tls_, beside api-keys and session-key.
 if [[ -n "${credentials}" ]]; then
-    readonly CERTS="${credentials}" PREFIX=tls_ PARENT="${credentials}"
+    readonly CERT_DIR="${credentials}" PREFIX=tls_ PARENT="${credentials}"
 else
-    readonly CERTS="${root}/etc/atr-webui/ws-certs.d" PREFIX="" PARENT="${root}/etc/atr-webui"
+    readonly CERT_DIR="${root}/etc/atr-webui/ws-certs.d" PREFIX="" PARENT="${root}/etc/atr-webui"
 fi
-readonly NEW="${PARENT}/ws-certs.new" PREV="${PARENT}/ws-certs.previous"
+readonly STAGING_DIR="${PARENT}/ws-certs.new" PREVIOUS_DIR="${PARENT}/ws-certs.previous"
+readonly DISPLACED_DIR="${STAGING_DIR}/replaced" PHASE_FILE="${STAGING_DIR}/phase"
+# Written before a publication creates the certificate directory, so that an undo removes the directory it created.
+readonly CREATED_MARK="${STAGING_DIR}/created-certificate-directory"
 readonly SCRATCH="${root}${credentials}"
 
 # The account that owns what the script writes: root on the host, the caller on a scratch or development tree.
@@ -163,15 +180,30 @@ if ((EUID == 0)) && [[ -z "${credentials}" ]]; then
 fi
 readonly owned_by_root
 
-for tool in openssl flock od date stat awk mktemp uname; do
+for tool in openssl flock od date stat awk mktemp uname sleep; do
     command -v "${tool}" > /dev/null || die "${tool} not found; nothing was changed"
 done
 
+# What an exit removes: a set being written, which a failure must not leave behind, and the temporary files.
+discard_on_failure="" work_dir="" issue_log=""
+cleanup() {
+    local path
+    for path in "${discard_on_failure}" "${work_dir}" "${issue_log}"; do
+        if [[ -n "${path}" ]]; then
+            rm -rf -- "${path}"
+        fi
+    done
+}
+trap cleanup EXIT
+
 # stop_after <step>: a scratch run exits here when ATR_WEBUI_CERT_STOP_AFTER names the step, as a run stopped there
-# would; tests/packaging/certificate.sh shows what the next run makes of it. A run on the host does not read it.
+# would, leaving the publication as it is; tests/packaging/certificate.sh shows what the next run makes of it.
+# A run on the host does not read the variable.
 stop_after() {
     if [[ -n "${SCRATCH}" && "${ATR_WEBUI_CERT_STOP_AFTER:-}" == "$1" ]]; then
         printf 'atr-webui-certificate.sh: stopped after %s, as the test asked\n' "$1" >&2
+        discard_on_failure=""
+        cleanup
         trap - EXIT
         exit 97
     fi
@@ -219,6 +251,17 @@ make_private_dir() {
     set_mode 00700 "$1"
 }
 
+move() { mv -T -- "$1" "$2"; }
+
+# eligible <path>: a regular file that is not a link, as systemd passes one. A file that is not eligible is not
+# opened.
+eligible() { [[ -f "$1" && ! -L "$1" ]]; }
+
+live_generated_path() { printf '%s/%s%s%s\n' "${CERT_DIR}" "${PREFIX}" "${GENERATED_BASE}" "$1"; }
+staged_path() { printf '%s/%s%s\n' "${STAGING_DIR}" "${GENERATED_BASE}" "$1"; }
+displaced_path() { printf '%s/%s%s\n' "${DISPLACED_DIR}" "${GENERATED_BASE}" "$1"; }
+previous_path() { printf '%s/%s%s\n' "${PREVIOUS_DIR}" "${GENERATED_BASE}" "$1"; }
+
 # pem_labels <file>: prints the label of each PEM block, one per line, and fails when the file holds anything else
 # than blocks and blank lines, or a block that does not close. Lines inside a block are base64.
 pem_labels() {
@@ -232,6 +275,15 @@ pem_labels() {
         { bad = 1; exit }
         END { if (bad || inside) exit 1 }
     ' "$1"
+}
+
+# labels_are <file> <label...>: the file is PEM and holds exactly these blocks, in this order. The parser's status is
+# read before its output, which can be complete before a later line fails.
+labels_are() {
+    local file="$1" labels
+    shift
+    labels="$(pem_labels "${file}" 2> /dev/null)" || return 1
+    [[ "${labels}" == "$(printf '%s\n' "$@")" ]]
 }
 
 # split_certs <file> <directory>: writes each CERTIFICATE block to <directory>/<n>.pem from 0 and prints the count.
@@ -249,19 +301,28 @@ public_key_of_cert() { openssl x509 -in "$1" -noout -pubkey 2> /dev/null; }
 public_key_of_key() { openssl pkey -in "$1" -pubout 2> /dev/null; }
 fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256 | sed 's/^[^=]*=//'; }
 subject_of() { openssl x509 -in "$1" -noout -subject -nameopt RFC2253 | sed 's/^subject=//'; }
-# shown_subject <file> subject|issuer: the name as people read it, O first: O=DagNodes, OU=PROD, CN=atr.localhost.
+# shown_name <file> subject|issuer: the name as people read it, O first: O=DagNodes, OU=PROD, CN=atr.localhost.
 shown_name() { openssl x509 -in "$1" -noout "-$2" -nameopt RFC2253,sep_comma_plus_space,-dn_rev | sed 's/^[a-z]*=//'; }
-date_of() { date -u -d "$(openssl x509 -in "$1" -noout "-$2" | sed 's/^[^=]*=//')" +%s; }
+utc() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
-# san <file> DNS|IP: the leaf's DNS names or IP addresses, one per line, the addresses in canonical form.
-san() {
-    local entry
+# date_of <file> startdate|enddate: the date in Unix seconds; fails when openssl cannot read the file.
+date_of() {
+    local text
+    text="$(openssl x509 -in "$1" -noout "-$2" 2> /dev/null)" || return 1
+    date -u -d "${text#*=}" +%s
+}
+
+# read_subject_alt_names <file> DNS|IP: the leaf's DNS names or IP addresses, one per line, the addresses in canonical
+# form. Fails when openssl cannot read the file or an address cannot be read back.
+read_subject_alt_names() {
+    local text entry
+    text="$(openssl x509 -in "$1" -noout -ext subjectAltName 2> /dev/null)" || return 1
     while IFS= read -r entry; do
         case "$2:${entry}" in
             DNS:DNS:*) printf '%s\n' "${entry#DNS:}" ;;
-            IP:"IP Address:"*) canonical_ip "${entry#IP Address:}" ;;
+            IP:"IP Address:"*) canonical_ip "${entry#IP Address:}" || return 1 ;;
         esac
-    done < <(openssl x509 -in "$1" -noout -ext subjectAltName 2> /dev/null | tail -n +2 | tr ',' '\n' | sed 's/^ *//')
+    done < <(tail -n +2 <<< "${text}" | tr ',' '\n' | sed 's/^ *//')
 }
 
 # canonical_ip <address>: the address in one form, so that a repeated address is recognised: IPv4 in dotted decimal
@@ -280,6 +341,10 @@ canonical_ip() {
         return 0
     fi
     [[ "${text}" == *:* && "${text}" =~ ^[0-9A-Fa-f:.]+$ && "${text}" != *:::* ]] || return 1
+    # A colon at either end belongs to a ::; read would split a lone one off as an empty group and drop it.
+    if [[ ("${text}" == :* && "${text}" != ::*) || ("${text}" == *: && "${text}" != *::) ]]; then
+        return 1
+    fi
     # An IPv4 tail (::ffff:192.0.2.1) becomes the two groups it stands for.
     if [[ "${text}" =~ ^(.*:)([0-9]{1,3}(\.[0-9]{1,3}){3})$ ]]; then
         local head="${BASH_REMATCH[1]}" v4
@@ -352,205 +417,341 @@ algorithm_of() {
     fi
 }
 
-counts() { [[ "$1" =~ ^${BASE_FORM}(\.cert|\.key|-ca\.pem)$ ]]; }
+is_certificate_filename() { [[ "$1" =~ ^${BASE_FORM}(\.cert|\.key|-ca\.pem)$ ]]; }
 
-# select_pair: SELECTED is the base name of the .cert that is last in byte order among the files that count, or empty.
+# select_pair: selected_base is the base name of the .cert that is last in byte order among the files that count,
+# or empty. The comparison is on complete file names, so a.cert sorts after a-b.cert.
 select_pair() {
     local path name
-    SELECTED=""
-    [[ -d "${CERTS}" ]] || return 1
-    for path in "${CERTS}/${PREFIX}"*.cert; do
+    selected_base=""
+    [[ -d "${CERT_DIR}" ]] || return 1
+    for path in "${CERT_DIR}/${PREFIX}"*.cert; do
         name="${path##*/}"
         name="${name#"${PREFIX}"}"
-        if [[ -f "${path}" && ! -L "${path}" ]] && counts "${name}"; then
-            SELECTED="${name%.cert}"
+        if eligible "${path}" && is_certificate_filename "${name}"; then
+            selected_base="${name%.cert}"
         fi
     done
-    [[ -n "${SELECTED}" ]]
+    [[ -n "${selected_base}" ]]
 }
 
-gen() { printf '%s/%s%s%s\n' "${CERTS}" "${PREFIX}" "${GEN}" "$1"; }
-
-# set_checks_out <cert> <key> <root>: the three files are one set: certificates and one key in PEM, the key of the
-# leaf, the leaf issued by the root for a TLS server, the root signed by its own key. Dates are check's.
-set_checks_out() {
-    [[ "$(pem_labels "$1" 2> /dev/null)" == CERTIFICATE ]] || return 1
-    [[ "$(pem_labels "$3" 2> /dev/null)" == CERTIFICATE ]] || return 1
-    [[ "$(pem_labels "$2" 2> /dev/null)" == "PRIVATE KEY" ]] || return 1
-    local leaf_key
-    leaf_key="$(public_key_of_cert "$1")" || return 1
-    [[ -n "${leaf_key}" && "$(public_key_of_key "$2")" == "${leaf_key}" ]] || return 1
-    openssl verify -x509_strict -check_ss_sig -purpose sslserver -no_check_time -CAfile "$3" "$1" > /dev/null 2>&1
+# verify_generated_set_integrity <cert> <key> <root>: the three files are one set of the form this script writes:
+# one certificate in each public file, one key, the key of the leaf, the leaf issued by that root and by no other
+# for a TLS server, the root signed by its own key. Dates are not looked at: whether the set serves now is apart.
+verify_generated_set_integrity() {
+    local public
+    eligible "$1" && eligible "$2" && eligible "$3" || return 1
+    labels_are "$1" CERTIFICATE && labels_are "$3" CERTIFICATE && labels_are "$2" "PRIVATE KEY" || return 1
+    public="$(public_key_of_cert "$1")" && [[ -n "${public}" ]] || return 1
+    [[ "$(public_key_of_key "$2")" == "${public}" ]] || return 1
+    openssl verify -x509_strict -check_ss_sig -purpose sslserver -no_check_time -trusted "$3" "$1" > /dev/null 2>&1
 }
 
-# staged_checks_out: the staged set checks out, its key and root taken from the certificate directory where step 3
-# already moved them there.
-staged_checks_out() {
-    local key="${NEW}/${GEN}.key" ca="${NEW}/${GEN}-ca.pem"
-    [[ -e "${key}" ]] || key="$(gen .key)"
-    [[ -e "${ca}" ]] || ca="$(gen -ca.pem)"
-    [[ -f "${key}" && -f "${ca}" ]] && set_checks_out "${NEW}/${GEN}.cert" "${key}" "${ca}"
-}
-
-move() { mv -T -- "$1" "$2"; }
-
-# retire: step 2. The generated set in the certificate directory moves into ws-certs.new/replaced, its .cert first.
-retire() {
-    local suffix
-    for suffix in .cert .key -ca.pem; do
-        if [[ -e "$(gen "${suffix}")" ]]; then
-            [[ -d "${NEW}/replaced" ]] || make_private_dir "${NEW}/replaced"
-            move "$(gen "${suffix}")" "${NEW}/replaced/${GEN}${suffix}"
-            if [[ "${suffix}" == .cert ]]; then
-                stop_after replaced-cert
-            fi
-        fi
+# valid_at <time> <certificate...>: each certificate is valid at the time.
+valid_at() {
+    local t="$1" file start end
+    shift
+    for file in "$@"; do
+        start="$(date_of "${file}" startdate)" && end="$(date_of "${file}" enddate)" || return 1
+        ((start <= t && t <= end)) || return 1
     done
-    stop_after replaced
 }
 
-# finish: steps 2 to 4 for the set in ws-certs.new, from wherever a run stopped. A first set becomes the whole
-# certificate directory in one rename.
-finish() {
-    if [[ ! -d "${CERTS}" ]]; then
-        set_mode 00755 "${NEW}"
-        move "${NEW}" "${CERTS}"
-        stop_after published
+read_phase() {
+    if [[ -f "${PHASE_FILE}" ]]; then
+        cat -- "${PHASE_FILE}"
+    fi
+}
+
+# write_phase <directory> <phase>: through a rename, so a stop leaves the phase before or the phase after.
+write_phase() {
+    printf '%s\n' "$2" > "$1/.phase.new"
+    set_mode 0600 "$1/.phase.new"
+    move "$1/.phase.new" "$1/phase"
+}
+
+# pending_path <suffix>: a file of the set being published: in ws-certs.new until the publishing phase moves it into
+# the certificate directory.
+pending_path() {
+    local staged phase
+    staged="$(staged_path "$1")" phase="$(read_phase)"
+    if [[ ! -e "${staged}" ]] && [[ "${phase}" == publishing || "${phase}" == committing ]]; then
+        live_generated_path "$1"
+    else
+        printf '%s\n' "${staged}"
+    fi
+}
+
+verify_pending_generation() {
+    verify_generated_set_integrity "$(pending_path .cert)" "$(pending_path .key)" "$(pending_path -ca.pem)"
+}
+
+# classify_publication: what a stopped publication left, and what the next run does with it. PUBLICATION is idle (no
+# publication), discard (a set that was never checked, nothing replaced yet), complete (a pending set that checks out),
+# commit (only ws-certs.previous is left to set), undo (a pending set that does not check out) or ambiguous, with
+# PUBLICATION_REASON. recover, state and generate --dry-run all read it, so they agree.
+classify_publication() {
+    PUBLICATION=idle PUBLICATION_REASON=""
+    if [[ ! -e "${STAGING_DIR}" && ! -L "${STAGING_DIR}" ]]; then
         return 0
     fi
-    # Step 3 has not begun while the staged key and root are both in ws-certs.new; after that, the generated files
-    # in the certificate directory are the new set's and stay.
-    if [[ -e "${NEW}/${GEN}.key" && -e "${NEW}/${GEN}-ca.pem" ]]; then
-        retire
+    if [[ ! -d "${STAGING_DIR}" || -L "${STAGING_DIR}" ]]; then
+        PUBLICATION=ambiguous PUBLICATION_REASON="${STAGING_DIR} is not a directory"
+        return 0
     fi
-    if [[ -e "${NEW}/${GEN}.key" ]]; then
-        move "${NEW}/${GEN}.key" "$(gen .key)"
-        stop_after new-key
-    fi
-    if [[ -e "${NEW}/${GEN}-ca.pem" ]]; then
-        move "${NEW}/${GEN}-ca.pem" "$(gen -ca.pem)"
-        stop_after new-root
-    fi
-    move "${NEW}/${GEN}.cert" "$(gen .cert)"
-    stop_after published
-    keep_replaced
+    local phase
+    phase="$(read_phase)"
+    case "${phase}" in
+        "")
+            if [[ -e "${DISPLACED_DIR}" ]]; then
+                PUBLICATION=ambiguous PUBLICATION_REASON="${DISPLACED_DIR} exists, but ${PHASE_FILE} does not"
+            else
+                PUBLICATION=discard
+            fi
+            ;;
+        staged)
+            if [[ -e "${DISPLACED_DIR}" ]]; then
+                PUBLICATION=ambiguous PUBLICATION_REASON="${DISPLACED_DIR} exists before the retiring phase"
+            elif verify_pending_generation; then
+                PUBLICATION=complete
+            else
+                PUBLICATION=discard
+            fi
+            ;;
+        retiring | publishing)
+            if verify_pending_generation; then
+                PUBLICATION=complete
+            else
+                PUBLICATION=undo
+            fi
+            ;;
+        committing) PUBLICATION=commit ;;
+        *) PUBLICATION=ambiguous PUBLICATION_REASON="${PHASE_FILE} names the phase ${phase}" ;;
+    esac
 }
 
-# keep_replaced: step 4. The replaced set becomes the previous one, which ends the publication.
-keep_replaced() {
-    if [[ -d "${NEW}/replaced" ]]; then
-        rm -rf -- "${PREV}"
-        stop_after previous-removed
-        move "${NEW}/replaced" "${PREV}"
+# publish_pending_set: the phases from wherever a run stopped, for the set in ws-certs.new.
+publish_pending_set() {
+    local suffix phase
+    phase="$(read_phase)"
+    if [[ "${phase}" == staged ]]; then
+        write_phase "${STAGING_DIR}" retiring
+        phase=retiring
     fi
-    rmdir -- "${NEW}"
-}
-
-# undo: a staged set that does not check out leaves, and the replaced set comes back. The staged files step 3 moved
-# out go back into ws-certs.new first, so a stop in between finds the same state and undoes it again.
-undo() {
-    local suffix
-    for suffix in .key -ca.pem; do
-        if [[ ! -e "${NEW}/${GEN}${suffix}" && -e "$(gen "${suffix}")" ]]; then
-            move "$(gen "${suffix}")" "${NEW}/${GEN}${suffix}"
+    if [[ "${phase}" == retiring ]]; then
+        # Every generated file in the certificate directory is the replaced set's in this phase.
+        for suffix in "${SUFFIXES[@]}"; do
+            if [[ -e "$(live_generated_path "${suffix}")" ]]; then
+                [[ -d "${DISPLACED_DIR}" ]] || make_private_dir "${DISPLACED_DIR}"
+                move "$(live_generated_path "${suffix}")" "$(displaced_path "${suffix}")"
+                if [[ "${suffix}" == .cert ]]; then
+                    stop_after replaced-cert
+                fi
+            fi
+        done
+        stop_after replaced
+        write_phase "${STAGING_DIR}" publishing
+        phase=publishing
+    fi
+    if [[ "${phase}" == publishing ]]; then
+        if [[ ! -d "${CERT_DIR}" ]]; then
+            : > "${CREATED_MARK}"
+            mkdir -m 0755 -- "${CERT_DIR}"
+            set_mode 00755 "${CERT_DIR}"
         fi
-    done
-    if [[ -d "${NEW}/replaced" ]]; then
         for suffix in .key -ca.pem .cert; do
-            if [[ -e "${NEW}/replaced/${GEN}${suffix}" ]]; then
-                move "${NEW}/replaced/${GEN}${suffix}" "$(gen "${suffix}")"
+            if [[ -e "$(staged_path "${suffix}")" ]]; then
+                move "$(staged_path "${suffix}")" "$(live_generated_path "${suffix}")"
+                case "${suffix}" in
+                    .key) stop_after new-key ;;
+                    -ca.pem) stop_after new-root ;;
+                    .cert) stop_after published ;;
+                esac
+            fi
+        done
+        write_phase "${STAGING_DIR}" committing
+    fi
+    if [[ -d "${DISPLACED_DIR}" ]]; then
+        rm -rf -- "${PREVIOUS_DIR}"
+        stop_after previous-removed
+        move "${DISPLACED_DIR}" "${PREVIOUS_DIR}"
+    fi
+    rm -rf -- "${STAGING_DIR}"
+}
+
+# rollback_publication: the pending set leaves and the replaced set comes back. In the publishing phase the generated
+# files in the certificate directory are the pending set's, and go back into ws-certs.new first; the phase then says
+# retiring again, in which every generated file there is the replaced set's. A stop at any point finds a phase that
+# tells the files apart.
+rollback_publication() {
+    local suffix
+    if [[ "$(read_phase)" == publishing ]]; then
+        for suffix in "${SUFFIXES[@]}"; do
+            if [[ -e "$(live_generated_path "${suffix}")" && ! -e "$(staged_path "${suffix}")" ]]; then
+                move "$(live_generated_path "${suffix}")" "$(staged_path "${suffix}")"
+            fi
+        done
+        write_phase "${STAGING_DIR}" retiring
+        stop_after rollback-returned
+    fi
+    if [[ -d "${DISPLACED_DIR}" ]]; then
+        for suffix in .key -ca.pem .cert; do
+            if [[ -e "$(displaced_path "${suffix}")" ]]; then
+                move "$(displaced_path "${suffix}")" "$(live_generated_path "${suffix}")"
+                stop_after rollback-displaced
             fi
         done
     fi
-    rm -rf -- "${NEW}"
-}
-
-# recover: finishes or undoes what a stopped run left in ws-certs.new.
-recover() {
-    [[ -d "${NEW}" ]] || return 0
-    if [[ -e "${NEW}/${GEN}.cert" ]]; then
-        if staged_checks_out; then
-            say "an earlier run stopped before it published the set it generated; publishing it now"
-            finish
-        else
-            say "an earlier run staged a set that does not check out; removing it and keeping the set it replaced"
-            undo
-        fi
-    elif [[ -e "${NEW}/${GEN}.key" || -e "${NEW}/${GEN}-ca.pem" ]]; then
-        say "an earlier run stopped while it wrote a set; removing that set"
-        rm -rf -- "${NEW}"
-    else
-        keep_replaced
+    if [[ -e "${CREATED_MARK}" ]]; then
+        rmdir -- "${CERT_DIR}" 2> /dev/null || true
     fi
+    rm -rf -- "${STAGING_DIR}"
 }
 
-# predict: what the certificate directory holds of the generated set once recover has run, without running it:
-# EXISTS, GEN_CERT and GEN_REST (a key or a root of the set) are yes or no.
+# recover: finishes or undoes what a stopped publication left. RECOVERY is none, discarded, completed or undone.
+recover() {
+    RECOVERY=none
+    classify_publication
+    case "${PUBLICATION}" in
+        idle) ;;
+        discard)
+            say "an earlier run stopped before the set it wrote was checked; dropping that set"
+            rm -rf -- "${STAGING_DIR}"
+            RECOVERY=discarded
+            ;;
+        complete | commit)
+            say "an earlier run stopped while it published a set that checks out; finishing that publication"
+            publish_pending_set
+            RECOVERY=completed
+            ;;
+        undo)
+            say "an earlier run stopped while it published a set that does not check out; putting back the set it replaced"
+            rollback_publication
+            RECOVERY=undone
+            ;;
+        ambiguous)
+            die "${PUBLICATION_REASON}: an earlier run left a state this script does not explain, and it changed
+  nothing. Compare the files in ${STAGING_DIR} with ${CERT_DIR}, keep the set that belongs in ${CERT_DIR}, and
+  remove ${STAGING_DIR}"
+            ;;
+    esac
+}
+
+# stop_after_recovery <command>: a generate or a restore that finished or undid a stopped publication goes no further.
+stop_after_recovery() {
+    case "${RECOVERY}" in
+        completed)
+            say "$1 makes no further change in this run; running it again starts a new one. The set in use:"
+            report_set
+            exit 0
+            ;;
+        undone)
+            die "the set in use is again the one the stopped run replaced; $1 made no other change, and running it
+  again starts a new one"
+            ;;
+    esac
+}
+
+# predict: the certificate directory once the next run has dealt with a stopped publication: EXISTS, GEN_CERT and
+# GEN_REST (a key or a root of the generated set) are yes or no.
 predict() {
     EXISTS=no GEN_CERT=no GEN_REST=no
-    if [[ -d "${CERTS}" ]]; then EXISTS=yes; fi
-    if [[ -e "$(gen .cert)" ]]; then GEN_CERT=yes; fi
-    if [[ -e "$(gen .key)" || -e "$(gen -ca.pem)" ]]; then GEN_REST=yes; fi
-    [[ -d "${NEW}" && -e "${NEW}/${GEN}.cert" ]] || return 0
-    if staged_checks_out; then
-        EXISTS=yes GEN_CERT=yes GEN_REST=yes
-        return 0
-    fi
-    # The undo: what step 3 moved in goes, what step 2 moved out comes back.
-    local suffix rest=no
-    for suffix in .key -ca.pem; do
-        if [[ -e "${NEW}/${GEN}${suffix}" && -e "$(gen "${suffix}")" ]] || [[ -e "${NEW}/replaced/${GEN}${suffix}" ]]; then
-            rest=yes
+    if [[ -d "${CERT_DIR}" ]]; then EXISTS=yes; fi
+    local phase suffix
+    phase="$(read_phase)"
+    case "${PUBLICATION}" in
+        complete | commit)
+            EXISTS=yes GEN_CERT=yes GEN_REST=yes
+            return 0
+            ;;
+        undo) ;;
+        *)
+            if [[ -e "$(live_generated_path .cert)" ]]; then GEN_CERT=yes; fi
+            if [[ -e "$(live_generated_path .key)" || -e "$(live_generated_path -ca.pem)" ]]; then GEN_REST=yes; fi
+            return 0
+            ;;
+    esac
+    # The undo: in the publishing phase the generated files in the directory leave; the replaced ones come back.
+    for suffix in "${SUFFIXES[@]}"; do
+        if [[ -e "$(displaced_path "${suffix}")" ]] \
+            || [[ "${phase}" == retiring && -e "$(live_generated_path "${suffix}")" ]]; then
+            if [[ "${suffix}" == .cert ]]; then GEN_CERT=yes; else GEN_REST=yes; fi
         fi
     done
-    GEN_REST="${rest}"
-    if [[ -e "${NEW}/replaced/${GEN}.cert" ]]; then GEN_CERT=yes; fi
+    if [[ -e "${CREATED_MARK}" && "${GEN_CERT}${GEN_REST}" == nono ]] \
+        && [[ -z "$(find "${CERT_DIR}" -mindepth 1 -maxdepth 1 ! -name "${PREFIX}${GENERATED_BASE}*" -print -quit 2> /dev/null)" ]]; then
+        EXISTS=no
+    fi
     return 0
 }
 
 cmd_state() {
+    classify_publication
+    [[ "${PUBLICATION}" != ambiguous ]] || die "${PUBLICATION_REASON}: the next run changes nothing until it is resolved"
     predict
     if [[ "${EXISTS}" == no ]]; then
         printf 'absent\n'
-        return 0
+    else
+        local path name selected=""
+        for path in "${CERT_DIR}/${PREFIX}"*.cert; do
+            name="${path##*/}"
+            name="${name#"${PREFIX}"}"
+            if eligible "${path}" && [[ "${name}" != "${GENERATED_BASE}.cert" ]] && is_certificate_filename "${name}"; then
+                selected="${name}"
+            fi
+        done
+        if [[ "${GEN_CERT}" == yes && (-z "${selected}" || "${GENERATED_BASE}.cert" > "${selected}") ]]; then
+            selected="${GENERATED_BASE}.cert"
+        fi
+        if [[ -n "${selected}" ]]; then
+            printf 'pair %s\n' "${selected}"
+        elif [[ "${GEN_REST}" == yes ]]; then
+            printf 'partial\n'
+        else
+            printf 'none\n'
+        fi
     fi
-    local path name selected=""
-    for path in "${CERTS}/${PREFIX}"*.cert; do
-        name="${path##*/}"
-        name="${name#"${PREFIX}"}"
-        if [[ -f "${path}" && ! -L "${path}" && "${name}" != "${GEN}.cert" ]] && counts "${name}"; then
-            selected="${name}"
+    case "${PUBLICATION}" in
+        complete | commit) printf 'pending complete\n' ;;
+        undo) printf 'pending undo\n' ;;
+        discard) printf 'pending discard\n' ;;
+    esac
+}
+
+# root_stamp_taken <stamp>: the current or the previous generated root carries this time in its name.
+root_stamp_taken() {
+    local file
+    for file in "$(live_generated_path -ca.pem)" "$(previous_path -ca.pem)"; do
+        if eligible "${file}" && [[ "$(subject_of "${file}" 2> /dev/null)" == *" $1,"* ]]; then
+            return 0
         fi
     done
-    if [[ "${GEN_CERT}" == yes && ( -z "${selected}" || "${GEN}.cert" > "${selected}" ) ]]; then
-        selected="${GEN}.cert"
-    fi
-    if [[ -n "${selected}" ]]; then
-        printf 'pair %s\n' "${selected}"
-    elif [[ "${GEN_REST}" == yes ]]; then
-        printf 'partial\n'
-    else
-        printf 'none\n'
-    fi
+    return 1
 }
 
 # resolve_inputs: the generation's parts from the options, the set being replaced, and the defaults, checked.
 resolve_inputs() {
-    local cert ca old_subject old_cn existing=no
-    cert="$(gen .cert)" ca="$(gen -ca.pem)"
+    local cert ca old_subject old_cn existing=no dns_text ip_text
+    cert="$(live_generated_path .cert)" ca="$(live_generated_path -ca.pem)"
     local old_org="" old_unit="" old_node="" old_algorithm=""
     local -a old_hosts=() old_ips=()
     if [[ "${replace}" == yes && -e "${cert}" ]]; then
         existing=unreadable
-        if [[ -f "${cert}" && -f "${ca}" ]] && old_algorithm="$(algorithm_of "${cert}")" \
+        if eligible "${cert}" && eligible "${ca}" && old_algorithm="$(algorithm_of "${cert}")" \
             && old_subject="$(subject_of "${ca}")" \
             && [[ "${old_subject}" =~ ^CN=([^,]+),OU=([^,]+),O=([^,]+)$ ]]; then
             old_cn="${BASH_REMATCH[1]}" old_unit="${BASH_REMATCH[2]}" old_org="${BASH_REMATCH[3]}"
+            # The names are read back whole or not at all: a regeneration neither drops an address nor falls back to
+            # the default name because openssl could not read one.
             if [[ "${old_cn}" =~ ^(.*)\ \(([a-z0-9][a-z0-9.-]*)\)${ROOT_CN_TEXT}[0-9]{8}T[0-9]{6}Z$ \
-                && "${BASH_REMATCH[1]}" == "${old_org} ${old_unit}" ]]; then
-                old_node="${BASH_REMATCH[2]}"
-                mapfile -t old_hosts < <(san "${cert}" DNS)
-                mapfile -t old_ips < <(san "${cert}" IP)
+                && "${BASH_REMATCH[1]}" == "${old_org} ${old_unit}" ]] \
+                && old_node="${BASH_REMATCH[2]}" \
+                && dns_text="$(read_subject_alt_names "${cert}" DNS)" && [[ -n "${dns_text}" ]] \
+                && ip_text="$(read_subject_alt_names "${cert}" IP)"; then
+                mapfile -t old_hosts <<< "${dns_text}"
+                if [[ -n "${ip_text}" ]]; then
+                    mapfile -t old_ips <<< "${ip_text}"
+                fi
                 existing=yes
             fi
         fi
@@ -644,24 +845,58 @@ describe_algorithm() {
         ecdsa-p384) printf 'ECDSA P-384 with SHA-384\n' ;;
         ml-dsa-65) printf 'ML-DSA-65\n' ;;
         ml-dsa-87) printf 'ML-DSA-87\n' ;;
+        *) printf '%s\n' "$1" ;;
     esac
 }
 
-serial() { printf '0x%s\n' "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"; }
+random_certificate_serial() { printf '0x%s\n' "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"; }
 
-# stage: step 1. Writes the set into ws-certs.new, the .cert last, and checks it as a whole.
-stage() {
-    local -a key_opts digest=()
-    mapfile -t key_opts < <(key_options "${algorithm}")
+# issue_set: the root and the leaf, signed in a subshell that alone holds the root's key, from the values stage_set
+# computed. Tracing and automatic export are off and core dumps are not written, whatever the caller set (bash -x,
+# SHELLOPTS, an exported variable of the same name), so the key is in no trace, in no environment of a command, and
+# in no core file; openssl reads it from pipes. openssl's messages go to the issue log; they hold no key. The status
+# says which step failed: 1 the root's key, 2 the root, 3 the leaf.
+issue_set() (
+    set +x +a
+    trap - DEBUG RETURN ERR
+    ulimit -c 0
+    unset -v ca_signing_key_pem
+    local +x ca_signing_key_pem
+    ca_signing_key_pem="$(openssl genpkey "${key_options_list[@]}" 2>> "${issue_log}")" || exit 1
+    openssl req -new -x509 -key <(printf '%s\n' "${ca_signing_key_pem}") "${digest[@]}" \
+        -config <(printf '%s\n' '[req]' 'distinguished_name = dn' 'x509_extensions = root' 'prompt = no' '[dn]' \
+            '[root]' 'basicConstraints = critical,CA:TRUE,pathlen:0' 'keyUsage = critical,keyCertSign' \
+            'subjectKeyIdentifier = hash' "nameConstraints = critical,${permitted}") \
+        -subj "/O=${org}/OU=${unit}/CN=${root_cn}" -set_serial "$(random_certificate_serial)" \
+        -not_before "${not_before}" -not_after "${not_after}" -out "$(staged_path -ca.pem)" 2>> "${issue_log}" || exit 2
+    openssl req -new -key "$(staged_path .key)" -subj "/O=${org}/OU=${unit}/CN=${leaf_cn}" \
+        -config <(printf '%s\n' '[req]' 'distinguished_name = dn' 'prompt = no' '[dn]') 2>> "${issue_log}" \
+        | openssl x509 -req -in /dev/stdin -CA "$(staged_path -ca.pem)" -CAkey <(printf '%s\n' "${ca_signing_key_pem}") \
+            "${digest[@]}" -set_serial "$(random_certificate_serial)" -not_before "${not_before}" -not_after "${not_after}" \
+            -extfile <(printf '%s\n' "subjectAltName = ${alt_names}" 'basicConstraints = critical,CA:FALSE' \
+                'keyUsage = critical,digitalSignature' 'extendedKeyUsage = serverAuth' \
+                'subjectKeyIdentifier = hash' 'authorityKeyIdentifier = keyid') \
+            -out "$(staged_path .cert)" 2>> "${issue_log}" || exit 3
+)
+
+# stage_set: the staged phase. Writes the set into ws-certs.new, the .cert last, checks it as a whole, and only then
+# names the phase.
+stage_set() {
+    local -a key_options_list digest=()
+    mapfile -t key_options_list < <(key_options "${algorithm}")
     [[ "${algorithm}" != ecdsa-p384 ]] || digest=(-sha384)
-    local seconds stamp not_before not_after
-    seconds="$(date -u +%s)"
-    stamp="$(date -u -d "@${seconds}" +%Y%m%dT%H%M%SZ)"
+    local seconds stamp
+    while :; do
+        seconds="$(date -u +%s)"
+        stamp="$(date -u -d "@${seconds}" +%Y%m%dT%H%M%SZ)"
+        root_stamp_taken "${stamp}" || break
+        sleep 1
+    done
+    local not_before not_after
     not_before="$(date -u -d "@${seconds}" +%Y%m%d%H%M%SZ)"
     not_after="$(date -u -d "@$((seconds + LIFETIME_DAYS * 86400))" +%Y%m%d%H%M%SZ)"
     local root_cn="${org} ${unit} (${node})${ROOT_CN_TEXT}${stamp}" leaf_cn="${hosts[0]}"
     ((${#leaf_cn} <= 64)) || leaf_cn="${node}"
-
     local name permitted="" alt_names=""
     for name in "${hosts[@]}"; do
         permitted+="${permitted:+,}permitted;DNS:${name}"
@@ -676,44 +911,46 @@ stage() {
         alt_names+=",IP:${name}"
     done
 
-    make_private_dir "${NEW}"
-    # A failure while the set is written leaves no half-written set behind.
-    trap 'rm -rf -- "${NEW}"' EXIT
-    openssl genpkey "${key_opts[@]}" -out "${NEW}/${GEN}.key" 2> /dev/null
-    set_mode 0600 "${NEW}/${GEN}.key"
+    issue_log="$(mktemp)"
+    make_private_dir "${STAGING_DIR}"
+    discard_on_failure="${STAGING_DIR}"
+    openssl genpkey "${key_options_list[@]}" -out "$(staged_path .key)" 2>> "${issue_log}" \
+        || die "openssl could not draw the leaf's key: $(tail -n 2 -- "${issue_log}" | tr '\n' ' ')"
+    set_mode 0600 "$(staged_path .key)"
     stop_after staging
-    local root_key
-    root_key="$(openssl genpkey "${key_opts[@]}" 2> /dev/null)"
-    openssl req -new -x509 -key <(printf '%s\n' "${root_key}") "${digest[@]}" \
-        -config <(printf '%s\n' '[req]' 'distinguished_name = dn' 'x509_extensions = root' 'prompt = no' '[dn]' \
-            '[root]' 'basicConstraints = critical,CA:TRUE,pathlen:0' 'keyUsage = critical,keyCertSign' \
-            'subjectKeyIdentifier = hash' "nameConstraints = critical,${permitted}") \
-        -subj "/O=${org}/OU=${unit}/CN=${root_cn}" -set_serial "$(serial)" \
-        -not_before "${not_before}" -not_after "${not_after}" -out "${NEW}/${GEN}-ca.pem" 2> /dev/null
-    openssl req -new -key "${NEW}/${GEN}.key" -subj "/O=${org}/OU=${unit}/CN=${leaf_cn}" \
-        -config <(printf '%s\n' '[req]' 'distinguished_name = dn' 'prompt = no' '[dn]') 2> /dev/null \
-        | openssl x509 -req -in /dev/stdin -CA "${NEW}/${GEN}-ca.pem" -CAkey <(printf '%s\n' "${root_key}") \
-            "${digest[@]}" -set_serial "$(serial)" -not_before "${not_before}" -not_after "${not_after}" \
-            -extfile <(printf '%s\n' "subjectAltName = ${alt_names}" 'basicConstraints = critical,CA:FALSE' \
-                'keyUsage = critical,digitalSignature' 'extendedKeyUsage = serverAuth' \
-                'subjectKeyIdentifier = hash' 'authorityKeyIdentifier = keyid') \
-            -out "${NEW}/${GEN}.cert" 2> /dev/null
-    root_key=""
-    set_mode 0644 "${NEW}/${GEN}-ca.pem"
-    set_mode 0644 "${NEW}/${GEN}.cert"
+    local status=0 failed
+    issue_set || status=$?
+    if ((status != 0)); then
+        case "${status}" in
+            1) failed="the root's key" ;;
+            2) failed="the root" ;;
+            *) failed="the leaf" ;;
+        esac
+        die "openssl could not issue ${failed}; ${STAGING_DIR} is removed and nothing else was changed:
+  $(tail -n 2 -- "${issue_log}" | tr '\n' ' ')"
+    fi
+    set_mode 0644 "$(staged_path -ca.pem)"
+    set_mode 0644 "$(staged_path .cert)"
 
-    set_checks_out "${NEW}/${GEN}.cert" "${NEW}/${GEN}.key" "${NEW}/${GEN}-ca.pem" \
-        || die "the generated set does not check out; ${NEW} is removed and nothing else was changed"
-    local -a got_hosts got_ips
-    mapfile -t got_hosts < <(san "${NEW}/${GEN}.cert" DNS)
-    mapfile -t got_ips < <(san "${NEW}/${GEN}.cert" IP)
-    [[ "${got_hosts[*]}" == "${hosts[*]}" && "${got_ips[*]-}" == "${ips[*]-}" ]] \
-        || die "the generated leaf holds other names than the ones asked for; nothing was changed"
-    trap - EXIT
+    verify_generated_set_integrity "$(staged_path .cert)" "$(staged_path .key)" "$(staged_path -ca.pem)" \
+        || die "the generated set does not check out; ${STAGING_DIR} is removed and nothing else was changed"
+    [[ "$(stat -c '%a' -- "$(staged_path .key)" "$(staged_path .cert)" "$(staged_path -ca.pem)" | tr '\n' ' ')" == "600 644 644 " ]] \
+        || die "the generated set did not take its modes; nothing was changed"
+    local got_hosts got_ips asked_ips=""
+    if ((${#ips[@]} > 0)); then
+        asked_ips="$(printf '%s\n' "${ips[@]}")"
+    fi
+    if ! got_hosts="$(read_subject_alt_names "$(staged_path .cert)" DNS)" \
+        || ! got_ips="$(read_subject_alt_names "$(staged_path .cert)" IP)" \
+        || [[ "${got_hosts}" != "$(printf '%s\n' "${hosts[@]}")" || "${got_ips}" != "${asked_ips}" ]]; then
+        die "the generated leaf holds other names than the ones asked for; nothing was changed"
+    fi
+    write_phase "${STAGING_DIR}" staged
+    discard_on_failure=""
     stop_after staged
 }
 
-copy_name() {
+root_export_filename() {
     local subject cn
     subject="$(subject_of "$1")" || return 1
     [[ "${subject}" =~ ^CN=([^,]+),OU=[^,]+,O=[^,]+$ ]] || return 1
@@ -722,25 +959,38 @@ copy_name() {
     printf 'atr-webui-root_%s_%s.pem\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 }
 
-# report_set: what a regeneration or a restore put in place, and the trust it asks of clients.
+# previous_usable: the previous generated set checks out and is valid now, so restore can return to it.
+previous_usable() {
+    verify_generated_set_integrity "$(previous_path .cert)" "$(previous_path .key)" "$(previous_path -ca.pem)" \
+        && valid_at "$(now)" "$(previous_path .cert)" "$(previous_path -ca.pem)"
+}
+
+# report_set: the generated set in place, the set restore would return to, and the trust it asks of clients.
 report_set() {
-    local cert ca expires
-    cert="$(gen .cert)" ca="$(gen -ca.pem)"
-    expires="$(date_of "${cert}" enddate)"
+    local cert ca
+    cert="$(live_generated_path .cert)" ca="$(live_generated_path -ca.pem)"
+    if ! eligible "${cert}" || ! eligible "${ca}"; then
+        printf '  no generated set is in %s\n' "${CERT_DIR}"
+        return 0
+    fi
     printf '  names       %s\n' "$(openssl x509 -in "${cert}" -noout -ext subjectAltName | tail -n +2 | sed 's/^ *//')"
-    printf '  algorithm   %s\n' "$(describe_algorithm "$(algorithm_of "${cert}")")"
-    printf '  expires     %s\n' "$(date -u -d "@${expires}" +%Y-%m-%dT%H:%M:%SZ)"
+    printf '  algorithm   %s\n' "$(describe_algorithm "$(algorithm_of "${cert}" || printf 'another algorithm')")"
+    printf '  expires     %s\n' "$(utc "$(date_of "${cert}" enddate)")"
     printf '  root        %s\n' "$(shown_name "${ca}" subject)"
     printf '  root SHA-256  %s\n' "$(fingerprint "${ca}")"
     printf '  leaf SHA-256  %s\n' "$(fingerprint "${cert}")"
-    select_pair || true
-    if [[ "${SELECTED}" != "${GEN}" ]]; then
+    if previous_usable; then
+        printf 'restore returns to the previous set, whose leaf has the SHA-256 %s.\n' "$(fingerprint "$(previous_path .cert)")"
+    else
+        printf 'There is no previous set that restore could return to.\n'
+    fi
+    if select_pair && [[ "${selected_base}" != "${GENERATED_BASE}" ]]; then
         printf '%s sorts after %s and is the pair the service presents: the generated set is not in use, and\n' \
-            "${PREFIX}${SELECTED}.cert" "${PREFIX}${GEN}.cert"
+            "${PREFIX}${selected_base}.cert" "${PREFIX}${GENERATED_BASE}.cert"
         printf 'no client needs its root.\n'
     else
         printf 'Clients trust %s, after comparing its SHA-256 fingerprint with the one above;\n' "${ca}"
-        printf 'a managing machine keeps it as %s.\n' "$(copy_name "${ca}" || printf 'the root of this node')"
+        printf 'a managing machine keeps it as %s.\n' "$(root_export_filename "${ca}" || printf 'the root of this node')"
     fi
     if [[ -z "${credentials}" ]]; then
         printf 'atr-webui.service reads the directory when it starts: systemctl restart atr-webui.service serves it.\n'
@@ -749,83 +999,115 @@ report_set() {
     fi
 }
 
-cmd_generate() {
-    [[ -d "${PARENT}" ]] || die "${PARENT} does not exist; install.sh creates it"
-    if [[ "${dry_run}" == no ]]; then
-        take_lock
-        recover
+# refuse_unless_replaceable: generate does not draw over a set without --replace, nor over generated files it did
+# not leave complete.
+refuse_unless_replaceable() {
+    if [[ -e "$(live_generated_path .cert)" && "${replace}" == no ]]; then
+        die "$(live_generated_path .cert) exists; generate --replace draws a new set in its place, and restore returns to the one it replaces"
     fi
-    if [[ -e "$(gen .cert)" && "${replace}" == no ]]; then
-        die "$(gen .cert) exists; generate --replace draws a new set in its place, and restore returns to the one it replaces"
+    if [[ ! -e "$(live_generated_path .cert)" ]] && [[ -e "$(live_generated_path .key)" || -e "$(live_generated_path -ca.pem)" ]]; then
+        die "${CERT_DIR} holds $(live_generated_path .key) or $(live_generated_path -ca.pem) without $(live_generated_path .cert);
+  they are not a set this script left complete, so it does not replace them: move them out of the directory, then
+  run generate again"
     fi
-    if [[ ! -e "$(gen .cert)" ]] && [[ -e "$(gen .key)" || -e "$(gen -ca.pem)" ]]; then
-        die "${CERTS} holds $(gen .key) or $(gen -ca.pem) without $(gen .cert); they are not a set this script left
-  complete, so it does not replace them: move them out of the directory, then run generate again"
-    fi
+}
+
+# dry_run_generate: the inputs and tools, checked against the directory as the next run will find it. No lock is
+# taken and nothing is written, so it runs before install.sh's first change, /etc/atr-webui absent included.
+dry_run_generate() {
+    classify_publication
+    case "${PUBLICATION}" in
+        complete | commit)
+            say "a stopped publication of a set that checks out is pending: the next run finishes it and generates no other set"
+            return 0
+            ;;
+        undo)
+            say "a stopped publication of a set that does not check out is pending: the next run puts back the set it replaced and generates no other set"
+            return 0
+            ;;
+        ambiguous) die "${PUBLICATION_REASON}: the next run changes nothing until it is resolved" ;;
+    esac
+    refuse_unless_replaceable
     resolve_inputs
     check_tools "${algorithm}"
+    local names
+    names="$(printf 'DNS:%s ' "${hosts[@]}")"
+    if ((${#ips[@]} > 0)); then
+        names+="$(printf 'IP:%s ' "${ips[@]}")"
+    fi
+    say "would generate ${GENERATED_BASE} in ${CERT_DIR}:"
+    printf '  names       %s\n' "${names}"
+    printf '  algorithm   %s\n' "$(describe_algorithm "${algorithm}")"
+    printf '  root        O=%s, OU=%s, CN=%s %s (%s)%s<time>\n' "${org}" "${unit}" "${org}" "${unit}" "${node}" "${ROOT_CN_TEXT}"
+}
+
+cmd_generate() {
     if [[ "${dry_run}" == yes ]]; then
-        say "would generate ${GEN} in ${CERTS}:"
-        local names
-        names="$(printf 'DNS:%s ' "${hosts[@]}")"
-        if ((${#ips[@]} > 0)); then
-            names+="$(printf 'IP:%s ' "${ips[@]}")"
-        fi
-        printf '  names       %s\n' "${names}"
-        printf '  algorithm   %s\n' "$(describe_algorithm "${algorithm}")"
-        printf '  root        O=%s, OU=%s, CN=%s %s (%s)%s<time>\n' "${org}" "${unit}" "${org}" "${unit}" "${node}" \
-            "${ROOT_CN_TEXT}"
+        dry_run_generate
         return 0
     fi
-    stage
-    finish
-    say "generated ${GEN} in ${CERTS}:"
+    [[ -d "${PARENT}" ]] || die "${PARENT} does not exist; install.sh creates it"
+    take_lock
+    recover
+    stop_after_recovery generate
+    refuse_unless_replaceable
+    resolve_inputs
+    check_tools "${algorithm}"
+    stage_set
+    publish_pending_set
+    say "generated ${GENERATED_BASE} in ${CERT_DIR}:"
     report_set
 }
 
 cmd_restore() {
     take_lock
     recover
-    [[ -f "${PREV}/${GEN}.cert" && -f "${PREV}/${GEN}.key" && -f "${PREV}/${GEN}-ca.pem" ]] \
-        || die "there is no previous generated set in ${PREV}"
-    set_checks_out "${PREV}/${GEN}.cert" "${PREV}/${GEN}.key" "${PREV}/${GEN}-ca.pem" \
-        || die "the previous set in ${PREV} does not check out; nothing was changed"
-    # The previous set becomes the staged one, and is published as a generated one is.
-    move "${PREV}" "${NEW}"
+    stop_after_recovery restore
+    if ! eligible "$(previous_path .cert)" || ! eligible "$(previous_path .key)" || ! eligible "$(previous_path -ca.pem)"; then
+        die "there is no previous generated set in ${PREVIOUS_DIR}"
+    fi
+    verify_generated_set_integrity "$(previous_path .cert)" "$(previous_path .key)" "$(previous_path -ca.pem)" \
+        || die "the previous set in ${PREVIOUS_DIR} does not check out; nothing was changed"
+    if ! valid_at "$(now)" "$(previous_path .cert)" "$(previous_path -ca.pem)"; then
+        die "the previous set in ${PREVIOUS_DIR} is not valid now (its leaf runs from
+  $(utc "$(date_of "$(previous_path .cert)" startdate)") to $(utc "$(date_of "$(previous_path .cert)" enddate)")); clients
+  would refuse it, so nothing was changed"
+    fi
+    # The previous set becomes the pending one, its phase named before the rename.
+    write_phase "${PREVIOUS_DIR}" staged
+    move "${PREVIOUS_DIR}" "${STAGING_DIR}"
     stop_after restore-staged
-    finish
-    say "restored the previous generated set in ${CERTS}; the one it replaced is the previous one now:"
+    publish_pending_set
+    say "restored the previous generated set in ${CERT_DIR}; the one it replaced is the previous one now:"
     report_set
 }
 
-# cmd_check: the file checks on the selected pair. Each finding is a line: ok, warn, FAIL, or note for an entry the
-# service does not use. Exits 1 when a check fails.
-cmd_check() {
-    take_lock
-    recover
-    local failures=0
-    pass() { printf '  ok    %s\n' "$1"; }
-    warn() { printf '  warn  %s\n' "$1"; }
-    fail() {
-        printf '  FAIL  %s\n' "$1"
-        failures=$((failures + 1))
-    }
-    [[ -d "${CERTS}" ]] || die "${CERTS} does not exist: generate creates it, or the operator's pair goes there"
-    select_pair || die "${CERTS} holds no certificate: atr-webui-certificate.sh generate writes one, or the
-  operator copies a pair there (README.md)"
-    local cert key ca
-    cert="${CERTS}/${PREFIX}${SELECTED}.cert" key="${CERTS}/${PREFIX}${SELECTED}.key" ca="${CERTS}/${PREFIX}${SELECTED}-ca.pem"
-    say "checking ${cert}"
+failures=0
+pass() { printf '  ok    %s\n' "$1"; }
+warn() { printf '  warn  %s\n' "$1"; }
+fail() {
+    printf '  FAIL  %s\n' "$1"
+    failures=$((failures + 1))
+}
 
-    # Every entry the service does not use, and what the directory gives the service besides the selected pair.
-    local path name kind
-    for path in "${CERTS}"/* "${CERTS}"/.[!.]* "${CERTS}"/..?*; do
+# check_inventory: every entry of the directory the service does not use, and the hygiene of every stored file: a
+# key is 0600 and its writer's, one private key in PEM; a .cert and a -ca.pem hold certificates alone. An unsafe file
+# of a pair that is not selected fails as well, since the directory is readable.
+check_inventory() {
+    local path name kind labels mode owner expected_owner key_rule
+    if [[ "${owned_by_root}" == yes ]]; then
+        expected_owner=0:0 key_rule="0600 and owned by root:root"
+    else
+        expected_owner="${EUID}" key_rule="0600 and owned by the account that runs the check"
+    fi
+    for path in "${CERT_DIR}"/* "${CERT_DIR}"/.[!.]* "${CERT_DIR}"/..?*; do
         [[ -e "${path}" || -L "${path}" ]] || continue
         name="${path##*/}"
         if [[ -n "${PREFIX}" ]]; then
             [[ "${name}" == "${PREFIX}"* ]] || continue
             name="${name#"${PREFIX}"}"
         fi
+        kind=""
         if [[ -L "${path}" ]]; then
             kind="a symbolic link, which systemd does not pass"
         elif [[ -d "${path}" ]]; then
@@ -834,95 +1116,129 @@ cmd_check() {
             kind="not a regular file"
         elif [[ "${name}" == .* ]]; then
             kind="a hidden file"
-        elif ! counts "${name}"; then
+        elif ! is_certificate_filename "${name}"; then
             kind="a name outside <base>.cert, <base>.key and <base>-ca.pem"
-        elif [[ "${name}" == *.cert && "${name}" != "${SELECTED}.cert" ]]; then
-            printf '  note  %s is not selected: %s.cert sorts after it\n' "${PREFIX}${name}" "${PREFIX}${SELECTED}"
+        fi
+        if [[ -n "${kind}" ]]; then
+            printf '  note  %s is %s; the service does not use it\n' "${PREFIX}${name}" "${kind}"
             continue
-        elif [[ "${name}" == "${GEN}.key" || "${name}" == "${GEN}-ca.pem" ]] && [[ ! -e "$(gen .cert)" ]]; then
+        fi
+        case "${name}" in
+            *.key)
+                mode="$(stat -c '%a' -- "${path}")"
+                owner="$(stat -c '%u:%g' -- "${path}")"
+                if [[ "${mode}" != 600 ]] || [[ "${owner}" != "${expected_owner}" && "${owner%%:*}" != "${expected_owner}" ]]; then
+                    fail "${PREFIX}${name} is ${mode} and owned by ${owner}; a key is ${key_rule}"
+                fi
+                if ! labels="$(pem_labels "${path}" 2> /dev/null)" \
+                    || [[ "${labels}" != "PRIVATE KEY" && "${labels}" != "EC PRIVATE KEY" && "${labels}" != "RSA PRIVATE KEY" ]]; then
+                    fail "${PREFIX}${name} is not one private key in PEM without encryption"
+                fi
+                ;;
+            *)
+                if ! labels="$(pem_labels "${path}" 2> /dev/null)"; then
+                    fail "${PREFIX}${name} is not PEM: it holds text outside a block, or a block that does not close"
+                elif [[ -z "${labels}" ]] || grep -qvx CERTIFICATE <<< "${labels}"; then
+                    fail "${PREFIX}${name} holds $(tr '\n' ',' <<< "${labels}" | sed 's/,$//; s/,/, /g'); it holds certificates alone"
+                fi
+                if [[ "${name}" == *.cert && "${name%.cert}" != "${selected_base}" ]]; then
+                    printf '  note  %s is not selected: %s.cert sorts after it\n' "${PREFIX}${name}" "${PREFIX}${selected_base}"
+                fi
+                ;;
+        esac
+        if [[ "${name}" == "${GENERATED_BASE}.key" || "${name}" == "${GENERATED_BASE}-ca.pem" ]] \
+            && [[ ! -e "$(live_generated_path .cert)" ]]; then
             printf '  note  %s is a file of the generated set without its certificate\n' "${PREFIX}${name}"
-            continue
-        else
-            continue
         fi
-        printf '  note  %s is %s; the service does not use it\n' "${PREFIX}${name}" "${kind}"
     done
+}
 
-    local work
-    work="$(mktemp -d)"
-    # shellcheck disable=SC2064 # the directory is fixed now
-    trap "rm -rf -- '${work}'" EXIT
-    local labels count=0
-    if ! labels="$(pem_labels "${cert}")"; then
-        fail "${cert} is not PEM: it holds text outside a block, or a block that does not close"
-    elif [[ -z "${labels}" ]] || grep -qvx CERTIFICATE <<< "${labels}"; then
-        fail "${cert} holds $(tr '\n' ',' <<< "${labels}" | sed 's/,$//; s/,/, /g'); a .cert holds certificates alone"
+# cmd_check: the file checks. Each finding is a line: ok, warn, FAIL, or note for an entry the service does not use.
+# Exits 1 when a check fails.
+cmd_check() {
+    take_lock
+    recover
+    [[ -d "${CERT_DIR}" ]] || die "${CERT_DIR} does not exist: generate creates it, or the operator's pair goes there"
+    select_pair || die "${CERT_DIR} holds no certificate: atr-webui-certificate.sh generate writes one, or the
+  operator copies a pair there (README.md)"
+    local cert key ca
+    cert="${CERT_DIR}/${PREFIX}${selected_base}.cert" key="${CERT_DIR}/${PREFIX}${selected_base}.key"
+    ca="${CERT_DIR}/${PREFIX}${selected_base}-ca.pem"
+    say "checking ${cert}"
+    check_inventory
+    local has_key=no has_root=no
+    if eligible "${key}"; then
+        has_key=yes
     else
-        count="$(split_certs "${cert}" "${work}")"
-        pass "${cert} holds ${count} certificate(s) in PEM"
+        fail "${PREFIX}${selected_base}.key is missing or not a regular file: the service does not start with a certificate whose key it does not have"
     fi
-    local key_labels
-    if [[ ! -f "${key}" || -L "${key}" ]]; then
-        fail "${key} is missing: the service does not start with a certificate whose key it does not have"
-    elif ! key_labels="$(pem_labels "${key}")" \
-        || [[ "${key_labels}" != "PRIVATE KEY" && "${key_labels}" != "EC PRIVATE KEY" && "${key_labels}" != "RSA PRIVATE KEY" ]]; then
-        fail "${key} is not one private key in PEM without encryption"
-    else
-        local mode owner expected_owner
-        mode="$(stat -c '%a' -- "${key}")" owner="$(stat -c '%u:%g' -- "${key}")"
-        expected_owner="$(if [[ "${owned_by_root}" == yes ]]; then printf '0:0'; else printf '%s:%s' "${EUID}" "${owner#*:}"; fi)"
-        if [[ "${mode}" == 600 && "${owner}" == "${expected_owner}" ]]; then
-            pass "${key} is 0600 and owned by $(if [[ "${owned_by_root}" == yes ]]; then printf 'root:root'; else printf 'its writer'; fi)"
+    if eligible "${ca}"; then
+        if labels_are "${ca}" CERTIFICATE; then
+            has_root=yes
         else
-            fail "${key} is ${mode} and owned by ${owner}; a key is 0600 and $(if [[ "${owned_by_root}" == yes ]]; then printf 'root:root'; else printf "owned by the account that runs the service"; fi)"
+            fail "${PREFIX}${selected_base}-ca.pem is not one certificate in PEM"
+            has_root=broken
         fi
+    elif [[ -e "${ca}" || -L "${ca}" ]]; then
+        fail "${PREFIX}${selected_base}-ca.pem is not a regular file"
+        has_root=broken
+    elif [[ "${selected_base}" == "${GENERATED_BASE}" ]]; then
+        fail "${PREFIX}${GENERATED_BASE}-ca.pem is missing: the generated pair is checked under its root"
     fi
-    if [[ -e "${ca}" ]]; then
-        if ! labels="$(pem_labels "${ca}")" || [[ "${labels}" != CERTIFICATE ]]; then
-            fail "${ca} is not one certificate in PEM"
-        fi
-    elif [[ "${SELECTED}" == "${GEN}" ]]; then
-        fail "${ca} is missing: the generated pair is checked under its root"
+    work_dir="$(mktemp -d)"
+    local count=0 labels
+    if labels="$(pem_labels "${cert}" 2> /dev/null)" && [[ -n "${labels}" ]] && ! grep -qvx CERTIFICATE <<< "${labels}"; then
+        count="$(split_certs "${cert}" "${work_dir}")"
+        pass "${PREFIX}${selected_base}.cert holds ${count} certificate(s) in PEM"
     fi
-    if ((count == 0)); then
-        printf '%d check(s) failed\n' "$((failures))" >&2
+    if ((count == 0)) || [[ "${has_root}" == broken ]]; then
+        ((failures > 0)) || fail "${PREFIX}${selected_base}.cert holds no certificate"
+        printf '%d check(s) failed\n' "${failures}" >&2
         exit 1
     fi
 
-    local leaf="${work}/0.pem" i text
-    if [[ -f "${key}" ]] && [[ "$(public_key_of_key "${key}")" == "$(public_key_of_cert "${leaf}")" ]]; then
+    local leaf="${work_dir}/0.pem" i text
+    if [[ "${has_key}" == yes ]] && [[ "$(public_key_of_key "${key}")" == "$(public_key_of_cert "${leaf}")" ]]; then
         pass "the key is the leaf's"
     else
         fail "the key does not belong to the leaf"
     fi
 
-    # Dates of the leaf and of every intermediate.
-    local t start end days dated=yes
+    # Dates of the leaf, of every intermediate, and of the root.
+    local t start end earliest="" dated=yes what
     t="$(now)"
-    for ((i = 0; i < count; i++)); do
-        start="$(date_of "${work}/${i}.pem" startdate)" end="$(date_of "${work}/${i}.pem" enddate)"
+    local -a dated_files=()
+    for ((i = 0; i < count; i++)); do dated_files+=("${work_dir}/${i}.pem"); done
+    if [[ "${has_root}" == yes ]]; then dated_files+=("${ca}"); fi
+    for i in "${!dated_files[@]}"; do
+        start="$(date_of "${dated_files[i]}" startdate)"
+        end="$(date_of "${dated_files[i]}" enddate)"
+        what="certificate ${i} of ${PREFIX}${selected_base}.cert"
+        if ((i == count)); then what="the root ${PREFIX}${selected_base}-ca.pem"; fi
         if ((t < start)); then
-            fail "certificate ${i} of ${cert} is valid from $(date -u -d "@${start}" +%Y-%m-%dT%H:%M:%SZ) only"
+            fail "${what} is valid from $(utc "${start}") only"
             dated=no
         elif ((t > end)); then
-            fail "certificate ${i} of ${cert} expired at $(date -u -d "@${end}" +%Y-%m-%dT%H:%M:%SZ)"
+            fail "${what} expired at $(utc "${end}")"
             dated=no
         fi
+        if [[ -z "${earliest}" ]] || ((end < earliest)); then earliest="${end}"; fi
     done
-    if [[ "${dated}" == yes && count -eq 1 ]]; then
-        pass "the leaf is valid now"
-    elif [[ "${dated}" == yes ]]; then
-        pass "the leaf and its $((count - 1)) intermediate(s) are valid now"
+    if [[ "${dated}" == yes ]]; then
+        what="the leaf"
+        if ((count > 1)); then what+=", its $((count - 1)) intermediate(s)"; fi
+        if [[ "${has_root}" == yes ]]; then what+=" and its root"; fi
+        if [[ "${what}" == "the leaf" ]]; then pass "the leaf is valid now"; else pass "${what} are valid now"; fi
     fi
     end="$(date_of "${leaf}" enddate)"
-    days=$(((end - t) / 86400))
-    if ((end >= t && days < WARN_DAYS)); then
-        warn "the leaf expires in ${days} day(s)"
+    local days=$(((end - t) / 86400)) chain_days=$(((earliest - t) / 86400))
+    if ((earliest >= t && chain_days < WARN_DAYS)); then
+        warn "the chain expires in ${chain_days} day(s), at $(utc "${earliest}")"
     fi
 
     # The leaf's key, its signature, and its usages.
     text="$(openssl x509 -in "${leaf}" -noout -text)"
-    local key_kind="" bits
+    local key_kind="" bits key_name
     if grep -q 'Public Key Algorithm: id-ecPublicKey' <<< "${text}"; then
         key_kind="$(grep -m1 -o 'NIST CURVE: P-[0-9]*' <<< "${text}" | sed 's/NIST CURVE: /ECDSA /')" || key_kind=""
         [[ "${key_kind}" =~ ^ECDSA\ P-(256|384|521)$ ]] || key_kind=""
@@ -934,7 +1250,6 @@ cmd_check() {
     elif grep -q -E 'Public Key Algorithm: ML-DSA-(65|87)$' <<< "${text}"; then
         key_kind="$(grep -m1 -o -E 'ML-DSA-(65|87)' <<< "${text}")"
     fi
-    local key_name
     key_name="$(grep -m1 'Public Key Algorithm:' <<< "${text}" | sed 's/.*Public Key Algorithm: //')"
     if [[ -n "${key_kind}" ]]; then
         pass "the leaf's key is ${key_kind}"
@@ -978,59 +1293,80 @@ cmd_check() {
         pass "the leaf is not a CA, and its usages allow a TLS server"
     fi
 
-    # Each certificate of the file is issued by the next, read as its own trust anchor; the last one by the root.
+    # Each certificate of the file is issued by the next, read as its own trust anchor; the last one by the root,
+    # which is then the one trust anchor: -trusted leaves out the default CA file, directory and store, and -attime
+    # holds the root to the time the dates above were read at.
     local output
     for ((i = 0; i + 1 < count; i++)); do
-        if ! output="$(openssl verify -no_check_time -partial_chain -trusted "${work}/$((i + 1)).pem" "${work}/${i}.pem" 2>&1)"; then
-            fail "certificate $((i + 1)) of ${cert} is not the issuer of certificate ${i}: $(grep -m1 '^error' <<< "${output}" || true)"
+        if ! output="$(openssl verify -no_check_time -partial_chain -trusted "${work_dir}/$((i + 1)).pem" "${work_dir}/${i}.pem" 2>&1)"; then
+            fail "certificate $((i + 1)) of ${PREFIX}${selected_base}.cert is not the issuer of certificate ${i}: $(grep -m1 '^error' <<< "${output}" || true)"
         fi
     done
-    if ! output="$(openssl verify -no_check_time -partial_chain -trusted "${work}/$((count - 1)).pem" "${work}/$((count - 1)).pem" 2>&1)"; then
-        fail "certificate $((count - 1)) of ${cert}: $(grep -m1 '^error' <<< "${output}" || true)"
+    if ! output="$(openssl verify -no_check_time -partial_chain -trusted "${work_dir}/$((count - 1)).pem" "${work_dir}/$((count - 1)).pem" 2>&1)"; then
+        fail "certificate $((count - 1)) of ${PREFIX}${selected_base}.cert: $(grep -m1 '^error' <<< "${output}" || true)"
     fi
-    if [[ -e "${ca}" ]]; then
+    if [[ "${has_root}" == yes ]]; then
         local -a untrusted=()
         if ((count > 1)); then
-            cat "${work}"/[1-9]*.pem > "${work}/intermediates"
-            untrusted=(-untrusted "${work}/intermediates")
+            cat "${work_dir}"/[1-9]*.pem > "${work_dir}/intermediates"
+            untrusted=(-untrusted "${work_dir}/intermediates")
         fi
-        if output="$(openssl verify -no_check_time -purpose sslserver -CAfile "${ca}" "${untrusted[@]}" "${leaf}" 2>&1)"; then
-            pass "the chain verifies under ${ca}"
+        if output="$(openssl verify -attime "${t}" -purpose sslserver -trusted "${ca}" "${untrusted[@]}" "${leaf}" 2>&1)"; then
+            pass "the chain verifies under ${PREFIX}${selected_base}-ca.pem alone"
         else
-            fail "the chain does not verify under ${ca}: $(grep -m1 '^error' <<< "${output}" || true)"
+            fail "the chain does not verify under ${PREFIX}${selected_base}-ca.pem: $(grep -m1 '^error' <<< "${output}" || true)"
         fi
-    else
-        warn "no ${PREFIX}${SELECTED}-ca.pem: the issuer of the last certificate was not checked; clients verify it with the root they trust"
+    elif [[ "${selected_base}" != "${GENERATED_BASE}" ]]; then
+        warn "no ${PREFIX}${selected_base}-ca.pem: the issuer of the last certificate was not checked; clients verify it with the root they trust"
     fi
-
-    local -a leaf_names
-    mapfile -t leaf_names < <(san "${leaf}" DNS)
-    local first_name="${leaf_names[0]-}"
-    printf '\n  subject     %s\n' "$(shown_name "${leaf}" subject)"
-    printf '  issuer      %s\n' "$(shown_name "${leaf}" issuer)"
-    printf '  names       %s\n' "$(openssl x509 -in "${leaf}" -noout -ext subjectAltName 2> /dev/null | tail -n +2 | sed 's/^ *//')"
-    printf '  algorithm   %s, signed with %s\n' "${key_kind:-${key_name}}" "${signature}"
-    printf '  SHA-256     %s\n' "$(fingerprint "${leaf}")"
-    printf '  expires     %s, %s day(s) from now\n' "$(date -u -d "@${end}" +%Y-%m-%dT%H:%M:%SZ)" "${days}"
-    if [[ -e "${ca}" ]]; then
-        printf '  root        %s\n' "$(shown_name "${ca}" subject)"
-        printf '  root SHA-256  %s\n' "$(fingerprint "${ca}")"
-        if name="$(copy_name "${ca}")"; then
-            printf '  a managing machine keeps the root as %s\n' "${name}"
-        fi
-    fi
-    printf '\nThe backend checks the rest at start: AllowedHosts and Session:Host against these names, and its runtime'"'"'s\n'
-    printf 'algorithms. A verified connection completes the check; the line assumes the %s:\n' \
-        "$(if [[ -n "${credentials}" ]]; then printf 'development address of launchSettings.json'; else printf 'shipped socket, 127.0.0.1:%s' "${PORT}"; fi)"
-    if [[ -n "${first_name}" ]]; then
-        printf '  openssl s_client -connect 127.0.0.1:%s -servername %s -verify_hostname %s -verify_return_error%s -tls1_3 -brief </dev/null\n' \
-            "$(if [[ -n "${credentials}" ]]; then printf '%s' "${DEV_PORT}"; else printf '%s' "${PORT}"; fi)" \
-            "${first_name}" "${first_name}" "$(if [[ -e "${ca}" ]]; then printf ' -CAfile %s' "${ca}"; fi)"
-    fi
+    report_check "${leaf}" "${ca}" "${has_root}" "${key_kind:-${key_name}}" "${signature}" "${end}" "${days}" "${earliest}"
     if ((failures > 0)); then
         printf '%d check(s) failed\n' "${failures}" >&2
         exit 1
     fi
+}
+
+# report_check <leaf> <root> <has root> <key> <signature> <leaf end> <days> <earliest end>: what a client sees, and
+# a command that verifies a connection, its arguments quoted for the shell.
+report_check() {
+    local leaf="$1" ca="$2" name first=""
+    local -a leaf_names=()
+    printf '\n  subject     %s\n' "$(shown_name "${leaf}" subject)"
+    printf '  issuer      %s\n' "$(shown_name "${leaf}" issuer)"
+    printf '  names       %s\n' "$(openssl x509 -in "${leaf}" -noout -ext subjectAltName 2> /dev/null | tail -n +2 | sed 's/^ *//')"
+    printf '  algorithm   %s, signed with %s\n' "$4" "$5"
+    printf '  SHA-256     %s\n' "$(fingerprint "${leaf}")"
+    printf '  expires     %s, %s day(s) from now\n' "$(utc "$6")" "$7"
+    printf '  chain ends  %s, the earliest end among the leaf, its intermediates and its root\n' "$(utc "$8")"
+    if [[ "$3" == yes ]]; then
+        printf '  root        %s\n' "$(shown_name "${ca}" subject)"
+        printf '  root SHA-256  %s\n' "$(fingerprint "${ca}")"
+        if name="$(root_export_filename "${ca}")"; then
+            printf '  a managing machine keeps the root as %s\n' "${name}"
+        fi
+    fi
+    printf '\nThe backend checks the rest at start: AllowedHosts and Session:Host against these names, and its runtime'"'"'s\n'
+    printf 'algorithms. This command verifies a connection, assuming the %s:\n' \
+        "$(if [[ -n "${credentials}" ]]; then printf 'development address of launchSettings.json'; else printf 'shipped socket, 127.0.0.1:%s' "${PORT}"; fi)"
+    mapfile -t leaf_names < <(read_subject_alt_names "${leaf}" DNS || true)
+    for name in "${leaf_names[@]}"; do
+        if [[ "${name}" =~ ${DNS_FORM} ]]; then
+            first="${name}"
+            break
+        fi
+    done
+    if [[ -z "${first}" ]]; then
+        printf '  (none: the leaf holds no DNS name a client could ask for)\n'
+        return 0
+    fi
+    printf '  openssl s_client -connect %q -servername %q -verify_hostname %q -verify_return_error' \
+        "127.0.0.1:$(if [[ -n "${credentials}" ]]; then printf '%s' "${DEV_PORT}"; else printf '%s' "${PORT}"; fi)" \
+        "${first}" "${first}"
+    if [[ "$3" == yes ]]; then
+        printf ' -CAfile %q' "${ca}"
+    fi
+    printf ' -tls1_3 -brief </dev/null\n'
+    printf 'It shows the chain the service presents for that name; compare the fingerprint it reports with the one above.\n'
 }
 
 case "${command}" in
