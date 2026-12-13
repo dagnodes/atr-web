@@ -50,10 +50,8 @@ const MESSAGES: Record<number, string> = {
     } @else if (state.cookieNotKept()) {
       <p role="alert" class="mt-3 max-w-prose text-sm text-rose-700">
         The service accepted the key, but this browser did not send the session cookie with the next
-        request. The cookie is <code class="font-mono text-xs">Secure</code>: a browser keeps it
-        only for an address it treats as secure, which
-        <code class="font-mono text-xs">http://atr.localhost</code> is in current Firefox and
-        Chrome. A script is not affected; it sends the key in
+        request. A browser that blocks cookies for this site does not keep it: allow cookies for
+        this address and sign in again. A script is not affected; it sends the key in
         <code class="font-mono text-xs">X-Api-Key</code>.
       </p>
     }

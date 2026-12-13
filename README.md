@@ -8,18 +8,17 @@ dotnet run --project ATR.WebUI
 ```
 
 The first command builds and tests the backend and the client; the second serves both on
-`http://127.0.0.1:38610`, the development address `ATR.WebUI/Properties/launchSettings.json` sets, once
-`CREDENTIALS_DIRECTORY` names a directory with an API key file and a session key
-([docs/development.md](docs/development.md) creates one). For client development, run
+`https://atr-dev.localhost:38610`, the development name and port `ATR.WebUI/Properties/launchSettings.json` sets,
+once `CREDENTIALS_DIRECTORY` names a directory with an API key file, a session key and a development certificate
+([docs/development.md](docs/development.md) creates all three). For client development, run
 `npm start --prefix ATR.WebUI.Client` beside it.
 
-The backend reads report snapshots that a root timer saves from ATR, so it runs as an unprivileged account, binds
-to loopback, and does not run ATR itself. It answers a request for a report only with an API key or a browser
-session that a key started. The design and the stages that build it are in
-[docs/plan.md](docs/plan.md).
+The backend reads report snapshots that a root timer saves from ATR, so it runs as an unprivileged account, listens on
+loopback with HTTPS alone, and does not run ATR itself. It answers a request for a report only with an API key or
+a browser session that a key started. The design and the stages that build it are in [docs/plan.md](docs/plan.md).
 
-Requirements: .NET SDK 10.0, Node.js 22.22.3 or later. An ATR agent session builds the repository with the steps in
-[docs/development.md](docs/development.md).
+Requirements: .NET SDK 10.0, Node.js 22.22.3 or later, OpenSSL 3.5 or later on the host. An ATR agent session builds
+the repository with the steps in [docs/development.md](docs/development.md).
 
 ## Install on an EL9 or EL10 host with ATR
 
@@ -35,30 +34,39 @@ dotnet publish ATR.WebUI -c Release -o publish
 ```
 
 ```bash
-sudo bash packaging/install.sh
+sudo bash packaging/install.sh --tls-org DagNodes --tls-unit PROD
 ```
 
-`install.sh` stops before it changes the host when `publish/wwwroot/index.html` is missing, which happens when
-the client build did not run before `dotnet publish`. It installs the backend in `/usr/local/lib/atr-webui`,
-the collector, the units, and the `sysusers.d` and `tmpfiles.d` files; creates the `atr-webui` account and
-the snapshot directory; loads the SELinux module `nginx_upstream` where the host lacks it and gives TCP port 28626
-its type, `nginx_upstream_port_t`; creates the session key and, for the operator who ran `sudo`, an API key
-([API keys and sign-in](#api-keys-and-sign-in)); restores the SELinux label of
-every path it installs; and reloads systemd. It runs again after every update and does not start a unit: it ends with
-the steps that remain, which on a first install are:
+`--tls-org` and `--tls-unit` name the organisation and the unit in the subjects of the certificate the first install
+generates ([HTTPS and certificates](#https-and-certificates)); a later run does not need them. `install.sh` decides
+every step before it changes the host, and stops with nothing changed when `publish/wwwroot/index.html` is missing
+(the client build did not run before `dotnet publish`), when a first install lacks `--tls-org` or `--tls-unit`, or
+when `/etc/atr-webui` holds a file that its new mode would expose. It then loads the SELinux module `nginx_upstream`
+where the host lacks it and gives TCP port 28626 its type, `nginx_upstream_port_t`; generates the certificate, or
+checks the pair in place, before it touches the installed build, so a pair that fails the check leaves the previous
+build running; installs the backend in `/usr/local/lib/atr-webui`, the collector and the certificate script in
+`/usr/local/libexec/atr-webui`, the units, and the `sysusers.d` and `tmpfiles.d` files; creates the `atr-webui`
+account and the snapshot directory; creates the session key and, for the operator who ran `sudo`, an API key
+([API keys and sign-in](#api-keys-and-sign-in)); restores the SELinux label of every path it installs; and reloads
+systemd. It runs again after every update and does not start a unit: it ends with the steps that remain, which on
+a first install are:
 
 ```bash
 sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer
 sudo systemctl start atr-webui-snapshot.service
-curl -s http://127.0.0.1:28626/up
-curl -s -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) http://127.0.0.1:28626/api/overview
+curl -s --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem https://atr.localhost:28626/up
+curl -s --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem \
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) https://atr.localhost:28626/api/overview
 ```
 
 The timer saves a snapshot every 15 minutes into `/var/lib/atr-webui/snapshots`, and the second command saves
 the first one at once. The snapshot directory carries the setgid bit, so the files of every run the root collector
 writes there are readable by root and the `atr-webui` group alone. systemd starts the backend on the first connection
 to `127.0.0.1:28626` and passes it the open socket; the backend runs with `PrivateNetwork=yes` and does not open
-a connection of its own.
+a connection of its own. `atr.localhost` resolves to the loopback address through `nss-myhostname` on EL10, and
+Firefox and Chrome resolve every `*.localhost` name to loopback themselves; `127.0.0.1 atr.localhost` in
+`/etc/hosts` pins the name where neither holds, and `install.sh` warns about a name of the certificate that does not
+resolve.
 
 ### The port's SELinux type
 
@@ -77,17 +85,166 @@ sudo semanage port -l -C | grep -w 28626      # the port carries the type
 `sudo bash packaging/install.sh --no-port-label` installs without the module and the label. The port then keeps the
 type the host gives it, `unreserved_port_t` when it has none, which an ATR agent session may connect to.
 
-From another machine, forward the port over SSH and open `http://atr.localhost:28626`, with
-`127.0.0.1 atr.localhost` in that machine's hosts file:
+From another machine, forward the port over SSH, trust the root there ([Trust](#trust)), and open
+`https://atr.localhost:28626`:
 
 ```bash
 ssh -L 28626:127.0.0.1:28626 admin@host
 ```
 
+## HTTPS and certificates
+
+The service speaks HTTPS alone, TLS 1.3 and HTTP/1.1, on every socket systemd passes it. There is no HTTP listener and
+no redirect: a request in clear text fails the TLS handshake. The host's crypto policy chooses the key exchange, the
+cipher suites and the signature algorithms, since .NET hands the handshake to the system's OpenSSL. Under the
+`FUTURE` policy with OpenSSL 3.5 a connection negotiates the hybrid group `X25519MLKEM768`, which protects recorded
+traffic against a later quantum computer whatever the certificate's algorithm. Refusing the classical groups is
+a crypto-policy subpolicy of the host (`update-crypto-policies`), not a setting of this service.
+
+### The certificate directory
+
+`/etc/atr-webui/ws-certs.d` holds the certificates the service may present, in the form Cockpit uses, per base name:
+
+| File | Mode | Holds |
+|---|---|---|
+| `<name>.cert` | 0644 | the leaf, then its intermediates, each issued by the next, in PEM; certificates alone |
+| `<name>.key` | 0600 | the leaf's private key in PEM, not encrypted, since the service starts unattended |
+| `<name>-ca.pem` | 0644 | the root the chain ends in, for clients to trust; the service does not send it |
+
+A file counts when it is a regular file named `<base>.cert`, `<base>.key` or `<base>-ca.pem`, the base matching
+`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. The service presents the `.cert` whose complete file name is last in byte order,
+with the `.key` of the same base name, as `cockpit-tls` does, and does not start when that pair fails a check: it
+does not fall back to an earlier pair. `/etc/atr-webui` is `root:root 0755`, so a client reads the public files in
+place; `api-keys`, `session-key` and every `.key` stay 0600.
+
+`atr-webui.service` loads the directory with `LoadCredential=tls:/etc/atr-webui/ws-certs.d`, which copies each file
+when the service starts: a replaced file reaches the service at its next restart. The service receives every key of
+the directory, so a backup or a replaced set is kept outside it. At start it checks the selected pair: the key
+against the leaf, the dates of every certificate, a leaf that is not a CA and serves TLS, its key (ECDSA on P-256,
+P-384 or P-521, RSA of 3072 bits or more, ML-DSA-65 or ML-DSA-87), the chain under the `-ca.pem` where there is one,
+no root inside the `.cert`, and every name in `AllowedHosts` among the certificate's names. The journal names the file,
+the subject, the algorithm, the SHA-256 fingerprint and the end, with a warning when fewer than 30 days remain.
+
+```bash
+sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh check
+```
+
+`check` runs the same file checks on the selected pair, prints what a client sees, and prints an `openssl s_client`
+line that verifies a connection to port 28626. The checks that depend on the service's configuration are the
+service's at start.
+
+### The generated set
+
+The first install generates `0-self-signed.cert`, `0-self-signed.key` and `0-self-signed-ca.pem`: a root and a leaf
+for `atr.localhost`, ECDSA P-384, valid for 397 days. The root's subject names the organisation, the unit, the node and
+the time (`DagNodes PROD (node-a) ATR Web Root CA 20261213T150207Z`), so it stands beside the organisation's other
+roots in a trust list, and its name constraints permit the leaf's names alone. The script draws the root's key in
+memory, signs the leaf, and drops the key: nothing signs under that root again, so every new leaf comes with a new
+root, which every client imports again.
+
+```bash
+sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh generate --replace
+sudo systemctl restart atr-webui.service
+```
+
+`generate --replace` draws a new set and keeps the organisation, the unit, the node, the names and the algorithm of
+the one it replaces; `--tls-host`, `--tls-ip`, `--tls-no-ip`, `--tls-node` and `--tls-algorithm` (`ecdsa-p384`,
+`ml-dsa-65`, `ml-dsa-87`) change them. The replaced set moves to `/etc/atr-webui/ws-certs.previous`, and `restore`
+returns to it while a client still trusts the old root. A run that was stopped in the middle is finished or undone
+by the next run of the script or of `install.sh`.
+
+The yearly replacement: generate the new set, import its root on every client, verify the service with it, restart
+the service, then remove the old root from the clients. An expired certificate is replaced the same way, on the host;
+until then a client that verifies the chain refuses the service.
+
+### A kept root
+
+Where importing a root on every client at each renewal costs more than keeping a key safe, the operator keeps the
+root's key and signs later leaves under the same root:
+
+```bash
+sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh generate --replace --tls-keep-root /run/media/admin/vault
+sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh generate --replace \
+    --tls-root-key /run/media/admin/vault/atr-webui-root_node-a_20261213T150207Z.key
+```
+
+The first command writes the new root's key and certificate into the named directory, which must exist and lie outside
+`/etc/atr-webui`: an external encrypted drive, mounted for the run, is the place for it. The key is encrypted
+(PKCS #8, AES-256, PBKDF2-SHA256 with 600000 iterations) under a passphrase of 12 characters or more that the script
+reads from the terminal, never from an argument, the environment or a file. A kept root lasts five years
+(`--tls-root-days` changes it); each leaf lasts 397 days, and ends with the root at the latest. The second command
+reads the passphrase once and signs a new leaf under the kept root, so the clients keep the root they trust. Its
+names stay inside the root's name constraints: a new name needs a new root. A root used once and dropped stays the
+stronger form, and the default: a kept key that leaks signs for those names until the root ends. `install.sh` never
+keeps a root.
+
+### An operator's pair
+
+An operator's pair from the organisation's own CA, copied as root, the key first:
+
+```bash
+sudo install -m 0600 -o root -g root site.key /etc/atr-webui/ws-certs.d/50-site.key
+sudo install -m 0644 -o root -g root site-chain.pem /etc/atr-webui/ws-certs.d/50-site.cert
+sudo install -m 0644 -o root -g root site-root.pem /etc/atr-webui/ws-certs.d/50-site-ca.pem
+sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh check
+sudo systemctl restart atr-webui.service
+```
+
+Any name that sorts after `0-self-signed` is selected. The `-ca.pem` is optional: without it the chain is not checked
+against a root, and clients use the system store or the issuer's root. The certificate needs the names in
+`AllowedHosts` ([Configuration](#configuration)). Removing a selected pair selects the next one down, which can be
+another pair, a generated pair that has expired, or none: `check` after the removal and before the restart shows
+which. The scripts of this project never write, replace or remove a file whose name is not `0-self-signed`.
+
+### Trust
+
+```bash
+curl --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem https://atr.localhost:28626/up
+```
+
+A browser imports the selected pair's `-ca.pem` as a certificate authority, after the operator compares its SHA-256
+fingerprint with the one the script printed: in Firefox, Settings, Privacy & Security, View Certificates,
+Authorities, Import, trusted to identify websites; in Chrome, Settings, Privacy and security, Security, Manage
+certificates, then the authorities installed by the user. A managing machine keeps the root under the name `check`
+prints, `atr-webui-root_<node>_<time>.pem`. Not checked yet: the import in either browser on EL10, which is the
+operator's host run.
+
+### Addresses: socket drop-ins
+
+The address is the socket unit's, and a drop-in changes it; `install.sh` replaces its unit files and never writes into
+`atr-webui.socket.d` or `atr-webui.service.d`. The service serves every socket it is passed:
+
+```ini
+# /etc/systemd/system/atr-webui.socket.d/listen.conf
+[Socket]
+ListenStream=
+ListenStream=127.0.0.1:28626
+ListenStream=[::1]:28626
+```
+
+The listeners of one host share a port, and the sign-in page builds the address to sign in at from its own port.
+
+An address outside loopback is supported once the local hardening of stage A9b is in and the operator's run on
+a host with such an address has passed; until then it is the operator's test. It needs all of:
+
+- `IPAddressAllow=` for the clients' networks in a drop-in of the socket unit, and the same in one of the service
+  unit, with `FreeBind=yes` where the address comes up after the socket;
+- the firewall opening the port to those networks alone;
+- the name clients use in `AllowedHosts`, and in `Session:Host` when browsers sign in under it, as `Environment=`
+  lines in a drop-in of the service; with `Session:Host` set to that name, `atr.localhost` serves API keys alone;
+- a certificate that holds the name or the address (`generate --replace --tls-host … --tls-ip …`, or an operator's
+  pair);
+- for another port, `semanage port -a -t nginx_upstream_port_t -p tcp <port>`: `install.sh` labels 28626 alone.
+
+What it gives up: on this host the port's SELinux type keeps agent sessions away, while a remote client is held by TLS
+and the API key alone; the failed-attempt limit is one count for the service, so a remote client that sends refused
+keys delays every sign-in; and the reports describe the host's security posture.
+
 ## API keys and sign-in
 
 ```bash
-curl -s -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) http://atr.localhost:28626/api/reports/layout
+curl -s --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem \
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) https://atr.localhost:28626/api/reports/layout
 ```
 
 Every `/api` route answers 401 without an API key or a session; `/up` and the pages themselves need neither, since
@@ -95,32 +252,33 @@ they hold no report data. A script sends its key in `X-Api-Key` on each request.
 the header as a file on a file descriptor (`-H @file`, Bash process substitution): a key written into the command
 line is readable by every account on the host while `curl` runs.
 
-A browser opens `http://atr.localhost:28626`, which needs `127.0.0.1 atr.localhost` in `/etc/hosts`, and asks for the
-key once: the service answers with the cookie `__Host-atr-session` (`Secure; HttpOnly; SameSite=Strict`), and the page
-does not keep the key. The session ends after 30 days without a request and at the latest 90 days after the sign-in
-(`Session:IdleTimeoutDays`, `Session:AbsoluteLifetimeDays`). "Sign out" in the page header removes the cookie
-from that browser. It does not revoke the session: the service does not keep a list of sessions, so a copy of the
-cookie works until the session's end, and another tab whose request is answered after the sign-out can set the
-cookie again. Removing the key's line, or replacing the session key, ends its sessions at the restart.
+A browser opens `https://atr.localhost:28626` and asks for the key once: the service answers with the cookie
+`__Host-atr-session` (`Secure; HttpOnly; SameSite=Strict`), and the page does not keep the key. The session ends after
+30 days without a request and at the latest 90 days after the sign-in (`Session:IdleTimeoutDays`,
+`Session:AbsoluteLifetimeDays`). "Sign out" in the page header removes the cookie from that browser. It does not
+revoke the session: the service does not keep a list of sessions, so a copy of the cookie works until the session's
+end, and another tab whose request is answered after the sign-out can set the cookie again. Removing the key's line,
+or replacing the session key, ends its sessions at the restart.
 
-The browser signs in under `atr.localhost` alone (`Session:Host`); under `localhost` or `127.0.0.1` the sign-in is
-a 403, and the page shows the address to open. A browser keeps a cookie for a host name and sends it to every port of that name, so a cookie set under
-`127.0.0.1` would go to every other program that listens on the loopback address. Under `atr.localhost` it goes to
-this service, and to a listener that another local program opens when the operator visits it as
-`http://atr.localhost:<its port>`: do not open such an address while signed in. An API key in `X-Api-Key` is
+The browser signs in under `atr.localhost` alone (`Session:Host`); under another allowed name the sign-in is a 403,
+and the page shows the address to open. A browser keeps a cookie for a host name and sends it to every port of that
+name, so a cookie set under `127.0.0.1` would go to every other program that listens on the loopback address. Under
+`atr.localhost` it goes to this service, and to a listener that another local program opens when the operator visits
+it as `https://atr.localhost:<its port>`: do not open such an address while signed in. An API key in `X-Api-Key` is
 accepted under every name in `AllowedHosts`.
 
-`install.sh` creates both secrets on its first run, in `/etc/atr-webui` (`root:root`, mode 0700), and keeps them
+`install.sh` creates both secrets on its first run, in `/etc/atr-webui` (`root:root`, mode 0755), and keeps them
 on every later run:
 
 | File | Holds | Replace or remove it to |
 |---|---|---|
-| `/etc/atr-webui/api-keys` | one `name prefix sha256` line per key, the name the operator's account | revoke a key: delete its line |
-| `/etc/atr-webui/session-key` | 32 random bytes that sign the session cookie | sign every browser out: `sudo rm /etc/atr-webui/session-key`, then `install.sh` |
+| `/etc/atr-webui/api-keys` | one `name prefix sha256` line per key, the name the operator's account; 0600 | revoke a key: delete its line |
+| `/etc/atr-webui/session-key` | 32 random bytes that sign the session cookie; 0600 | sign every browser out: `sudo rm /etc/atr-webui/session-key`, then `install.sh` |
 | `~/.config/atr-webui/api-key` | the operator's key, `atr.<prefix>.<secret>`, mode 0600 | — |
 
 The key file holds hashes, so root does not keep a copy of a key, and `install.sh` does not print one. The service reads
-both files when it starts, so each change takes effect with `sudo systemctl restart atr-webui.service`.
+both files when it starts, so each change takes effect with `sudo systemctl restart atr-webui.service`. A certificate
+change does not touch either file, so it signs no browser out.
 
 ```bash
 sudo bash packaging/install.sh --new-api-key      # a new key for the operator who runs it
@@ -133,7 +291,8 @@ A second operator gets a key the same way. `install.sh` runs one at a time on a 
 between the two files is finished by that operator's next run, which prints what it did.
 
 Once ten key checks of the last minute have failed, no key is checked until the oldest of them is a minute old
-(429 with `Retry-After`); a browser that is signed in keeps working meanwhile. The service log names a key by its prefix, the second field of its line.
+(429 with `Retry-After`); a browser that is signed in keeps working meanwhile. The service log names a key by its
+prefix, the second field of its line.
 
 The port's SELinux type still decides which confined programs reach the listener at all: `ai_tools_t`, an ATR
 agent session, may connect to `http_port_t`, and with ATR's `localipc` group to unlabeled, unreserved and ephemeral
@@ -144,21 +303,23 @@ home is likewise outside what an agent session reads.
 
 The backend reads `appsettings.json` from `/usr/local/lib/atr-webui` and environment variables, which take
 precedence; a key's `:` is `__` in a variable name. Set variables in a drop-in (`systemctl edit atr-webui.service`)
-as `Environment=` lines. The address the installed service answers on is the socket unit's `ListenStream`
-(`systemctl edit atr-webui.socket`); `Listen:Url` applies when systemd does not pass a socket, as under `dotnet run`:
+as `Environment=` lines. The addresses the installed service answers on are the socket unit's `ListenStream` lines
+([socket drop-ins](#addresses-socket-drop-ins)); `Listen:Url` applies when systemd does not pass a socket, as under
+`dotnet run`:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `Listen:Url` | `http://127.0.0.1:28626` | `http://` with `localhost` or an IP literal and a port; the service does not start on another form |
-| `Listen:AllowNonLoopback` | `false` | accept an address outside loopback for `Listen:Url`; the listener is plain HTTP, so a key and a session cookie cross the network in clear text |
-| `AllowedHosts` | `localhost;127.0.0.1;[::1];atr.localhost` | the `Host` names a request may carry (`atr.localhost` needs `127.0.0.1 atr.localhost` in `/etc/hosts`); a listener on another address needs its name here, and another name is a 400 |
+| `Listen:Url` | `https://127.0.0.1:28626` | `https://` with `localhost` or an IP literal and a port; the service does not start on another form |
+| `Listen:AllowNonLoopback` | `false` | accept an address outside loopback for `Listen:Url` |
+| `AllowedHosts` | `atr.localhost` | the `Host` names a request may carry, separated by `;`, each a DNS name or an IP address of the certificate; a wildcard stops the start, and another name is a 400 |
 | `Snapshots:Root` | `/var/lib/atr-webui/snapshots` | the directory that holds `current` and `runs/` |
 | `Snapshots:StaleAfter` | `00:45:00` | a report whose run started longer ago than this shows as stale |
-| `Session:Host` | `atr.localhost` | the one host name, without a port, under which a browser signs in and the session cookie is read |
+| `Session:Host` | `atr.localhost` | the one DNS name, among `AllowedHosts`, under which a browser signs in and the session cookie is read |
 | `Session:IdleTimeoutDays` | `30` | a session without a request for this many days has ended; 1 to 3650, at most the absolute lifetime |
 | `Session:AbsoluteLifetimeDays` | `90` | a session ends this many days after its sign-in; 1 to 3650 |
 | `Serilog:MinimumLevel:Default` | `Information` | log level; the log goes to the journal as compact JSON |
 
-The collector's paths are fixed: `/usr/local/libexec/ai-tools/ai-tools-admin` and `/usr/local/bin/ai-tools`.
+The TLS protocol (1.3) and HTTP/1.1 are fixed in the code, and no setting loosens them. The collector's paths are
+fixed: `/usr/local/libexec/ai-tools/ai-tools-admin` and `/usr/local/bin/ai-tools`.
 
 Licensed under MIT; see [LICENSE](LICENSE).

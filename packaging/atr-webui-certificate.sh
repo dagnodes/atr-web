@@ -11,12 +11,19 @@
 #   generate  writes the generated set: 0-self-signed.cert (the leaf), 0-self-signed.key (its key) and
 #             0-self-signed-ca.pem (the root that issued it), both certificates valid for the same 397 days. The
 #             root's key exists in one subshell, which turns off tracing and automatic export, sets the core file
-#             size limit to 0, and hands the key to openssl through pipes. The key reaches no file, command line,
-#             environment of a command, or output of the script. Whether the host keeps a crashed process's memory
-#             is its own policy: a core dump piped to a program, as systemd-coredump takes one, is not bound by that
-#             limit (core(5)). Once the subshell ends nothing signs under that root, so a new leaf always comes with
-#             a new root. Refused while 0-self-signed.cert exists unless --replace is given. No other name is
-#             touched: every other name in the directory is the operator's.
+#             size limit to 0, and hands the key to openssl through pipes. By default the key reaches no file,
+#             command line, environment of a command, or output of the script. Whether the host keeps a crashed
+#             process's memory is its own policy: a core dump piped to a program, as systemd-coredump takes one, is
+#             not bound by that limit (core(5)). Once the subshell ends nothing signs under that root, so a new leaf
+#             always comes with a new root, which every client imports again. Refused while 0-self-signed.cert
+#             exists unless --replace is given. No other name is touched: every other name in the directory is the
+#             operator's.
+#
+#             A kept root, where the operator asks for one: --tls-keep-root DIR writes the new root's key, encrypted
+#             under a passphrase, and its certificate into DIR, and the root lasts 1826 days; --tls-root-key FILE
+#             signs the new leaf under such a root, so that clients keep the root they trust. The passphrase comes
+#             from the terminal alone. A root used once and dropped is the stronger form; a kept root saves the root
+#             import at every renewal, and its key has to be kept safe for as long as the root lasts.
 #   restore   puts the previous generated set back, and keeps the one it replaces as the previous. Refused when the
 #             previous set does not check out or is not valid now, before the current set is touched.
 #   check     checks the files of every stored pair (a key's mode and owner, certificates alone in the public files),
@@ -80,6 +87,17 @@
 #   --tls-no-ip         no IP address
 #   --tls-algorithm A   ecdsa-p384 (default, with SHA-384), ml-dsa-65 or ml-dsa-87, for the root and the leaf alike;
 #                       a regeneration keeps the leaf's
+#   --tls-keep-root DIR keep the new root: its key, encrypted PKCS #8 (AES-256, PBKDF2-SHA256 with 600000 iterations)
+#                       under a passphrase of 12 characters or more read twice from the terminal, and its certificate,
+#                       as atr-webui-root_<label>_<time>.key and .pem in DIR. DIR is an existing directory, given as
+#                       an absolute path, outside /etc/atr-webui: an external encrypted drive, mounted for the run, is
+#                       the place for it. A file there is never replaced. Without the option nothing is kept
+#   --tls-root-days N   how long a kept root lasts: 397 to 3650 days, 1826 by default
+#   --tls-root-key FILE sign the leaf under a kept root: FILE is the .key this script kept, the .pem beside it is the
+#                       root, and its passphrase is read once from the terminal. The organisation, the unit, the label
+#                       and the algorithm are the root's; the names stay inside its name constraints, so a new name
+#                       needs a new root; the leaf ends with the root at the latest, and the root has more than 30 days
+#                       left
 #   --dry-run           check the inputs and print what would be generated; change nothing, take no lock
 #
 # Test hooks, read only with --root or --credentials: ATR_WEBUI_CERT_STOP_AFTER=<step> exits with status 97 where a
@@ -92,6 +110,8 @@ export LC_ALL=C
 
 readonly GENERATED_BASE=0-self-signed
 readonly LIFETIME_DAYS=397 WARN_DAYS=30 PORT=28626 DEV_PORT=38610
+# A kept root (--tls-keep-root): how long it lasts, and how its key is encrypted.
+readonly KEPT_ROOT_DAYS=1826 MAX_ROOT_DAYS=3650 MIN_PASSPHRASE=12 KEPT_KEY_ITERATIONS=600000
 readonly SUFFIXES=(.cert .key -ca.pem)
 readonly BASE_FORM='[A-Za-z0-9][A-Za-z0-9._-]{0,63}'
 readonly ORG_FORM='^[A-Za-z0-9]([A-Za-z0-9 ._-]*[A-Za-z0-9._-])?$'
@@ -108,7 +128,8 @@ say() { printf 'atr-webui-certificate.sh: %s\n' "$1"; }
 
 usage='usage: atr-webui-certificate.sh generate|restore|check|state [--root DIR | --credentials DIR] [--lock-fd N]
        generate: [--replace] [--dry-run] [--tls-org ORG] [--tls-unit UNIT] [--tls-node LABEL] [--tls-host NAME]...
-                 [--tls-ip ADDRESS]... [--tls-no-ip] [--tls-algorithm ecdsa-p384|ml-dsa-65|ml-dsa-87]'
+                 [--tls-ip ADDRESS]... [--tls-no-ip] [--tls-algorithm ecdsa-p384|ml-dsa-65|ml-dsa-87]
+                 [--tls-keep-root DIR [--tls-root-days N] | --tls-root-key FILE]'
 
 (($# > 0)) || die "${usage}"
 command="$1"
@@ -119,11 +140,12 @@ case "${command}" in
 esac
 
 root="" credentials="" lock_fd="" replace=no dry_run=no
-org="" unit="" node="" algorithm="" hosts_given=no ips_given=no
+org="" unit="" node="" algorithm="" hosts_given=no ips_given=no keep_root="" root_key="" root_days=""
 hosts=() ips=()
 while (($# > 0)); do
     case "$1" in
-        --root | --credentials | --lock-fd | --tls-org | --tls-unit | --tls-node | --tls-host | --tls-ip | --tls-algorithm)
+        --root | --credentials | --lock-fd | --tls-org | --tls-unit | --tls-node | --tls-host | --tls-ip | --tls-algorithm \
+            | --tls-keep-root | --tls-root-key | --tls-root-days)
             [[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value"
             case "$1" in
                 --root) root="$2" ;;
@@ -135,6 +157,9 @@ while (($# > 0)); do
                 --tls-host) hosts+=("$2") hosts_given=yes ;;
                 --tls-ip) ips+=("$2") ips_given=yes ;;
                 --tls-algorithm) algorithm="$2" ;;
+                --tls-keep-root) keep_root="$2" ;;
+                --tls-root-key) root_key="$2" ;;
+                --tls-root-days) root_days="$2" ;;
             esac
             shift 2
             ;;
@@ -155,13 +180,20 @@ while (($# > 0)); do
 done
 generation_options_given() {
     [[ "${replace}" == yes || "${dry_run}" == yes || "${hosts_given}" == yes || "${ips_given}" == yes ]] \
-        || [[ -n "${org}${unit}${node}${algorithm}" ]]
+        || [[ -n "${org}${unit}${node}${algorithm}${keep_root}${root_key}${root_days}" ]]
 }
 if [[ "${command}" != generate ]] && generation_options_given; then
     die "the --tls- options, --replace and --dry-run belong to generate"
 fi
 [[ -z "${root}" || -z "${credentials}" ]] || die "--root and --credentials exclude each other"
 [[ -z "${lock_fd}" || "${lock_fd}" =~ ^[0-9]+$ ]] || die "--lock-fd needs a descriptor number"
+[[ -z "${keep_root}" || -z "${root_key}" ]] || die "--tls-keep-root and --tls-root-key exclude each other: the first
+  keeps a new root, the second signs under one that was kept"
+if [[ -n "${root_days}" ]]; then
+    [[ -n "${keep_root}" ]] || die "--tls-root-days sets how long a root kept with --tls-keep-root lasts"
+    { [[ "${root_days}" =~ ^[1-9][0-9]{0,3}$ ]] && ((root_days >= LIFETIME_DAYS && root_days <= MAX_ROOT_DAYS)); } \
+        || die "--tls-root-days ${root_days}: ${LIFETIME_DAYS} to ${MAX_ROOT_DAYS} days"
+fi
 if [[ -n "${credentials}" ]]; then
     [[ "${credentials}" == /* && -d "${credentials}" ]] || die "--credentials needs an existing absolute directory"
 fi
@@ -194,12 +226,19 @@ done
 
 # What an exit removes: a set being written, which a failure must not leave behind, and the temporary files.
 discard_on_failure="" work_dir="" issue_log=""
+# The files of a kept root this run wrote, which a failure before the set is staged removes: such a root is in no set.
+discard_kept=()
+# The kept root's files stage_set names.
+kept_key="" kept_cert=""
 cleanup() {
     local path
     for path in "${discard_on_failure}" "${work_dir}" "${issue_log}"; do
         if [[ -n "${path}" ]]; then
             rm -rf -- "${path}"
         fi
+    done
+    for path in "${discard_kept[@]}"; do
+        rm -f -- "${path}"
     done
 }
 trap cleanup EXIT
@@ -835,31 +874,130 @@ root_stamp_taken() {
     return 1
 }
 
+# read_root_parts <root>: root_org, root_unit, root_node and root_stamp from the subject this script gives a root,
+# O=<org>, OU=<unit>, CN=<org> <unit> (<label>) ATR Web Root CA <time>; fails for any other subject.
+read_root_parts() {
+    local subject cn
+    subject="$(subject_of "$1" 2> /dev/null)" || return 1
+    [[ "${subject}" =~ ^CN=([^,]+),OU=([^,]+),O=([^,]+)$ ]] || return 1
+    cn="${BASH_REMATCH[1]}" root_unit="${BASH_REMATCH[2]}" root_org="${BASH_REMATCH[3]}"
+    [[ "${cn}" =~ ^(.*)\ \(([a-z0-9][a-z0-9.-]*)\)${ROOT_CN_TEXT}([0-9]{8}T[0-9]{6}Z)$ \
+        && "${BASH_REMATCH[1]}" == "${root_org} ${root_unit}" ]] || return 1
+    root_node="${BASH_REMATCH[2]}" root_stamp="${BASH_REMATCH[3]}"
+}
+
+# outside_parent <dir>: <dir>, its links resolved, is neither the directory that holds the certificate directory
+# (/etc/atr-webui, or the development credentials directory) nor inside it. The unit passes ws-certs.d to the service,
+# and /etc/atr-webui is readable to every local account, so a kept root's key stays out of both.
+outside_parent() {
+    local dir parent
+    dir="$(cd -- "$1" 2> /dev/null && pwd -P)" || return 1
+    parent="$(cd -- "${PARENT}" 2> /dev/null && pwd -P)" || return 0
+    [[ "${dir}" != "${parent}" && "${dir}" != "${parent}/"* ]]
+}
+
+# has_terminal: the run can ask for a passphrase, which a kept root's key takes from the terminal alone.
+has_terminal() { { : < /dev/tty; } 2> /dev/null; }
+
+# check_kept_root_options: --tls-keep-root and --tls-root-key, checked before any change. For --tls-root-key, the
+# kept root's organisation, unit, label and algorithm become the generation's: an option that names another one is
+# refused. kept_root_cert is the root beside the key.
+kept_root_cert=""
+check_kept_root_options() {
+    if [[ -n "${keep_root}" ]]; then
+        [[ "${keep_root}" == /* && -d "${keep_root}" ]] || die "--tls-keep-root ${keep_root}: an existing directory,
+  given as an absolute path; the script does not create it, so that a mistyped path does not put the key on this
+  host's disk"
+        outside_parent "${keep_root}" || die "--tls-keep-root ${keep_root} lies in ${PARENT}; a kept root's key stays
+  outside it, on an external encrypted drive mounted for the run"
+    fi
+    [[ -n "${root_key}" ]] || return 0
+    [[ "${root_key}" == /*.key ]] || die "--tls-root-key ${root_key}: the absolute path of a .key this script kept"
+    kept_root_cert="${root_key%.key}.pem"
+    eligible "${root_key}" || die "--tls-root-key ${root_key} is not a regular file"
+    eligible "${kept_root_cert}" || die "${kept_root_cert}, the root kept beside ${root_key}, is missing"
+    outside_parent "${root_key%/*}" || die "--tls-root-key ${root_key} lies in ${PARENT}; a kept root's key stays outside it"
+    labels_are "${root_key}" "ENCRYPTED PRIVATE KEY" \
+        || die "${root_key} is not a key this script kept: one ENCRYPTED PRIVATE KEY block"
+    { labels_are "${kept_root_cert}" CERTIFICATE && self_signed "${kept_root_cert}"; } \
+        || die "${kept_root_cert} is not one root certificate signed by its own key"
+    read_root_parts "${kept_root_cert}" || die "${kept_root_cert} does not carry the subject this script gives a root"
+    local kept_algorithm t end
+    kept_algorithm="$(algorithm_of "${kept_root_cert}")" || die "${kept_root_cert} has a key this script does not generate"
+    [[ -z "${org}" || "${org}" == "${root_org}" ]] || die "--tls-org ${org}: the kept root's organisation is ${root_org}"
+    [[ -z "${unit}" || "${unit}" == "${root_unit}" ]] || die "--tls-unit ${unit}: the kept root's unit is ${root_unit}"
+    [[ -z "${node}" || "${node}" == "${root_node}" ]] || die "--tls-node ${node}: the kept root's label is ${root_node}"
+    [[ -z "${algorithm}" || "${algorithm}" == "${kept_algorithm}" ]] \
+        || die "--tls-algorithm ${algorithm}: the kept root is ${kept_algorithm}, and its leaves use the same algorithm"
+    org="${root_org}" unit="${root_unit}" node="${root_node}" algorithm="${kept_algorithm}"
+    t="$(now)"
+    { end="$(date_of "${kept_root_cert}" enddate)" && valid_at "${t}" "${kept_root_cert}"; } \
+        || die "${kept_root_cert} is not valid at $(utc "${t}"); generate without --tls-root-key draws a new root"
+    ((end - t > WARN_DAYS * 86400)) || die "${kept_root_cert} ends at $(utc "${end}"), within ${WARN_DAYS} days;
+  generate without --tls-root-key draws a new root"
+}
+
+# names_within_kept_root: every name the leaf is asked for lies inside the kept root's permitted name constraints, a DNS
+# name at or below a permitted one and an address equal to a permitted single address; a leaf with another name would
+# not verify under the root.
+names_within_kept_root() {
+    local text line name permitted ok
+    local -a dns=() addresses=() outside=()
+    text="$(openssl x509 -in "${kept_root_cert}" -noout -ext nameConstraints 2> /dev/null)" \
+        || die "the name constraints of ${kept_root_cert} cannot be read"
+    while IFS= read -r line; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        case "${line}" in
+            Excluded:*) break ;;
+            DNS:*) dns+=("${line#DNS:}") ;;
+            IP:*/255.255.255.255 | IP:*/FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF)
+                # A single address, which openssl prints with its full mask; an IPv6 one in eight groups.
+                permitted="${line#IP:}"
+                if permitted="$(canonical_ip "${permitted%/*}")"; then
+                    addresses+=("${permitted}")
+                fi
+                ;;
+        esac
+    done <<< "${text}"
+    for name in "${hosts[@]}"; do
+        ok=no
+        for permitted in "${dns[@]}"; do
+            [[ "${name}" == "${permitted}" || "${name}" == *".${permitted}" ]] && ok=yes
+        done
+        [[ "${ok}" == yes ]] || outside+=("${name}")
+    done
+    for name in "${ips[@]}"; do
+        ok=no
+        for permitted in "${addresses[@]}"; do
+            [[ "${name}" == "${permitted}" ]] && ok=yes
+        done
+        [[ "${ok}" == yes ]] || outside+=("${name}")
+    done
+    local allowed=("${dns[@]}" "${addresses[@]}")
+    ((${#outside[@]} == 0)) || die "${kept_root_cert} permits the names ${allowed[*]}, and not ${outside[*]};
+  a leaf for a new name needs a new root: generate --replace without --tls-root-key"
+}
+
 # resolve_inputs: the generation's parts from the options, the set being replaced, and the defaults, checked.
 resolve_inputs() {
-    local cert ca old_subject old_cn existing=no dns_text ip_text
+    local cert ca existing=no dns_text ip_text
     cert="$(live_generated_path .cert)" ca="$(live_generated_path -ca.pem)"
     local old_org="" old_unit="" old_node="" old_algorithm=""
     local -a old_hosts=() old_ips=()
     if [[ "${replace}" == yes && -e "${cert}" ]]; then
         existing=unreadable
+        # The names are read back whole or not at all: a regeneration neither drops an address nor falls back to the
+        # default name because openssl could not read one.
         if eligible "${cert}" && eligible "${ca}" && old_algorithm="$(algorithm_of "${cert}")" \
-            && old_subject="$(subject_of "${ca}")" \
-            && [[ "${old_subject}" =~ ^CN=([^,]+),OU=([^,]+),O=([^,]+)$ ]]; then
-            old_cn="${BASH_REMATCH[1]}" old_unit="${BASH_REMATCH[2]}" old_org="${BASH_REMATCH[3]}"
-            # The names are read back whole or not at all: a regeneration neither drops an address nor falls back to
-            # the default name because openssl could not read one.
-            if [[ "${old_cn}" =~ ^(.*)\ \(([a-z0-9][a-z0-9.-]*)\)${ROOT_CN_TEXT}[0-9]{8}T[0-9]{6}Z$ \
-                && "${BASH_REMATCH[1]}" == "${old_org} ${old_unit}" ]] \
-                && old_node="${BASH_REMATCH[2]}" \
-                && dns_text="$(read_subject_alt_names "${cert}" DNS)" && [[ -n "${dns_text}" ]] \
-                && ip_text="$(read_subject_alt_names "${cert}" IP)"; then
-                mapfile -t old_hosts <<< "${dns_text}"
-                if [[ -n "${ip_text}" ]]; then
-                    mapfile -t old_ips <<< "${ip_text}"
-                fi
-                existing=yes
+            && read_root_parts "${ca}" \
+            && dns_text="$(read_subject_alt_names "${cert}" DNS)" && [[ -n "${dns_text}" ]] \
+            && ip_text="$(read_subject_alt_names "${cert}" IP)"; then
+            old_org="${root_org}" old_unit="${root_unit}" old_node="${root_node}"
+            mapfile -t old_hosts <<< "${dns_text}"
+            if [[ -n "${ip_text}" ]]; then
+                mapfile -t old_ips <<< "${ip_text}"
             fi
+            existing=yes
         fi
     fi
     if [[ "${existing}" == unreadable ]]; then
@@ -961,22 +1099,48 @@ random_certificate_serial() { printf '0x%s\n' "$(od -An -N16 -tx1 /dev/urandom |
 # computed. Tracing and automatic export are off whatever the caller set (bash -x, SHELLOPTS, an exported variable of
 # the same name), so the key is in no trace and in no environment of a command; openssl reads it from pipes. The core
 # file size limit is 0, which keeps the key out of a core file the kernel writes; a dump piped to a program is the
-# host's policy (core(5)). openssl's messages go to the issue log; they hold no key. errexit does not hold in
+# host's policy (core(5)). openssl's messages go to the issue log; they hold no key. A kept root's passphrase lives in
+# the same subshell: it is read from the terminal and reaches openssl through a pipe. errexit does not hold in
 # a function called as "issue_set || ...", so each step states its status: 4 preparing the subshell, 1 the root's
-# key, 2 the root, 3 the leaf.
+# key, 2 the root, 3 the leaf, 5 reading the passphrase, 6 a passphrase too short, 7 two entries that differ,
+# 8 writing or reading back the kept root, 9 opening the kept key, 10 a kept key that is not its root's, 11 copying
+# the kept root.
 issue_set() (
     set +x +a
     trap - DEBUG RETURN ERR
     ulimit -c 0 || exit 4
-    unset -v ca_signing_key_pem || exit 4
-    local +x ca_signing_key_pem || exit 4
-    ca_signing_key_pem="$(openssl genpkey "${key_options_list[@]}" 2>> "${issue_log}")" || exit 1
-    openssl req -new -x509 -key <(printf '%s\n' "${ca_signing_key_pem}") "${digest[@]}" \
-        -config <(printf '%s\n' '[req]' 'distinguished_name = dn' 'x509_extensions = root' 'prompt = no' '[dn]' \
-            '[root]' 'basicConstraints = critical,CA:TRUE,pathlen:0' 'keyUsage = critical,keyCertSign' \
-            'subjectKeyIdentifier = hash' "nameConstraints = critical,${permitted}") \
-        -subj "/O=${org}/OU=${unit}/CN=${root_cn}" -set_serial "$(random_certificate_serial)" \
-        -not_before "${not_before}" -not_after "${not_after}" -out "$(staged_path -ca.pem)" 2>> "${issue_log}" || exit 2
+    unset -v ca_signing_key_pem passphrase confirmation || exit 4
+    local +x ca_signing_key_pem passphrase confirmation || exit 4
+    if [[ -n "${keep_root}" ]]; then
+        printf 'atr-webui-certificate.sh: a passphrase for the root key to keep (%s characters or more): ' \
+            "${MIN_PASSPHRASE}" > /dev/tty || exit 5
+        IFS= read -rs passphrase < /dev/tty || exit 5
+        printf '\natr-webui-certificate.sh: the same passphrase again: ' > /dev/tty || exit 5
+        IFS= read -rs confirmation < /dev/tty || exit 5
+        printf '\n' > /dev/tty || exit 5
+        ((${#passphrase} >= MIN_PASSPHRASE)) || exit 6
+        [[ "${confirmation}" == "${passphrase}" ]] || exit 7
+    elif [[ -n "${root_key}" ]]; then
+        printf 'atr-webui-certificate.sh: the passphrase of %s: ' "${root_key}" > /dev/tty || exit 5
+        IFS= read -rs passphrase < /dev/tty || exit 5
+        printf '\n' > /dev/tty || exit 5
+    fi
+    if [[ -n "${root_key}" ]]; then
+        ca_signing_key_pem="$(openssl pkey -in "${root_key}" -passin fd:3 3< <(printf '%s\n' "${passphrase}") \
+            2>> "${issue_log}")" || exit 9
+        [[ "$(openssl pkey -in <(printf '%s\n' "${ca_signing_key_pem}") -pubout 2> /dev/null)" \
+            == "$(public_key_of_cert "${kept_root_cert}")" ]] || exit 10
+        cp -- "${kept_root_cert}" "$(staged_path -ca.pem)" 2>> "${issue_log}" || exit 11
+    else
+        ca_signing_key_pem="$(openssl genpkey "${key_options_list[@]}" 2>> "${issue_log}")" || exit 1
+        openssl req -new -x509 -key <(printf '%s\n' "${ca_signing_key_pem}") "${digest[@]}" \
+            -config <(printf '%s\n' '[req]' 'distinguished_name = dn' 'x509_extensions = root' 'prompt = no' '[dn]' \
+                '[root]' 'basicConstraints = critical,CA:TRUE,pathlen:0' 'keyUsage = critical,keyCertSign' \
+                'subjectKeyIdentifier = hash' "nameConstraints = critical,${permitted}") \
+            -subj "/O=${org}/OU=${unit}/CN=${root_cn}" -set_serial "$(random_certificate_serial)" \
+            -not_before "${not_before}" -not_after "${root_not_after}" -out "$(staged_path -ca.pem)" \
+            2>> "${issue_log}" || exit 2
+    fi
     openssl req -new -key "$(staged_path .key)" -subj "/O=${org}/OU=${unit}/CN=${leaf_cn}" \
         -config <(printf '%s\n' '[req]' 'distinguished_name = dn' 'prompt = no' '[dn]') 2>> "${issue_log}" \
         | openssl x509 -req -in /dev/stdin -CA "$(staged_path -ca.pem)" -CAkey <(printf '%s\n' "${ca_signing_key_pem}") \
@@ -985,6 +1149,31 @@ issue_set() (
                 'keyUsage = critical,digitalSignature' 'extendedKeyUsage = serverAuth' \
                 'subjectKeyIdentifier = hash' 'authorityKeyIdentifier = keyid') \
             -out "$(staged_path .cert)" 2>> "${issue_log}" || exit 3
+    if [[ -n "${keep_root}" ]]; then
+        # set -C: each file is created, never replaced, and a failure removes the files this subshell created alone,
+        # never one that was there; stage_set refused names that exist. Each file takes its mode before it is written,
+        # so that a default ACL on the directory does not open the key; a file system with modes of its own keeps
+        # them, which report_kept_root says.
+        set -C
+        : > "${kept_key}" || exit 8
+        if ! { { chmod 0600 -- "${kept_key}" 2> /dev/null || :; } \
+            && openssl pkcs8 -topk8 -in <(printf '%s\n' "${ca_signing_key_pem}") -v2 aes-256-cbc -v2prf hmacWithSHA256 \
+                -iter "${KEPT_KEY_ITERATIONS}" -passout fd:3 3< <(printf '%s\n' "${passphrase}") \
+                >> "${kept_key}" 2>> "${issue_log}"; }; then
+            rm -f -- "${kept_key}"
+            exit 8
+        fi
+        if ! : > "${kept_cert}"; then
+            rm -f -- "${kept_key}"
+            exit 8
+        fi
+        if ! { { chmod 0644 -- "${kept_cert}" 2> /dev/null || :; } && cat -- "$(staged_path -ca.pem)" >> "${kept_cert}"; } \
+            || [[ "$(openssl pkey -in "${kept_key}" -passin fd:3 -pubout 3< <(printf '%s\n' "${passphrase}") 2> /dev/null)" \
+                != "$(public_key_of_cert "$(staged_path -ca.pem)")" ]]; then
+            rm -f -- "${kept_key}" "${kept_cert}"
+            exit 8
+        fi
+    fi
 )
 
 # stage_set: the staged phase. Writes the set into ws-certs.new, the .cert last, checks it as a whole, and only then
@@ -997,12 +1186,27 @@ stage_set() {
     while :; do
         seconds="$(date -u +%s)"
         stamp="$(date -u -d "@${seconds}" +%Y%m%dT%H%M%SZ)"
-        root_stamp_taken "${stamp}" || break
+        # A kept root keeps its name, so only a new root waits for a time no other root carries.
+        if [[ -n "${root_key}" ]] || ! root_stamp_taken "${stamp}"; then
+            break
+        fi
         sleep 1
     done
-    local not_before not_after
+    local not_before not_after root_not_after root_end leaf_end=$((seconds + LIFETIME_DAYS * 86400))
     not_before="$(date -u -d "@${seconds}" +%Y%m%d%H%M%SZ)"
-    not_after="$(date -u -d "@$((seconds + LIFETIME_DAYS * 86400))" +%Y%m%d%H%M%SZ)"
+    if [[ -n "${root_key}" ]]; then
+        # A leaf under a kept root ends with the root at the latest: no client verifies it after the root's end.
+        root_end="$(date_of "${kept_root_cert}" enddate)" || die "${kept_root_cert} cannot be read"
+        ((leaf_end <= root_end)) || leaf_end="${root_end}"
+    fi
+    not_after="$(date -u -d "@${leaf_end}" +%Y%m%d%H%M%SZ)"
+    root_not_after="${not_after}"
+    if [[ -n "${keep_root}" ]]; then
+        root_not_after="$(date -u -d "@$((seconds + ${root_days:-${KEPT_ROOT_DAYS}} * 86400))" +%Y%m%d%H%M%SZ)"
+        kept_key="${keep_root%/}/atr-webui-root_${node}_${stamp}.key" kept_cert="${keep_root%/}/atr-webui-root_${node}_${stamp}.pem"
+        [[ ! -e "${kept_key}" && ! -e "${kept_cert}" ]] \
+            || die "${kept_key} or ${kept_cert} exists, and a kept root is never replaced; nothing was changed"
+    fi
     local root_cn="${org} ${unit} (${node})${ROOT_CN_TEXT}${stamp}" leaf_cn="${hosts[0]}"
     ((${#leaf_cn} <= 64)) || leaf_cn="${node}"
     local name permitted="" alt_names=""
@@ -1033,10 +1237,21 @@ stage_set() {
             4) failed="the subshell that signs could not be prepared" ;;
             1) failed="openssl could not draw the root's key" ;;
             2) failed="openssl could not issue the root" ;;
+            5) failed="the passphrase could not be read from the terminal" ;;
+            6) failed="the passphrase has fewer than ${MIN_PASSPHRASE} characters" ;;
+            7) failed="the two entries of the passphrase differ" ;;
+            8) failed="the kept root could not be written into ${keep_root} and read back" ;;
+            9) failed="openssl could not open ${root_key} with that passphrase" ;;
+            10) failed="${root_key} is not the key of ${kept_root_cert}" ;;
+            11) failed="${kept_root_cert} could not be copied into ${STAGING_DIR}" ;;
             *) failed="openssl could not issue the leaf" ;;
         esac
         die "${failed}; ${STAGING_DIR} is removed and nothing else was changed:
   $(tail -n 2 -- "${issue_log}" | tr '\n' ' ')"
+    fi
+    # The kept root's files are this run's from here on: a failure before the set is staged removes them.
+    if [[ -n "${keep_root}" ]]; then
+        discard_kept=("${kept_key}" "${kept_cert}")
     fi
     set_mode 0644 "$(staged_path -ca.pem)"
     set_mode 0644 "$(staged_path .cert)"
@@ -1056,17 +1271,15 @@ stage_set() {
     fi
     printf 'generate\n' > "${ORIGIN_FILE}"
     write_phase "${STAGING_DIR}" staged
-    discard_on_failure=""
+    # A staged set is finished or undone by the next run, and a kept root goes with it, so its files stay.
+    discard_on_failure="" discard_kept=()
     stop_after staged
 }
 
+# root_export_filename <root>: the name a managing machine keeps a root under, and a kept root's files carry.
 root_export_filename() {
-    local subject cn
-    subject="$(subject_of "$1")" || return 1
-    [[ "${subject}" =~ ^CN=([^,]+),OU=[^,]+,O=[^,]+$ ]] || return 1
-    cn="${BASH_REMATCH[1]}"
-    [[ "${cn}" =~ \ \(([a-z0-9][a-z0-9.-]*)\)${ROOT_CN_TEXT}([0-9]{8}T[0-9]{6}Z)$ ]] || return 1
-    printf 'atr-webui-root_%s_%s.pem\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+    read_root_parts "$1" || return 1
+    printf 'atr-webui-root_%s_%s.pem\n' "${root_node}" "${root_stamp}"
 }
 
 # previous_usable [time]: the previous generated set checks out and is valid at the time, now by default, so restore
@@ -1141,7 +1354,9 @@ dry_run_generate() {
         ambiguous) die "${PUBLICATION_REASON}: the next run changes nothing until it is resolved" ;;
     esac
     refuse_unless_replaceable
+    check_kept_root_options
     resolve_inputs
+    [[ -z "${root_key}" ]] || names_within_kept_root
     check_tools "${algorithm}"
     local names
     names="$(printf 'DNS:%s ' "${hosts[@]}")"
@@ -1151,7 +1366,19 @@ dry_run_generate() {
     say "would generate ${GENERATED_BASE} in ${CERT_DIR}:"
     printf '  names       %s\n' "${names}"
     printf '  algorithm   %s\n' "$(describe_algorithm "${algorithm}")"
-    printf '  root        O=%s, OU=%s, CN=%s %s (%s)%s<time>\n' "${org}" "${unit}" "${org}" "${unit}" "${node}" "${ROOT_CN_TEXT}"
+    if [[ -n "${root_key}" ]]; then
+        printf '  root        the kept root %s, until %s\n' "$(shown_name "${kept_root_cert}" subject)" \
+            "$(utc "$(date_of "${kept_root_cert}" enddate)")"
+    else
+        printf '  root        O=%s, OU=%s, CN=%s %s (%s)%s<time>\n' "${org}" "${unit}" "${org}" "${unit}" "${node}" "${ROOT_CN_TEXT}"
+    fi
+    if [[ -n "${keep_root}" ]]; then
+        printf '  kept in     %s, as atr-webui-root_%s_<time>.key and .pem, for %s days\n' "${keep_root}" "${node}" \
+            "${root_days:-${KEPT_ROOT_DAYS}}"
+    fi
+    if [[ -n "${keep_root}${root_key}" ]] && ! has_terminal; then
+        say "the run itself reads the passphrase from a terminal, which this one does not have"
+    fi
 }
 
 cmd_generate() {
@@ -1160,16 +1387,41 @@ cmd_generate() {
         return 0
     fi
     [[ -d "${PARENT}" ]] || die "${PARENT} does not exist; install.sh creates it"
+    check_kept_root_options
+    if [[ -n "${keep_root}${root_key}" ]] && ! has_terminal; then
+        die "--tls-keep-root and --tls-root-key read the root key's passphrase from the terminal, and this run has none;
+  nothing was changed"
+    fi
     take_lock
     recover
     stop_after_recovery generate
     refuse_unless_replaceable
     resolve_inputs
+    [[ -z "${root_key}" ]] || names_within_kept_root
     check_tools "${algorithm}"
     stage_set
     publish_pending_set
     say "generated ${GENERATED_BASE} in ${CERT_DIR}:"
     report_set
+    report_kept_root
+}
+
+# report_kept_root: where the root a generation kept is, or which kept root it signed under.
+report_kept_root() {
+    if [[ -n "${keep_root}" ]]; then
+        printf 'The root key is kept in %s, encrypted under the passphrase, beside the root %s.\n' "${kept_key}" \
+            "${kept_cert##*/}"
+        printf 'generate --replace --tls-root-key %s signs the next leaf under this root, which lasts until %s.\n' \
+            "${kept_key}" "$(utc "$(date_of "${kept_cert}" enddate)")"
+        if [[ "$(stat -c '%a' -- "${kept_key}")" != 600 ]]; then
+            printf 'The file system of %s keeps modes of its own: the key file is %s, and the passphrase protects it.\n' \
+                "${keep_root}" "$(stat -c '%a' -- "${kept_key}")"
+        fi
+        printf 'Keep the passphrase apart from that directory, and unmount the drive that holds it.\n'
+    elif [[ -n "${root_key}" ]]; then
+        printf 'The leaf is signed under the kept root %s, which clients that trust it keep; the root lasts until %s.\n' \
+            "${kept_root_cert##*/}" "$(utc "$(date_of "${kept_root_cert}" enddate)")"
+    fi
 }
 
 cmd_restore() {

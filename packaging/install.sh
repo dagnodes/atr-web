@@ -18,6 +18,13 @@
 #     which ATR's localipc group opens to agent sessions. No Red Hat package defines the type, so the script first
 #     loads the module that declares it, selinux/policy/nginx_upstream.cil, where the host has no module of that
 #     name. Both are the first changes it makes: when either fails, the script stops before it installs a file
+#   - sets up the certificate directory, /etc/atr-webui/ws-certs.d, with packaging/atr-webui-certificate.sh, which it
+#     installs beside the collector. Where the directory does not exist (a first install, or the upgrade from a
+#     build without HTTPS) the script generates a root and a leaf, and needs --tls-org and --tls-unit for their
+#     subjects; where it holds a pair, the pair stays and is checked; where it holds no pair, the run stops and says
+#     how to put one there. A pair that fails the check stops the run before the application directory is
+#     exchanged, so the previous build and units stay in place. /etc/atr-webui becomes 0755, so that clients read
+#     the public files in place, after a check that every entry it holds while still 0700 is private by its own mode
 #   - creates the service's two secrets where /etc/atr-webui lacks them, and never replaces one that is there:
 #       session-key  32 random bytes that sign the browser's session cookie. Replacing the file and restarting the
 #                    service signs every browser out.
@@ -25,7 +32,8 @@
 #                    base64url>, goes to ~/.config/atr-webui/api-key of the operator who ran sudo, mode 0600, written
 #                    as that operator; the script does not print it and root does not keep a copy. Removing a line and
 #                    restarting the service revokes that key.
-#     Both are root:root 0600 in a 0700 directory; atr-webui.service receives them through LoadCredential=
+#     Both are root:root 0600; atr-webui.service receives them, and the certificate directory, through
+#     LoadCredential=
 #   - restores the SELinux label of every path it installs (restorecon -RF), since a copied file takes its directory's
 #     label and a file moved into place keeps the one it had
 #   - reloads systemd
@@ -39,7 +47,9 @@
 # backend's publish directory; the default is the checkout's publish/. --no-port-label leaves the port's SELinux
 # type as the host has it and loads no module. --new-api-key gives the invoking operator a new API key: it replaces
 # the line of that operator's name in api-keys, so the operator's previous key stops working at the next restart,
-# and leaves every other operator's line.
+# and leaves every other operator's line. --tls-org, --tls-unit, --tls-node, --tls-host, --tls-ip and --tls-algorithm
+# go to atr-webui-certificate.sh generate on a run that generates the first set; on any other run they are reported
+# as not used. The script never keeps a root's key: --tls-keep-root is the certificate script's alone.
 set -euo pipefail
 # The script's own umask, whatever the host or the invoking shell sets; the modes that matter are set explicitly below.
 umask 022
@@ -48,6 +58,7 @@ checkout="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly checkout
 readonly PORT=28626 PORT_TYPE=nginx_upstream_port_t PORT_MODULE=nginx_upstream
 readonly UNITS=(atr-webui.socket atr-webui.service atr-webui-snapshot.service atr-webui-snapshot.timer)
+readonly CERT_SCRIPT="${checkout}/packaging/atr-webui-certificate.sh"
 
 die() {
     printf 'install.sh: %s\n' "$1" >&2
@@ -58,8 +69,14 @@ root=""
 publish="${checkout}/publish"
 label_port=yes
 new_api_key=no
+tls_args=()
 while (($# > 0)); do
     case "$1" in
+        --tls-org | --tls-unit | --tls-node | --tls-host | --tls-ip | --tls-algorithm)
+            [[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value"
+            tls_args+=("$1" "$2")
+            shift 2
+            ;;
         --root)
             [[ $# -ge 2 && -n "$2" ]] || die "--root needs a directory"
             root="$2"
@@ -78,20 +95,22 @@ while (($# > 0)); do
             new_api_key=yes
             shift
             ;;
-        *) die "unknown argument $1; usage: install.sh [--root DIR] [--publish DIR] [--no-port-label] [--new-api-key]" ;;
+        *) die "unknown argument $1; usage: install.sh [--root DIR] [--publish DIR] [--no-port-label] [--new-api-key]
+  [--tls-org ORG --tls-unit UNIT [--tls-node LABEL] [--tls-host NAME]... [--tls-ip ADDRESS]... [--tls-algorithm A]]" ;;
     esac
 done
-readonly root publish label_port new_api_key
+readonly root publish label_port new_api_key tls_args
 
 if [[ -z "${root}" ]]; then
     ((EUID == 0)) || die "run as root (sudo bash packaging/install.sh), or with --root DIR for a scratch install"
-    for tool in semanage semodule restorecon systemd-sysusers systemd-tmpfiles systemctl runuser getent flock; do
+    for tool in semanage semodule restorecon systemd-sysusers systemd-tmpfiles systemctl runuser getent flock openssl getfacl; do
         command -v "${tool}" > /dev/null || die "${tool} not found; nothing was changed"
     done
 fi
 [[ -f "${publish}/ATR.WebUI.dll" ]] || die "${publish}/ATR.WebUI.dll not found; run dotnet publish first (README.md)"
 [[ -f "${publish}/wwwroot/index.html" ]] \
     || die "${publish}/wwwroot/index.html not found; build the client before dotnet publish (README.md)"
+[[ -f "${CERT_SCRIPT}" ]] || die "${CERT_SCRIPT} not found; nothing was changed"
 
 # The operator an API key is for: the account that ran sudo, or root in a root shell. The name is the key's first
 # field in api-keys, so it is held to the form the backend reads there. A scratch install keeps the key inside its
@@ -134,6 +153,99 @@ port_type() {
     semanage port -l -C | awk -v port="${PORT}" '
         $2 == "tcp" { for (i = 3; i <= NF; i++) { item = $i; sub(",", "", item); if (item == port) print $1 } }'
 }
+
+readonly ETC="${root}/etc/atr-webui"
+readonly CERT_DIR="${ETC}/ws-certs.d" INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-webui/atr-webui-certificate.sh
+
+# cert <command> [argument...]: the checkout's atr-webui-certificate.sh on this install's tree. It takes over the lock
+# this script holds on descriptor 9: flock belongs to an open file description, and opening the lock file again
+# would wait for this script.
+cert_scope=()
+if [[ -n "${root}" ]]; then
+    cert_scope=(--root "${root}")
+fi
+readonly cert_scope
+cert() { bash "${CERT_SCRIPT}" "$1" "${cert_scope[@]}" --lock-fd 9 "${@:2}"; }
+
+# owner_alone_opens <file>: no ACL entry but the owner's grants access to the file. Without getfacl (a scratch
+# install) the mode says it all.
+owner_alone_opens() {
+    command -v getfacl > /dev/null || return 0
+    getfacl --absolute-names --omit-header -- "$1" 2> /dev/null | awk '
+        /^#/ || /^$/ || /^user::/ || /^mask::/ { next }
+        {
+            granted = $1
+            sub(/^[^:]*:[^:]*:/, "", granted)
+            if (match($0, /#effective:[rwx-]+/)) granted = substr($0, RSTART + 11, RLENGTH - 11)
+            if (granted != "---") opened = 1
+        }
+        END { exit opened }'
+}
+
+# exposed_by_the_move: the entries of /etc/atr-webui that are private through its 0700 alone, one per line. A file
+# stays private in a 0755 directory when it is a regular file of mode 0600, owned by root on the host, that no ACL
+# entry opens; the three directories of the certificate layout are expected. The script does not correct a file it
+# did not create.
+exposed_by_the_move() {
+    local entry name
+    for entry in "${ETC}"/* "${ETC}"/.[!.]* "${ETC}"/..?*; do
+        [[ -e "${entry}" || -L "${entry}" ]] || continue
+        name="${entry##*/}"
+        if [[ -d "${entry}" && ! -L "${entry}" ]]; then
+            case "${name}" in
+                ws-certs.d | ws-certs.new | ws-certs.previous) continue ;;
+            esac
+        elif [[ -f "${entry}" && ! -L "${entry}" && "$(stat -c '%a' -- "${entry}")" == 600 ]] \
+            && { ((EUID != 0)) || [[ "$(stat -c '%U:%G' -- "${entry}")" == root:root ]]; } \
+            && owner_alone_opens "${entry}"; then
+            continue
+        fi
+        printf '%s\n' "${name}"
+    done
+}
+
+# Before the first change: /etc/atr-webui becomes 0755 below, so that clients read the certificates in place, and
+# every entry it holds while it is still private is checked first.
+if [[ -d "${ETC}" && "$(stat -c '%a' -- "${ETC}")" != 755 ]]; then
+    mapfile -t exposed < <(exposed_by_the_move)
+    ((${#exposed[@]} == 0)) || die "${ETC} becomes 0755 so that clients read the certificates in place, and these
+  entries are private through its mode alone: ${exposed[*]}. An entry stays when it is a regular file of mode 0600,
+  owned by root, that no ACL entry opens; move the others out of ${ETC} or make them so. Nothing was changed"
+fi
+
+# Before the first change too: the certificate step, decided by what the certificate directory holds once a stopped
+# publication is finished or undone, which the certificate script's state command reads without changing anything.
+cert_state="$(cert state 2>&1)" || die "atr-webui-certificate.sh state: ${cert_state}
+  Nothing was changed"
+case "${cert_state%%$'\n'*}" in
+    absent)
+        # A first install, or the upgrade from a build without HTTPS: the generated set, whose inputs and tools the
+        # dry run checks now.
+        certificate_step=generate
+        dry_run="$(cert generate --dry-run "${tls_args[@]}" 2>&1)" || die "${dry_run}
+  Nothing was changed; a first install passes --tls-org and --tls-unit to name the root (README.md)"
+        ;;
+    "pair "*)
+        certificate_step=check
+        if ((${#tls_args[@]} > 0)); then
+            printf 'install.sh: %s holds a pair, so the --tls- options, which apply to a first generation, are not used\n' \
+                "${CERT_DIR}"
+        fi
+        ;;
+    none)
+        die "${CERT_DIR} holds no certificate. The directory is the record that TLS was set up, so its loss is not
+  answered with a new root unasked: ${INSTALLED_CERT_SCRIPT} generate --tls-org ORG --tls-unit UNIT puts
+  a generated pair there, or the operator copies a pair there (README.md); then run install.sh again. Nothing was
+  changed"
+        ;;
+    partial)
+        die "${CERT_DIR} holds a key or a root of the generated set without its certificate, which is no pair: move
+  those files out, then ${INSTALLED_CERT_SCRIPT} generate --tls-org ORG --tls-unit UNIT, or put an
+  operator's pair there; then run install.sh again. Nothing was changed"
+        ;;
+    *) die "atr-webui-certificate.sh state printed ${cert_state%%$'\n'*}; nothing was changed" ;;
+esac
+readonly certificate_step
 
 # The module and the port label come before every other change, since they are the steps that depend on the host's
 # policy: semanage refuses a type the policy does not define, and the script then stops with no file installed.
@@ -196,6 +308,21 @@ install_file() {
     install "${owner[@]}" -m "$1" -- "$2" "$3"
 }
 
+# /etc/atr-webui becomes 0755: clients read the public files of the certificate directory in place, and api-keys and
+# session-key are 0600 of their own. The entries it held while 0700 were checked before the first change.
+host_dir "${root}/etc"
+own_dir "${ETC}" 0755
+
+# The certificate step comes before the application directory is exchanged, so a pair that fails its check stops the
+# run with the previous build and units in place. check finishes or undoes a stopped publication first, and generate
+# does the same before it draws a set.
+if [[ "${certificate_step}" == generate ]]; then
+    cert generate "${tls_args[@]}" \
+        || die "atr-webui-certificate.sh generate failed; the previous build and units are in place"
+fi
+cert check || die "the selected pair fails atr-webui-certificate.sh check above, so the previous build and units stay
+  in place; correct or replace the pair, then run install.sh again"
+
 # The application directory is rebuilt beside the installed one and swapped in, so a failed copy leaves the
 # previous build in place. `mv --exchange` swaps the two names in one rename (renameat2 RENAME_EXCHANGE), so the
 # path always holds a whole build: a running service that loads an assembly during the update finds the old build or
@@ -220,6 +347,7 @@ trap - EXIT
 host_dir "${root}/usr/local/libexec"
 own_dir "${LIBEXEC}"
 install_file 0755 "${checkout}/packaging/atr-webui-snapshot.sh" "${LIBEXEC}/atr-webui-snapshot.sh"
+install_file 0755 "${CERT_SCRIPT}" "${LIBEXEC}/atr-webui-certificate.sh"
 host_dir "${UNIT_DIR}"
 for unit in "${UNITS[@]}"; do
     install_file 0644 "${checkout}/packaging/${unit}" "${UNIT_DIR}/${unit}"
@@ -232,7 +360,6 @@ install_file 0644 "${checkout}/packaging/tmpfiles.d/atr-webui.conf" "${root}/etc
 
 # The secrets come after the steps that depend on the host's policy and after the files, so a run that stops
 # earlier has created none.
-readonly ETC="${root}/etc/atr-webui"
 readonly SESSION_KEY_FILE="${ETC}/session-key" API_KEYS_FILE="${ETC}/api-keys"
 
 # write_secret <path> [bytes]: standard input becomes <path>, root:root 0600; with a byte count, only when the input
@@ -359,7 +486,6 @@ finish_interrupted_replacement() {
     fi
 }
 
-own_dir "${ETC}" 0700
 if [[ ! -e "${SESSION_KEY_FILE}" ]]; then
     head -c 32 /dev/urandom | write_secret "${SESSION_KEY_FILE}" 32 \
         || die "the session key could not be drawn from /dev/urandom into ${SESSION_KEY_FILE}"
@@ -385,6 +511,21 @@ for unit in "${UNITS[@]}"; do
 done
 systemctl daemon-reload
 
+# The selected pair: its root, where it has one, is what curl and the browsers below trust. A DNS name of the
+# certificate that does not resolve here is a hint, not a failure: the test that counts is the HTTPS request from the
+# client that uses the name, and /etc/hosts is the operator's.
+selected="$(cert state 2> /dev/null | head -n 1)"
+selected="${selected#pair }"
+cacert=""
+if [[ -f "${CERT_DIR}/${selected%.cert}-ca.pem" ]]; then
+    cacert="--cacert ${CERT_DIR}/${selected%.cert}-ca.pem "
+fi
+while IFS= read -r name; do
+    getent hosts "${name}" > /dev/null || printf 'install.sh: %s, a name of %s, does not resolve on this host\n' \
+        "${name}" "${selected}"
+done < <(openssl x509 -in "${CERT_DIR}/${selected}" -noout -ext subjectAltName 2> /dev/null | tr ',' '\n' \
+    | sed -n 's/^ *DNS://p')
+
 printf '\nInstalled. Remaining steps:\n'
 if [[ "${label_port}" == no ]]; then
     printf '  (tcp/%s was not labelled: semanage port -l | grep -w %s shows its type, and no line means\n' \
@@ -397,18 +538,19 @@ if [[ -L /etc/systemd/system/multi-user.target.wants/atr-webui.service ]]; then
 fi
 printf '  systemctl enable --now atr-webui.socket atr-webui-snapshot.timer\n'
 if systemctl is-active --quiet atr-webui.service; then
-    printf '  systemctl restart atr-webui.service      # loads this build and the keys in %s\n' "${ETC}"
+    printf '  systemctl restart atr-webui.service      # loads this build, the keys and the certificates in %s\n' "${ETC}"
 fi
 if [[ ! -e /var/lib/atr-webui/snapshots/current ]]; then
     printf '  systemctl start atr-webui-snapshot.service  # the first snapshot\n'
 fi
 printf '\nThen check the host run, as root where a command reads the journal or the audit log:\n'
-printf '  curl -s http://atr.localhost:%s/up          # needs "127.0.0.1 atr.localhost" in /etc/hosts\n' "${PORT}"
+printf '  curl -s %shttps://atr.localhost:%s/up\n' "${cacert}" "${PORT}"
 # The key reaches curl as a header file on a file descriptor: a key in curl's arguments would be readable by other
 # accounts while curl runs.
-printf "  curl -s -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) http://atr.localhost:%s/api/overview\n" \
-    "${PORT}"
+printf "  curl -s %s-H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) https://atr.localhost:%s/api/overview\n" \
+    "${cacert}" "${PORT}"
 printf '                                                 # as the operator, not root: the reports, and 401 without the header\n'
+printf '  %s check   # the pair, and an openssl s_client line that verifies the connection\n' "${INSTALLED_CERT_SCRIPT}"
 printf '  systemd-analyze security atr-webui.service    # the exposure rating, about 0.5\n'
 printf '  journalctl -b -p warning -u atr-webui.socket -u atr-webui.service -u atr-webui-snapshot.service\n'
 printf '                                                 # nothing at warning or above, no EPERM\n'

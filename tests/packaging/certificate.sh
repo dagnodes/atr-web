@@ -894,6 +894,162 @@ for step in previous-removed previous-kept; do
     unset ATR_WEBUI_NOW
 done
 
+# --- A kept root -----------------------------------------------------------------------------------------------------
+# typed <input> <args...>: the script on a terminal that script(1) opens, into which <input> is typed ahead; the
+# script's own output goes to ${scratch}/out, apart from the terminal, which echoes what was typed before the prompt.
+typed() {
+    local input="$1" command
+    shift
+    command="$(printf '%q ' bash "${SCRIPT}" "$1" --root "${tree}" "${@:2}")"
+    printf '%s' "${input}" | script -qec "${command} > $(printf '%q' "${scratch}/out") 2>&1" /dev/null > /dev/null
+}
+seconds_of() { date -u -d "$(openssl x509 -in "$1" -noout "-$2" | cut -d= -f2)" +%s; }
+lasts() { (($(seconds_of "$2" enddate) - $(seconds_of "$2" startdate) == $1 * 86400)); }
+opens_as_root() {
+    [[ "$(openssl pkey -in "$1" -passin fd:3 -pubout 3< <(printf '%s\n' "$3") 2> /dev/null)" \
+        == "$(openssl x509 -in "$2" -noout -pubkey)" ]]
+}
+no_passphrase_in_output() { ! grep -qF -- "${PASSPHRASE}" "${scratch}/out"; }
+kept_files() { find "$1" -maxdepth 1 -type f | wc -l; }
+readonly PASSPHRASE='a kept root, typed twice'
+if ! command -v script > /dev/null || ! command -v setsid > /dev/null; then
+    skip "the kept root: script(1) or setsid(1) is missing, and the passphrase comes from a terminal"
+else
+    tree="${scratch}/kept"
+    vault="${scratch}/vault"
+    mkdir -p "${tree}/etc/atr-webui" "${vault}"
+    dir="$(certs "${tree}")"
+    check "a generation that keeps its root exits 0" typed "${PASSPHRASE}"$'\n'"${PASSPHRASE}"$'\n' \
+        generate --tls-org DagNodes --tls-unit PROD --tls-node kept --tls-keep-root "${vault}"
+    kept_key="$(find "${vault}" -name 'atr-webui-root_kept_*.key')"
+    kept_root="${kept_key%.key}.pem"
+    check "the vault holds the root's key and certificate, named after the root" \
+        test "$(kept_files "${vault}")" = 2 -a -f "${kept_root}"
+    check "the kept key is encrypted" test "$(head -n 1 "${kept_key}")" = '-----BEGIN ENCRYPTED PRIVATE KEY-----'
+    check "the kept key is 0600 under the scratch directory's open default ACL" mode_is 600 "${kept_key}"
+    check "the kept root is 0644" mode_is 644 "${kept_root}"
+    check "the kept root is the root the set published" same "${kept_root}" "${dir}/${GEN}-ca.pem"
+    check "the kept root lasts 1826 days" lasts 1826 "${kept_root}"
+    check "its leaf lasts 397 days" lasts 397 "${dir}/${GEN}.cert"
+    check "the passphrase opens the kept key, which is the root's" opens_as_root "${kept_key}" "${kept_root}" "${PASSPHRASE}"
+    check "another passphrase does not open it" fails opens_as_root "${kept_key}" "${kept_root}" 'not the passphrase'
+    check "the output names the kept key and the command that signs under it" said "generate --replace --tls-root-key ${kept_key}"
+    check "the output does not hold the passphrase" no_passphrase_in_output
+    cp -- "${dir}/${GEN}.cert" "${scratch}/kept-first.cert"
+
+    check "a regeneration under the kept root exits 0" typed "${PASSPHRASE}"$'\n' generate --replace --tls-root-key "${kept_key}"
+    check "the root clients trust is unchanged" same "${dir}/${GEN}-ca.pem" "${kept_root}"
+    check "the leaf is a new one" fails same "${dir}/${GEN}.cert" "${scratch}/kept-first.cert"
+    check "the new leaf verifies under the kept root" openssl verify -trusted "${kept_root}" "${dir}/${GEN}.cert"
+    check "the leaf it replaced is the previous one" same "${tree}/etc/atr-webui/ws-certs.previous/${GEN}.cert" "${scratch}/kept-first.cert"
+    check "the set holds together" set_holds "${dir}" ""
+    check "the output says the leaf is signed under the kept root" said 'The leaf is signed under the kept root'
+    check "nothing more is kept" test "$(kept_files "${vault}")" = 2
+    check "the regeneration's output does not hold the passphrase" no_passphrase_in_output
+    cp -- "${dir}/${GEN}.cert" "${scratch}/kept-second.cert"
+    unchanged() {
+        same "${dir}/${GEN}.cert" "${scratch}/kept-second.cert" && same "${dir}/${GEN}-ca.pem" "${kept_root}" \
+            && [[ ! -e "${tree}/etc/atr-webui/ws-certs.new" ]] && [[ "$(kept_files "${vault}")" == 2 ]]
+    }
+
+    check "a wrong passphrase is refused" fails typed 'not the passphrase'$'\n' generate --replace --tls-root-key "${kept_key}"
+    check "the refusal says the passphrase does not open the key" said "could not open ${kept_key} with that passphrase"
+    check "after a wrong passphrase nothing changed" unchanged
+    check "a name outside the kept root's constraints is refused" \
+        fails typed "${PASSPHRASE}"$'\n' generate --replace --tls-root-key "${kept_key}" --tls-host other.example
+    check "the refusal says a new name needs a new root" said 'a leaf for a new name needs a new root'
+    check "after a name outside the constraints nothing changed" unchanged
+    check "a name below a permitted one stays inside them" \
+        bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-key "${kept_key}" --tls-host x.atr.localhost
+    check "another organisation than the kept root's is refused" \
+        fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-key "${kept_key}" --tls-org Other
+    check "another algorithm than the kept root's is refused" \
+        fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-key "${kept_key}" --tls-algorithm ml-dsa-87
+    check "the dry run under a kept root names it" \
+        bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-key "${kept_key}" > "${scratch}/out" 2>&1
+    check "and gives its end" said 'root        the kept root O=DagNodes, OU=PROD, CN=DagNodes PROD (kept) ATR Web Root CA'
+    check "a run without a terminal is refused" \
+        fails setsid -w bash "${SCRIPT}" generate --root "${tree}" --replace --tls-root-key "${kept_key}"
+    setsid -w bash "${SCRIPT}" generate --root "${tree}" --replace --tls-root-key "${kept_key}" > "${scratch}/out" 2>&1 || true
+    check "the refusal says the passphrase comes from the terminal" said 'read the root key.s passphrase from the terminal'
+    check "after a run without a terminal nothing changed" unchanged
+    check "a passphrase under 12 characters is refused" fails typed 'short'$'\n''short'$'\n' generate --replace --tls-keep-root "${vault}"
+    check "the refusal names the length" said 'fewer than 12 characters'
+    check "after a short passphrase nothing changed and nothing is kept" unchanged
+    check "two entries that differ are refused" \
+        fails typed "${PASSPHRASE}"$'\n''another passphrase'$'\n' generate --replace --tls-keep-root "${vault}"
+    check "the refusal says they differ" said 'the two entries of the passphrase differ'
+    check "after two entries that differ nothing changed and nothing is kept" unchanged
+    check "a relative directory is refused" fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-keep-root vault
+    check "a directory that does not exist is refused" \
+        fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-keep-root "${scratch}/no-such-vault"
+    check "the certificate directory's parent is refused" \
+        fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-keep-root "${tree}/etc/atr-webui"
+    check "a directory inside it is refused" \
+        fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-keep-root "${dir}"
+    check "--tls-keep-root with --tls-root-key is refused" \
+        fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-keep-root "${vault}" --tls-root-key "${kept_key}"
+    check "--tls-root-days without --tls-keep-root is refused" \
+        fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-days 500
+    for days in 396 3651 1e3 0500; do
+        check "--tls-root-days ${days} is refused" \
+            fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-keep-root "${vault}" --tls-root-days "${days}"
+    done
+    check "a kept root's options outside generate are refused" fails bash "${SCRIPT}" check --root "${tree}" --tls-root-key "${kept_key}"
+
+    # Files at every name the next few seconds' root could take: a kept root is never written over one.
+    start="$(date -u +%s)"
+    for ((t = start; t < start + 20; t++)); do
+        printf 'an earlier file\n' > "${vault}/atr-webui-root_kept_$(date -u -d "@${t}" +%Y%m%dT%H%M%SZ).key"
+    done
+    check "a kept root whose name is taken is refused" \
+        fails typed "${PASSPHRASE}"$'\n'"${PASSPHRASE}"$'\n' generate --replace --tls-keep-root "${vault}"
+    check "the refusal says a kept root is never replaced" said 'a kept root is never replaced'
+    check "the files in the way are as they were" \
+        test "$(cat "${vault}"/atr-webui-root_kept_*Z.key | grep -c 'an earlier file')" = 20
+    check "after a taken name nothing changed" same "${dir}/${GEN}.cert" "${scratch}/kept-second.cert"
+    find "${vault}" -name '*.key' -size -100c -delete
+
+    tree="${scratch}/kept-short"
+    mkdir -p "${tree}/etc/atr-webui"
+    check "a kept root of 397 days is generated" typed "${PASSPHRASE}"$'\n'"${PASSPHRASE}"$'\n' \
+        generate --tls-org A --tls-unit B --tls-node short --tls-keep-root "${vault}" --tls-root-days 397
+    short_key="$(find "${vault}" -name 'atr-webui-root_short_*.key')"
+    check "it lasts 397 days" lasts 397 "${short_key%.key}.pem"
+    sleep 1
+    check "a leaf signed under it a second later exits 0" typed "${PASSPHRASE}"$'\n' generate --replace --tls-root-key "${short_key}"
+    check "that leaf ends with the root" \
+        test "$(seconds_of "$(certs "${tree}")/${GEN}.cert" enddate)" = "$(seconds_of "${short_key%.key}.pem" enddate)"
+    short_end="$(seconds_of "${short_key%.key}.pem" enddate)"
+    check "a kept root with 30 days left is refused" fails env ATR_WEBUI_NOW="$((short_end - 30 * 86400))" \
+        bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-key "${short_key}"
+    check "one with a day more is accepted" env ATR_WEBUI_NOW="$((short_end - 31 * 86400))" \
+        bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-key "${short_key}"
+
+    tree="${scratch}/kept-trace"
+    mkdir -p "${tree}/etc/atr-webui"
+    trace_command="$(printf '%q ' bash -x "${SCRIPT}" generate --root "${tree}" --tls-org A --tls-unit B --tls-node traced \
+        --tls-keep-root "${vault}")"
+    printf '%s\n%s\n' "${PASSPHRASE}" "${PASSPHRASE}" \
+        | script -qec "${trace_command} > $(printf '%q' "${scratch}/out") 2>&1" /dev/null > /dev/null || true
+    check "under bash -x the generation that keeps its root ran" test -n "$(find "${vault}" -name 'atr-webui-root_traced_*.key')"
+    check "a trace of it does not hold the passphrase" no_passphrase_in_output
+
+    if openssl list -signature-algorithms 2> /dev/null | grep -qi ML-DSA-65; then
+        tree="${scratch}/kept-ml-dsa"
+        mkdir -p "${tree}/etc/atr-webui"
+        check "an ML-DSA-65 root is kept" typed "${PASSPHRASE}"$'\n'"${PASSPHRASE}"$'\n' \
+            generate --tls-org A --tls-unit B --tls-node mldsa --tls-algorithm ml-dsa-65 --tls-keep-root "${vault}"
+        ml_key="$(find "${vault}" -name 'atr-webui-root_mldsa_*.key')"
+        check "the passphrase opens the kept ML-DSA-65 key" opens_as_root "${ml_key}" "${ml_key%.key}.pem" "${PASSPHRASE}"
+        check "a leaf is signed under the kept ML-DSA-65 root" typed "${PASSPHRASE}"$'\n' \
+            generate --replace --tls-root-key "${ml_key}"
+        check "that leaf verifies under it" openssl verify -trusted "${ml_key%.key}.pem" "$(certs "${tree}")/${GEN}.cert"
+    else
+        skip "a kept ML-DSA-65 root: this openssl does not sign with ML-DSA-65"
+    fi
+fi
+
 check "an unknown command is refused" fails bash "${SCRIPT}" sign --root "${root}"
 check "a --tls- option outside generate is refused" fails bash "${SCRIPT}" check --root "${root}" --tls-org A
 
