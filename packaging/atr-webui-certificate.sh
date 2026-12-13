@@ -10,10 +10,12 @@
 #
 #   generate  writes the generated set: 0-self-signed.cert (the leaf), 0-self-signed.key (its key) and
 #             0-self-signed-ca.pem (the root that issued it), both certificates valid for the same 397 days. The
-#             root's key exists in one subshell, which turns off tracing, automatic export and core dumps, and hands
-#             the key to openssl through pipes. The key reaches no file, command line, environment of a command, or
-#             output of the script. Once the subshell ends nothing signs under that root, so a new leaf always comes
-#             with a new root. Refused while 0-self-signed.cert exists unless --replace is given. No other name is
+#             root's key exists in one subshell, which turns off tracing and automatic export, sets the core file
+#             size limit to 0, and hands the key to openssl through pipes. The key reaches no file, command line,
+#             environment of a command, or output of the script. Whether the host keeps a crashed process's memory
+#             is its own policy: a core dump piped to a program, as systemd-coredump takes one, is not bound by that
+#             limit (core(5)). Once the subshell ends nothing signs under that root, so a new leaf always comes with
+#             a new root. Refused while 0-self-signed.cert exists unless --replace is given. No other name is
 #             touched: every other name in the directory is the operator's.
 #   restore   puts the previous generated set back, and keeps the one it replaces as the previous. Refused when the
 #             previous set does not check out or is not valid now, before the current set is touched.
@@ -46,11 +48,15 @@
 #   publishing  the new key and the new root move into ws-certs.d, then the new .cert;
 #   committing  ws-certs.new/replaced becomes ws-certs.previous, which restore returns to, and ws-certs.new goes.
 #
-# The phase says which generation each file belongs to, so the next run of any command finishes a pending set that
-# checks out, and otherwise puts the replaced set back and drops the pending one; a state it cannot explain stays as
-# it is, with the reason. A generate or a restore that finishes or undoes a stopped publication stops there:
-# running it again starts a new one. The time in a new root's name differs from the current and the previous root's,
-# since a generation in the same second as either waits for the next.
+# The phase says which generation each file belongs to. The next run of any command finishes a pending set that is
+# intact and valid at that run's time. One that is not is withdrawn while the phase is staged, and undone after: the
+# replaced set comes back. Either way a set a restore took from ws-certs.previous goes back there. A state it cannot
+# explain, a committing phase without an intact generated set in place among them, stays as it is, with the reason.
+# A generate or a restore that finishes, withdraws or undoes a stopped publication stops there: running it again
+# starts a new one. The files of a set take the generated set's modes and owner before they are published. The
+# phases cover a process that stops with its files intact; the script does not sync, so they promise nothing across
+# a power loss. The time in a new root's name differs from the current and the previous root's, since a generation
+# in the same second as either waits for the next.
 #
 # Options:
 #
@@ -78,8 +84,8 @@
 #
 # Test hooks, read only with --root or --credentials: ATR_WEBUI_CERT_STOP_AFTER=<step> exits with status 97 where a
 # run could be stopped (staging, staged, replaced-cert, replaced, new-key, new-root, published, previous-removed,
-# restore-staged, rollback-returned, rollback-displaced), and ATR_WEBUI_NOW (Unix seconds) is the time check and
-# restore compare the dates with.
+# previous-kept, restore-staged, rollback-returned, rollback-displaced), and ATR_WEBUI_NOW (Unix seconds) is the time
+# check, restore and recovery compare the dates with.
 set -euo pipefail
 umask 077
 export LC_ALL=C
@@ -169,6 +175,8 @@ else
 fi
 readonly STAGING_DIR="${PARENT}/ws-certs.new" PREVIOUS_DIR="${PARENT}/ws-certs.previous"
 readonly DISPLACED_DIR="${STAGING_DIR}/replaced" PHASE_FILE="${STAGING_DIR}/phase"
+# generate or restore: where the pending set came from, and where it goes when it is withdrawn or undone.
+readonly ORIGIN_FILE="${STAGING_DIR}/origin"
 # Written before a publication creates the certificate directory, so that an undo removes the directory it created.
 readonly CREATED_MARK="${STAGING_DIR}/created-certificate-directory"
 readonly SCRATCH="${root}${credentials}"
@@ -447,13 +455,15 @@ verify_generated_set_integrity() {
     openssl verify -x509_strict -check_ss_sig -purpose sslserver -no_check_time -trusted "$3" "$1" > /dev/null 2>&1
 }
 
-# valid_at <time> <certificate...>: each certificate is valid at the time.
+# valid_at <time> <certificate...>: each certificate is valid at the time, from its notBefore up to and not
+# including its notAfter: openssl verify, and the backend's chain through it, count a certificate as expired at its
+# notAfter, so every date check here does too.
 valid_at() {
     local t="$1" file start end
     shift
     for file in "$@"; do
         start="$(date_of "${file}" startdate)" && end="$(date_of "${file}" enddate)" || return 1
-        ((start <= t && t <= end)) || return 1
+        ((start <= t && t < end)) || return 1
     done
 }
 
@@ -482,14 +492,36 @@ pending_path() {
     fi
 }
 
-verify_pending_generation() {
-    verify_generated_set_integrity "$(pending_path .cert)" "$(pending_path .key)" "$(pending_path -ca.pem)"
+# validate_activation_candidate <time> <cert> <key> <root>: the set is intact, and its leaf and root are valid at
+# the time: what a set needs before it is published, by a restore or by a recovery alike.
+validate_activation_candidate() {
+    verify_generated_set_integrity "$2" "$3" "$4" && valid_at "$1" "$2" "$4"
 }
 
-# classify_publication: what a stopped publication left, and what the next run does with it. PUBLICATION is idle (no
-# publication), discard (a set that was never checked, nothing replaced yet), complete (a pending set that checks out),
-# commit (only ws-certs.previous is left to set), undo (a pending set that does not check out) or ambiguous, with
-# PUBLICATION_REASON. recover, state and generate --dry-run all read it, so they agree.
+candidate_usable() {
+    validate_activation_candidate "$1" "$(pending_path .cert)" "$(pending_path .key)" "$(pending_path -ca.pem)"
+}
+
+read_origin() {
+    if [[ -f "${ORIGIN_FILE}" ]]; then
+        cat -- "${ORIGIN_FILE}"
+    else
+        printf 'generate\n'
+    fi
+}
+
+# live_set_intact: the certificate directory holds the generated set whole, and intact.
+live_set_intact() {
+    verify_generated_set_integrity "$(live_generated_path .cert)" "$(live_generated_path .key)" \
+        "$(live_generated_path -ca.pem)"
+}
+
+# classify_publication: what a stopped publication left, and what the next run does with it, at the run's time.
+# PUBLICATION is idle (no publication); discard (a set that was never checked, nothing replaced yet); complete
+# (a pending set that is intact and valid now); withdraw (a checked set that no longer is, before anything was
+# replaced); undo (the same once the replacement began); commit (only ws-certs.previous is left to set, the set in
+# place intact); or ambiguous, with PUBLICATION_REASON. recover, state and generate --dry-run all read it, so they
+# agree.
 classify_publication() {
     PUBLICATION=idle PUBLICATION_REASON=""
     if [[ ! -e "${STAGING_DIR}" && ! -L "${STAGING_DIR}" ]]; then
@@ -499,8 +531,8 @@ classify_publication() {
         PUBLICATION=ambiguous PUBLICATION_REASON="${STAGING_DIR} is not a directory"
         return 0
     fi
-    local phase
-    phase="$(read_phase)"
+    local phase t suffix
+    phase="$(read_phase)" t="$(now)"
     case "${phase}" in
         "")
             if [[ -e "${DISPLACED_DIR}" ]]; then
@@ -512,20 +544,32 @@ classify_publication() {
         staged)
             if [[ -e "${DISPLACED_DIR}" ]]; then
                 PUBLICATION=ambiguous PUBLICATION_REASON="${DISPLACED_DIR} exists before the retiring phase"
-            elif verify_pending_generation; then
+            elif candidate_usable "${t}"; then
                 PUBLICATION=complete
             else
-                PUBLICATION=discard
+                PUBLICATION=withdraw
             fi
             ;;
         retiring | publishing)
-            if verify_pending_generation; then
+            if candidate_usable "${t}"; then
                 PUBLICATION=complete
             else
                 PUBLICATION=undo
             fi
             ;;
-        committing) PUBLICATION=commit ;;
+        committing)
+            PUBLICATION=commit
+            for suffix in "${SUFFIXES[@]}"; do
+                if [[ -e "$(staged_path "${suffix}")" ]]; then
+                    PUBLICATION=ambiguous
+                    PUBLICATION_REASON="$(staged_path "${suffix}") is still staged in the committing phase"
+                fi
+            done
+            if [[ "${PUBLICATION}" == commit ]] && ! live_set_intact; then
+                PUBLICATION=ambiguous
+                PUBLICATION_REASON="the committing phase finds no intact generated set in ${CERT_DIR}"
+            fi
+            ;;
         *) PUBLICATION=ambiguous PUBLICATION_REASON="${PHASE_FILE} names the phase ${phase}" ;;
     esac
 }
@@ -534,6 +578,17 @@ classify_publication() {
 publish_pending_set() {
     local suffix phase
     phase="$(read_phase)"
+    # The files still staged take the generated set's modes and owner before any of them is published: a set
+    # a restore takes from ws-certs.previous keeps whatever modes that directory let its files take.
+    for suffix in "${SUFFIXES[@]}"; do
+        if [[ -e "$(staged_path "${suffix}")" ]]; then
+            if [[ "${suffix}" == .key ]]; then
+                set_mode 0600 "$(staged_path "${suffix}")"
+            else
+                set_mode 0644 "$(staged_path "${suffix}")"
+            fi
+        fi
+    done
     if [[ "${phase}" == staged ]]; then
         write_phase "${STAGING_DIR}" retiring
         phase=retiring
@@ -575,6 +630,7 @@ publish_pending_set() {
         rm -rf -- "${PREVIOUS_DIR}"
         stop_after previous-removed
         move "${DISPLACED_DIR}" "${PREVIOUS_DIR}"
+        stop_after previous-kept
     fi
     rm -rf -- "${STAGING_DIR}"
 }
@@ -605,10 +661,24 @@ rollback_publication() {
     if [[ -e "${CREATED_MARK}" ]]; then
         rmdir -- "${CERT_DIR}" 2> /dev/null || true
     fi
-    rm -rf -- "${STAGING_DIR}"
+    drop_pending_set
 }
 
-# recover: finishes or undoes what a stopped publication left. RECOVERY is none, discarded, completed or undone.
+# drop_pending_set: the pending set leaves ws-certs.new. A set a restore took from ws-certs.previous goes back there,
+# so the operator keeps what there was to return to; a generated one is removed.
+drop_pending_set() {
+    if [[ "$(read_origin)" == restore && ! -e "${PREVIOUS_DIR}" ]]; then
+        rmdir -- "${DISPLACED_DIR}" 2> /dev/null || true
+        rm -f -- "${CREATED_MARK}"
+        move "${STAGING_DIR}" "${PREVIOUS_DIR}"
+        rm -f -- "${PREVIOUS_DIR}/phase" "${PREVIOUS_DIR}/origin"
+    else
+        rm -rf -- "${STAGING_DIR}"
+    fi
+}
+
+# recover: finishes, withdraws or undoes what a stopped publication left. RECOVERY is none, discarded, completed,
+# withdrawn or undone.
 recover() {
     RECOVERY=none
     classify_publication
@@ -624,8 +694,13 @@ recover() {
             publish_pending_set
             RECOVERY=completed
             ;;
+        withdraw)
+            say "an earlier run stopped before it published a set that is no longer intact or not valid now; withdrawing it, and the set in use stays"
+            drop_pending_set
+            RECOVERY=withdrawn
+            ;;
         undo)
-            say "an earlier run stopped while it published a set that does not check out; putting back the set it replaced"
+            say "an earlier run stopped while it published a set that is not intact or not valid now; putting back the set it replaced"
             rollback_publication
             RECOVERY=undone
             ;;
@@ -645,9 +720,9 @@ stop_after_recovery() {
             report_set
             exit 0
             ;;
-        undone)
-            die "the set in use is again the one the stopped run replaced; $1 made no other change, and running it
-  again starts a new one"
+        undone | withdrawn)
+            die "the set in use is the one the stopped run would have replaced; $1 made no other change, and running
+  it again starts a new one"
             ;;
     esac
 }
@@ -714,6 +789,7 @@ cmd_state() {
     case "${PUBLICATION}" in
         complete | commit) printf 'pending complete\n' ;;
         undo) printf 'pending undo\n' ;;
+        withdraw) printf 'pending withdraw\n' ;;
         discard) printf 'pending discard\n' ;;
     esac
 }
@@ -852,16 +928,18 @@ describe_algorithm() {
 random_certificate_serial() { printf '0x%s\n' "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"; }
 
 # issue_set: the root and the leaf, signed in a subshell that alone holds the root's key, from the values stage_set
-# computed. Tracing and automatic export are off and core dumps are not written, whatever the caller set (bash -x,
-# SHELLOPTS, an exported variable of the same name), so the key is in no trace, in no environment of a command, and
-# in no core file; openssl reads it from pipes. openssl's messages go to the issue log; they hold no key. The status
-# says which step failed: 1 the root's key, 2 the root, 3 the leaf.
+# computed. Tracing and automatic export are off whatever the caller set (bash -x, SHELLOPTS, an exported variable of
+# the same name), so the key is in no trace and in no environment of a command; openssl reads it from pipes. The core
+# file size limit is 0, which keeps the key out of a core file the kernel writes; a dump piped to a program is the
+# host's policy (core(5)). openssl's messages go to the issue log; they hold no key. errexit does not hold in
+# a function called as "issue_set || ...", so each step states its status: 4 preparing the subshell, 1 the root's
+# key, 2 the root, 3 the leaf.
 issue_set() (
     set +x +a
     trap - DEBUG RETURN ERR
-    ulimit -c 0
-    unset -v ca_signing_key_pem
-    local +x ca_signing_key_pem
+    ulimit -c 0 || exit 4
+    unset -v ca_signing_key_pem || exit 4
+    local +x ca_signing_key_pem || exit 4
     ca_signing_key_pem="$(openssl genpkey "${key_options_list[@]}" 2>> "${issue_log}")" || exit 1
     openssl req -new -x509 -key <(printf '%s\n' "${ca_signing_key_pem}") "${digest[@]}" \
         -config <(printf '%s\n' '[req]' 'distinguished_name = dn' 'x509_extensions = root' 'prompt = no' '[dn]' \
@@ -922,11 +1000,12 @@ stage_set() {
     issue_set || status=$?
     if ((status != 0)); then
         case "${status}" in
-            1) failed="the root's key" ;;
-            2) failed="the root" ;;
-            *) failed="the leaf" ;;
+            4) failed="the subshell that signs could not be prepared" ;;
+            1) failed="openssl could not draw the root's key" ;;
+            2) failed="openssl could not issue the root" ;;
+            *) failed="openssl could not issue the leaf" ;;
         esac
-        die "openssl could not issue ${failed}; ${STAGING_DIR} is removed and nothing else was changed:
+        die "${failed}; ${STAGING_DIR} is removed and nothing else was changed:
   $(tail -n 2 -- "${issue_log}" | tr '\n' ' ')"
     fi
     set_mode 0644 "$(staged_path -ca.pem)"
@@ -945,6 +1024,7 @@ stage_set() {
         || [[ "${got_hosts}" != "$(printf '%s\n' "${hosts[@]}")" || "${got_ips}" != "${asked_ips}" ]]; then
         die "the generated leaf holds other names than the ones asked for; nothing was changed"
     fi
+    printf 'generate\n' > "${ORIGIN_FILE}"
     write_phase "${STAGING_DIR}" staged
     discard_on_failure=""
     stop_after staged
@@ -961,8 +1041,7 @@ root_export_filename() {
 
 # previous_usable: the previous generated set checks out and is valid now, so restore can return to it.
 previous_usable() {
-    verify_generated_set_integrity "$(previous_path .cert)" "$(previous_path .key)" "$(previous_path -ca.pem)" \
-        && valid_at "$(now)" "$(previous_path .cert)" "$(previous_path -ca.pem)"
+    validate_activation_candidate "$(now)" "$(previous_path .cert)" "$(previous_path .key)" "$(previous_path -ca.pem)"
 }
 
 # report_set: the generated set in place, the set restore would return to, and the trust it asks of clients.
@@ -1021,8 +1100,8 @@ dry_run_generate() {
             say "a stopped publication of a set that checks out is pending: the next run finishes it and generates no other set"
             return 0
             ;;
-        undo)
-            say "a stopped publication of a set that does not check out is pending: the next run puts back the set it replaced and generates no other set"
+        undo | withdraw)
+            say "a stopped publication of a set that is not intact or not valid now is pending: the next run withdraws it, keeps the set in use, and generates no other set"
             return 0
             ;;
         ambiguous) die "${PUBLICATION_REASON}: the next run changes nothing until it is resolved" ;;
@@ -1068,12 +1147,15 @@ cmd_restore() {
     fi
     verify_generated_set_integrity "$(previous_path .cert)" "$(previous_path .key)" "$(previous_path -ca.pem)" \
         || die "the previous set in ${PREVIOUS_DIR} does not check out; nothing was changed"
-    if ! valid_at "$(now)" "$(previous_path .cert)" "$(previous_path -ca.pem)"; then
-        die "the previous set in ${PREVIOUS_DIR} is not valid now (its leaf runs from
+    local t
+    t="$(now)"
+    if ! validate_activation_candidate "${t}" "$(previous_path .cert)" "$(previous_path .key)" "$(previous_path -ca.pem)"; then
+        die "the previous set in ${PREVIOUS_DIR} is not valid at $(utc "${t}") (its leaf runs from
   $(utc "$(date_of "$(previous_path .cert)" startdate)") to $(utc "$(date_of "$(previous_path .cert)" enddate)")); clients
   would refuse it, so nothing was changed"
     fi
-    # The previous set becomes the pending one, its phase named before the rename.
+    # The previous set becomes the pending one, its origin and phase named before the rename.
+    printf 'restore\n' > "${PREVIOUS_DIR}/origin"
     write_phase "${PREVIOUS_DIR}" staged
     move "${PREVIOUS_DIR}" "${STAGING_DIR}"
     stop_after restore-staged
@@ -1218,7 +1300,7 @@ cmd_check() {
         if ((t < start)); then
             fail "${what} is valid from $(utc "${start}") only"
             dated=no
-        elif ((t > end)); then
+        elif ((t >= end)); then
             fail "${what} expired at $(utc "${end}")"
             dated=no
         fi
@@ -1232,7 +1314,7 @@ cmd_check() {
     fi
     end="$(date_of "${leaf}" enddate)"
     local days=$(((end - t) / 86400)) chain_days=$(((earliest - t) / 86400))
-    if ((earliest >= t && chain_days < WARN_DAYS)); then
+    if ((earliest > t && chain_days < WARN_DAYS)); then
         warn "the chain expires in ${chain_days} day(s), at $(utc "${earliest}")"
     fi
 
@@ -1293,6 +1375,13 @@ cmd_check() {
         pass "the leaf is not a CA, and its usages allow a TLS server"
     fi
 
+    # A .cert holds the leaf and its intermediates: a certificate after the leaf that is its own issuer is a root,
+    # which goes in the -ca.pem.
+    for ((i = 1; i < count; i++)); do
+        if [[ "$(subject_of "${work_dir}/${i}.pem")" == "$(openssl x509 -in "${work_dir}/${i}.pem" -noout -issuer -nameopt RFC2253 | sed 's/^issuer=//')" ]]; then
+            fail "certificate ${i} of ${PREFIX}${selected_base}.cert is a root, its own issuer; a .cert holds the leaf and its intermediates, and the root goes in ${PREFIX}${selected_base}-ca.pem"
+        fi
+    done
     # Each certificate of the file is issued by the next, read as its own trust anchor; the last one by the root,
     # which is then the one trust anchor: -trusted leaves out the default CA file, directory and store, and -attime
     # holds the root to the time the dates above were read at.
@@ -1366,7 +1455,7 @@ report_check() {
         printf ' -CAfile %q' "${ca}"
     fi
     printf ' -tls1_3 -brief </dev/null\n'
-    printf 'It shows the chain the service presents for that name; compare the fingerprint it reports with the one above.\n'
+    printf 'It verifies the chain the service presents and that its leaf holds that name; -brief prints no fingerprint.\n'
 }
 
 case "${command}" in
