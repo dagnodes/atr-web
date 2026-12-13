@@ -108,26 +108,78 @@ public sealed class FailedAttemptsTests
         }
     }
 
-    /// <summary>A failure dated after now would otherwise hold its place until the clock caught up with it.</summary>
+    /// <summary>The window is measured on the monotonic clock: a host time set back or forward neither holds the
+    /// failures in their places nor takes them out.</summary>
     [Test]
-    public void AClockSetBackDropsTheFailuresDatedAfterIt()
+    public void SettingTheHostTimeDoesNotMoveTheWindow()
     {
         var time = new SettableTime { Now = Start };
         var failures = new FailedAttempts(time);
-        for (var attempt = 0; attempt < FailedAttempts.Limit; attempt++)
-        {
-            Fails(failures);
-        }
-
+        var begun = Enumerable.Range(0, FailedAttempts.Limit).Count(_ => Fails(failures));
         time.Now = Start.AddHours(-1);
-        Assert.That(Fails(failures), Is.True);
+        var afterSetBack = Fails(failures);
+        time.Now = Start.AddHours(1);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(begun, Is.EqualTo(FailedAttempts.Limit));
+            Assert.That(afterSetBack, Is.False);
+            Assert.That(Fails(failures), Is.False);
+        }
     }
 
-    // FakeTimeProvider does not go back.
+    /// <summary>A check that reaches the clock first and the count second still counts the check that ran in between.
+    /// When the clock was read before the lock was taken, the first check held the earlier time, took the other's
+    /// entry for one from a clock since set back, and removed it.</summary>
+    [Test]
+    public void ACheckOvertakenByAnotherCountsBoth()
+    {
+        var time = new OvertakenTime();
+        var failures = new FailedAttempts(time);
+        using var overtaken = new ManualResetEventSlim();
+        time.OnFirstRead = () =>
+        {
+            var other = new Thread(() =>
+            {
+                Fails(failures);
+                overtaken.Set();
+            });
+            other.Start();
+            // With the clock read under the lock the other check waits for this one, and the wait here runs out.
+            overtaken.Wait(TimeSpan.FromMilliseconds(200));
+        };
+
+        Assert.That(Fails(failures), Is.True);
+        Assert.That(overtaken.Wait(TimeSpan.FromSeconds(30)), Is.True);
+        var later = Enumerable.Range(0, FailedAttempts.Limit).Count(_ => Fails(failures));
+        Assert.That(later, Is.EqualTo(FailedAttempts.Limit - 2));
+    }
+
+    // FakeTimeProvider does not go back. The timestamp stays the real monotonic clock's.
     private sealed class SettableTime : TimeProvider
     {
         public DateTimeOffset Now { get; set; }
 
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    // Timestamps in the order of the reads; the first read runs OnFirstRead before it returns.
+    private sealed class OvertakenTime : TimeProvider
+    {
+        private long _reads;
+
+        public Action? OnFirstRead { get; set; }
+
+        public override long GetTimestamp()
+        {
+            var read = Interlocked.Increment(ref _reads);
+            if (read == 1)
+            {
+                OnFirstRead?.Invoke();
+            }
+
+            return read;
+        }
+
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddTicks(GetTimestamp());
     }
 }

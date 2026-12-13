@@ -3,7 +3,9 @@ namespace ATR.WebUI.ServiceInterface.Access;
 /// <summary>
 /// Limits how often a presented API key is checked after failures: once <see cref="Limit"/> checks of the last
 /// <see cref="Window"/> have failed, no further check begins until the oldest of them is a <see cref="Window"/>
-/// old. The window moves with the clock, so no minute holds more than <see cref="Limit"/> failed checks. One count
+/// old. The window moves with the clock, so no minute holds more than <see cref="Limit"/> failed checks. The clock
+/// is the monotonic one (<see cref="TimeProvider.GetTimestamp"/>), so setting the host's time neither empties the
+/// window nor holds it. One count
 /// serves the whole service: every client of a loopback listener has the address 127.0.0.1, so a count per address
 /// would be the same count. A local process that floods failures therefore delays a sign-in and a script's key; an
 /// open session is not affected, since a session cookie is not a key check.
@@ -16,8 +18,9 @@ public sealed class FailedAttempts(TimeProvider time)
 
     private readonly Lock _lock = new();
 
-    // The checks that count against the limit, oldest first; never more than Limit entries.
-    private readonly List<(long Attempt, DateTimeOffset At)> _counted = new(Limit);
+    // The checks that count against the limit, oldest first; never more than Limit entries. At is a timestamp of
+    // the monotonic clock.
+    private readonly List<(long Attempt, long At)> _counted = new(Limit);
     private long _lastAttempt;
 
     /// <summary>
@@ -28,16 +31,16 @@ public sealed class FailedAttempts(TimeProvider time)
     /// </summary>
     public bool TryBegin(out long attempt, out TimeSpan retryAfter)
     {
-        var now = time.GetUtcNow();
         lock (_lock)
         {
-            // An entry dated after now is from before the clock was set back, and would hold its place until the
-            // clock caught up with it.
-            _counted.RemoveAll(counted => now - counted.At >= Window || counted.At > now);
+            // Read under the lock, so the entries are in the order of their times. A check that read the clock, then
+            // waited for the lock, would hold a time before the entries of the checks that ran in between.
+            var now = time.GetTimestamp();
+            _counted.RemoveAll(counted => time.GetElapsedTime(counted.At, now) >= Window);
             if (_counted.Count >= Limit)
             {
                 attempt = 0;
-                retryAfter = _counted[0].At + Window - now;
+                retryAfter = Window - time.GetElapsedTime(_counted[0].At, now);
                 return false;
             }
 
