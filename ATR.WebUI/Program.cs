@@ -41,6 +41,7 @@ public sealed class Program
         builder.AddErrors();
         builder.AddSnapshots();
         builder.AddAccess();
+        builder.AddTls();
         builder.AddListen();
 
         var app = builder.Build();

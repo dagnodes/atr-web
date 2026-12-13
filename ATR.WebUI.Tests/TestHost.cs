@@ -1,13 +1,15 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ATR.WebUI.Tests;
 
-/// <summary>The application's pipeline from <c>Program.Build</c> on a test server, with probe endpoints mapped where
-/// the application's own endpoints go. <c>configure</c> runs before <c>Program.Build</c>, so a service a test
-/// registers there replaces one the application only adds when absent, such as the <c>TimeProvider</c>. The host
-/// reads the credentials of <see cref="TestCredentials"/>, and <see cref="Client"/> sends their API key.</summary>
+/// <summary>The application's pipeline from <c>Program.Build</c> on a test server at <c>https://atr.localhost/</c>, the
+/// service's shipped name, with probe endpoints mapped where the application's own endpoints go. <c>configure</c>
+/// runs before <c>Program.Build</c>, so a service a test registers there replaces one the application only adds when
+/// absent, such as the <c>TimeProvider</c> or the <c>TlsFiles</c>. The host reads the credentials of
+/// <see cref="TestCredentials"/> and presents its TLS pair, and <see cref="Client"/> sends their API key.</summary>
 internal sealed class TestHost : IAsyncDisposable
 {
     private readonly WebApplication _app;
@@ -30,6 +32,12 @@ internal sealed class TestHost : IAsyncDisposable
     /// without a <c>Host</c> header.</summary>
     public TestServer Server => _app.GetTestServer();
 
+    /// <summary>The address every request of <see cref="Client"/> and <see cref="Anonymous"/> goes to.</summary>
+    public static readonly Uri BaseAddress = new("https://atr.localhost/");
+
+    /// <summary>The <c>Origin</c> a page of the service sends.</summary>
+    public const string Origin = "https://atr.localhost";
+
     public static WebApplication Build(string environment, Action<WebApplication>? mapEndpoints = null,
         Action<WebApplicationBuilder>? configure = null, string? webRoot = null)
     {
@@ -38,11 +46,10 @@ internal sealed class TestHost : IAsyncDisposable
             EnvironmentName = environment,
             WebRootPath = webRoot,
         });
-        builder.WebHost.UseTestServer();
+        builder.WebHost.UseTestServer(options => options.BaseAddress = BaseAddress);
         builder.Configuration["Snapshots:Root"] = RepositoryPaths.Fixture("clean");
         builder.Configuration["CREDENTIALS_DIRECTORY"] = TestCredentials.Directory;
-        // The test server's own name; the shipped default is atr.localhost.
-        builder.Configuration["Session:Host"] = "localhost";
+        builder.Services.AddSingleton(TestCredentials.Tls);
         configure?.Invoke(builder);
         return Program.Build(builder, mapEndpoints);
     }

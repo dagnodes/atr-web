@@ -6,24 +6,26 @@ using KestrelServerOptions = Microsoft.AspNetCore.Server.Kestrel.Core.KestrelSer
 
 namespace ATR.WebUI.Tests;
 
-/// <summary>The listen guard: loopback by default, another address only with <c>Listen:AllowNonLoopback</c>.</summary>
+/// <summary>The listen guard: HTTPS on loopback by default, another address only with
+/// <c>Listen:AllowNonLoopback</c>. <c>TlsTests</c> covers the listeners themselves.</summary>
 [TestFixture]
 public sealed class ListenTests
 {
-    [TestCase("http://127.0.0.1:8080", "127.0.0.1", 8080)]
-    [TestCase("http://127.0.0.2:9000/", "127.0.0.2", 9000)]
-    [TestCase("http://[::1]:8080", "::1", 8080)]
-    [TestCase("http://localhost:8080", null, 8080)]
-    [TestCase("http://127.0.0.1", "127.0.0.1", 80)]
+    [TestCase("https://127.0.0.1:8443", "127.0.0.1", 8443)]
+    [TestCase("https://127.0.0.2:9000/", "127.0.0.2", 9000)]
+    [TestCase("https://[::1]:8443", "::1", 8443)]
+    [TestCase("https://localhost:8443", null, 8443)]
+    [TestCase("https://127.0.0.1", "127.0.0.1", 443)]
+    [TestCase("https://127.0.0.1:0", "127.0.0.1", 0)]
     public void ALoopbackUrlIsAccepted(string url, string? address, int port)
     {
         var parsed = Listen.TryParse(new ListenOptions { Url = url });
         Assert.That(parsed, Is.EqualTo(((address is null ? null : IPAddress.Parse(address)), port)));
     }
 
-    [TestCase("http://192.0.2.1:8080")]
-    [TestCase("http://0.0.0.0:8080")]
-    [TestCase("http://[::]:8080")]
+    [TestCase("https://192.0.2.1:8443")]
+    [TestCase("https://0.0.0.0:8443")]
+    [TestCase("https://[::]:8443")]
     public void ANonLoopbackAddressNeedsTheFlag(string url)
     {
         using (Assert.EnterMultipleScope())
@@ -33,14 +35,15 @@ public sealed class ListenTests
         }
     }
 
-    [TestCase("https://127.0.0.1:8443")]
-    [TestCase("http://example.com:8080")]
-    [TestCase("http://*:8080")]
-    [TestCase("http://+:8080")]
-    [TestCase("http://127.0.0.1:8080/app")]
-    [TestCase("http://127.0.0.1:8080/?x=1")]
-    [TestCase("http://user@127.0.0.1:8080")]
-    [TestCase("127.0.0.1:8080")]
+    [TestCase("http://127.0.0.1:8080")]
+    [TestCase("http://localhost:8080")]
+    [TestCase("https://example.com:8443")]
+    [TestCase("https://*:8443")]
+    [TestCase("https://+:8443")]
+    [TestCase("https://127.0.0.1:8443/app")]
+    [TestCase("https://127.0.0.1:8443/?x=1")]
+    [TestCase("https://user@127.0.0.1:8443")]
+    [TestCase("127.0.0.1:8443")]
     [TestCase("")]
     public void AUrlOutsideTheFormIsRefused(string url) =>
         Assert.That(Listen.TryParse(new ListenOptions { Url = url, AllowNonLoopback = true }), Is.Null);
@@ -63,7 +66,7 @@ public sealed class ListenTests
     public async Task TheHostDoesNotStartOnANonLoopbackAddress()
     {
         await using var app = TestHost.Build("Production",
-            configure: builder => builder.Configuration["Listen:Url"] = "http://192.0.2.1:8080");
+            configure: builder => builder.Configuration["Listen:Url"] = "https://192.0.2.1:8443");
         var thrown = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync()).ConfigureAwait(false);
         Assert.That(thrown!.Message, Does.Contain("Listen:Url"));
     }
@@ -72,7 +75,7 @@ public sealed class ListenTests
     public async Task TheHostDoesNotStartWithAKestrelEndpointSection()
     {
         await using var app = TestHost.Build("Production",
-            configure: builder => builder.Configuration["Kestrel:Endpoints:Public:Url"] = "http://0.0.0.0:8080");
+            configure: builder => builder.Configuration["Kestrel:Endpoints:Public:Url"] = "https://0.0.0.0:8443");
         var thrown = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync()).ConfigureAwait(false);
         Assert.That(thrown!.Message, Does.Contain("Kestrel:Endpoints"));
     }
@@ -83,7 +86,7 @@ public sealed class ListenTests
         await using var defaults = TestHost.Build("Production");
         await using var allowed = TestHost.Build("Production", configure: builder =>
         {
-            builder.Configuration["Listen:Url"] = "http://192.0.2.1:8080";
+            builder.Configuration["Listen:Url"] = "https://192.0.2.1:8443";
             builder.Configuration["Listen:AllowNonLoopback"] = "true";
         });
         await defaults.StartAsync().ConfigureAwait(false);
@@ -99,16 +102,19 @@ public sealed class ListenTests
         Assert.That(app.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value.AddServerHeader, Is.False);
     }
 
-    /// <summary>Host filtering reads <c>AllowedHosts</c> from the shipped appsettings.json: every loopback name the
-    /// listen guard accepts by default passes, as does <c>atr.localhost</c>, the browser's name for the service, and
-    /// another name is refused before routing.</summary>
-    [TestCase("localhost:8080", HttpStatusCode.OK)]
-    [TestCase("127.0.0.1:8080", HttpStatusCode.OK)]
-    [TestCase("[::1]:8080", HttpStatusCode.OK)]
+    /// <summary>Host filtering reads <c>AllowedHosts</c> from the shipped appsettings.json, which holds
+    /// <c>atr.localhost</c> alone, the name of the certificate and of the session: the loopback names and every other
+    /// name are refused before routing. A deployment that allows another name states it beside the
+    /// certificate.</summary>
     [TestCase("atr.localhost:28626", HttpStatusCode.OK)]
+    [TestCase("ATR.localhost", HttpStatusCode.OK)]
+    [TestCase("localhost:28626", HttpStatusCode.BadRequest)]
+    [TestCase("127.0.0.1:28626", HttpStatusCode.BadRequest)]
+    [TestCase("[::1]:28626", HttpStatusCode.BadRequest)]
+    [TestCase("atr-dev.localhost:38610", HttpStatusCode.BadRequest)]
     [TestCase("atr.localhost.example:28626", HttpStatusCode.BadRequest)]
     [TestCase("attacker.example:8080", HttpStatusCode.BadRequest)]
-    public async Task HostFilteringAcceptsTheLoopbackNames(string host, HttpStatusCode status)
+    public async Task HostFilteringAcceptsTheServicesName(string host, HttpStatusCode status)
     {
         await using var app = await TestHost.StartAsync("Production").ConfigureAwait(false);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/up", UriKind.Relative));

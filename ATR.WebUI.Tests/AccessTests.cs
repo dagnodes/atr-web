@@ -20,7 +20,7 @@ namespace ATR.WebUI.Tests;
 public sealed class AccessTests
 {
     // The test server's own origin.
-    private const string Origin = "http://localhost";
+    private const string Origin = TestHost.Origin;
     private const string Cookie = "__Host-atr-session";
     private static readonly DateTimeOffset Start = new(2026, 12, 12, 10, 0, 0, TimeSpan.Zero);
 
@@ -40,7 +40,13 @@ public sealed class AccessTests
             // An endpoint with an envelope whose path is not under /api.
             app.MapGet("/elsewhere", () => TypedResults.Ok(new GetProbeResponseDTO()))
                 .ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbeElsewhere");
-        }, builder => builder.Services.AddSingleton<TimeProvider>(_time), _webRoot).ConfigureAwait(false);
+        }, builder =>
+        {
+            builder.Services.AddSingleton<TimeProvider>(_time);
+            // Names beside the session host, which the test pair holds: a key reads under each, a session under
+            // atr.localhost alone.
+            builder.Configuration["AllowedHosts"] = "atr.localhost;localhost;127.0.0.1;[::1]";
+        }, _webRoot).ConfigureAwait(false);
     }
 
     [TearDown]
@@ -180,7 +186,7 @@ public sealed class AccessTests
         var context = await _host.Server.SendAsync(http =>
         {
             http.Request.Method = "GET";
-            http.Request.Host = new HostString("localhost");
+            http.Request.Host = new HostString("atr.localhost");
             http.Request.Path = new PathString(path);
         }).ConfigureAwait(false);
         using var reader = new StreamReader(context.Response.Body);
@@ -334,10 +340,10 @@ public sealed class AccessTests
     /// <summary>No other site's page signs the browser in: the request names this service's origin, and the
     /// browser's own account of where the request came from agrees when it gives one.</summary>
     [TestCase(null, null)]
-    [TestCase("http://localhost:8080", null)]
-    [TestCase("https://localhost", null)]
-    [TestCase("http://attacker.example", null)]
-    [TestCase("http://localhost.attacker.example", null)]
+    [TestCase("https://atr.localhost:8443", null)]
+    [TestCase("http://atr.localhost", null)]
+    [TestCase("https://attacker.example", null)]
+    [TestCase("https://atr.localhost.attacker.example", null)]
     [TestCase("null", null)]
     [TestCase(Origin, "cross-site")]
     [TestCase(Origin, "same-site")]
@@ -360,8 +366,8 @@ public sealed class AccessTests
         }
     }
 
-    [TestCase("http://localhost", "same-origin")]
-    [TestCase("HTTP://LOCALHOST", null)]
+    [TestCase("https://atr.localhost", "same-origin")]
+    [TestCase("HTTPS://ATR.LOCALHOST", null)]
     public async Task TheServicesOwnOriginSignsIn(string origin, string? fetchSite)
     {
         using var response = await SignInAsync(TestCredentials.ApiKey, origin, fetchSite).ConfigureAwait(false);
@@ -371,16 +377,16 @@ public sealed class AccessTests
     /// <summary>
     /// A browser keeps a cookie for a host name and sends it to every port of that name, so a cookie set under
     /// <c>localhost</c> or <c>127.0.0.1</c> would reach every other program that listens there. The service sets and
-    /// reads the cookie under <c>Session:Host</c> alone (the test server's <c>localhost</c>); a key in the header
+    /// reads the cookie under <c>Session:Host</c> alone (<c>atr.localhost</c>); a key in the header
     /// reads under every allowed name.
     /// </summary>
     [TestCase("127.0.0.1")]
     [TestCase("[::1]:8080")]
-    [TestCase("atr.localhost:28626")]
+    [TestCase("localhost:28626")]
     public async Task TheSessionLivesUnderOneHostName(string otherHost)
     {
         var cookie = await SignedInCookieAsync().ConfigureAwait(false);
-        using var signIn = await OnHostAsync(HttpMethod.Post, "/api/session", origin: "http://" + otherHost,
+        using var signIn = await OnHostAsync(HttpMethod.Post, "/api/session", origin: "https://" + otherHost,
             body: new { apiKey = TestCredentials.ApiKey }).ConfigureAwait(false);
         using var withCookie = await OnHostAsync(HttpMethod.Get, "/api/overview", cookie: cookie).ConfigureAwait(false);
         using var withKey = await OnHostAsync(HttpMethod.Get, "/api/overview", TestCredentials.ApiKey).ConfigureAwait(false);
@@ -390,7 +396,7 @@ public sealed class AccessTests
             Assert.That(SetCookie(signIn), Is.Null, "no cookie under another name");
             using var body = JsonDocument.Parse(await signIn.Content.ReadAsStringAsync().ConfigureAwait(false));
             Assert.That(body.RootElement.GetProperty("responseStatus").GetProperty("meta").GetProperty("sessionHost").GetString(),
-                Is.EqualTo("localhost"), "the key page shows where to sign in");
+                Is.EqualTo("atr.localhost"), "the key page shows where to sign in");
             await AssertRefusedAsync(withCookie, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
             Assert.That(SetCookie(withCookie), Is.Null, "a cookie under another name is not this service's to expire");
             Assert.That(withKey.StatusCode, Is.EqualTo(HttpStatusCode.OK));
@@ -399,7 +405,7 @@ public sealed class AccessTests
         // The refused sign-ins held a valid key and are not failed key checks.
         for (var attempt = 0; attempt < FailedAttempts.Limit; attempt++)
         {
-            using var again = await OnHostAsync(HttpMethod.Post, "/api/session", origin: "http://" + otherHost,
+            using var again = await OnHostAsync(HttpMethod.Post, "/api/session", origin: "https://" + otherHost,
                 body: new { apiKey = TestCredentials.NewKey() }).ConfigureAwait(false);
             Assert.That(again.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         }

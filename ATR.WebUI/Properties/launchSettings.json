@@ -6,7 +6,9 @@
       "launchBrowser": false,
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
-        "Listen__Url": "http://127.0.0.1:38610"
+        "Listen__Url": "https://127.0.0.1:38610",
+        "AllowedHosts": "atr-dev.localhost",
+        "Session__Host": "atr-dev.localhost"
       }
     }
   }
