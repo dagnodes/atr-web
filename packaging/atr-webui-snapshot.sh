@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Saves one run of ATR's reports for ATR Web, as root under atr-webui-snapshot.service (no controlling tty, as
-# ai-tools-records(5), A BACKEND CONSUMER, requires). The layout of a run and the reader's rules are docs/plan.md,
-# "Snapshot layout".
+# ai-tools-records(5), A BACKEND CONSUMER, requires). A run is the layout Records/SnapshotReader.cs reads: `current`
+# linking to `runs/<id>`, and in the run `meta` plus `<report>.cmd`, `.stdout`, `.stderr` and `.exit`.
 #
 #   atr-webui-snapshot.sh
 #

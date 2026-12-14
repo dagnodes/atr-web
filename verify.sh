@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Gate runner for the stages in docs/plan.md. Each argument is one gate, run in the order given:
+# Gate runner. Each argument is one gate, run in the order given:
 #   ./verify.sh build test
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"

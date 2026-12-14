@@ -86,6 +86,6 @@ RestrictAddressFamilies=AF_UNIX
 IPAddressDeny=any
 IPAddressAllow=localhost
 
-# Resources: the backend reads each report file whole per request (docs/plan.md, backlog).
+# Resources: the backend reads each report file whole per request.
 MemoryMax=512M
 TasksMax=256

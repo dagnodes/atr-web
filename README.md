@@ -15,7 +15,7 @@ once `CREDENTIALS_DIRECTORY` names a directory with an API key file, a session k
 
 The backend reads report snapshots that a root timer saves from ATR, so it runs as an unprivileged account, listens on
 loopback with HTTPS alone, and does not run ATR itself. It answers a request for a report only with an API key or
-a browser session that a key started. The design and the stages that build it are in [docs/plan.md](docs/plan.md).
+a browser session that a key started.
 
 Requirements: .NET SDK 10.0, Node.js 22.22.3 or later, OpenSSL 3.5 or later on the host. An ATR agent session builds
 the repository with the steps in [docs/development.md](docs/development.md).

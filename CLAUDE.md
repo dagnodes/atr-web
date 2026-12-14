@@ -2,19 +2,14 @@
 
 A read-only local web UI over the security state of Agent Tools Restricted (ATR,
 `dag-node/tools-agent-tools-restricted`). A root systemd timer saves ATR's reports as snapshot files; the .NET 10
-backend parses them and serves JSON to a request with an API key or a session; the Angular 22 client renders it. The design, the stages and the progress log
-are `docs/plan.md`; one stage runs per session.
+backend parses them and serves JSON to a request with an API key or a session; the Angular 22 client renders it.
 
-## Session protocol
+## Working rules
 
-1. Read this file and `docs/plan.md`. Execute **only** the stage named in the prompt (`Proceed with plan stage A1`).
-2. A stage is done when its gate passes (`./verify.sh <gate>`). A gate that cannot run here is recorded as not run,
+1. A change is done when its gate passes (`./verify.sh <gate>`). A gate that cannot run here is reported as not run,
    never as passing.
-3. Before finishing: add the stage's row to the **Progress log** in `docs/plan.md` (date, stage, gate result,
-   deviations), add what the stage found to **Backlog** or **Ideas**, commit, push the stage branch, and close
-   the reply with the next stage's command.
-4. When the plan is wrong or a step is impossible, stop and say so; scope does not change silently.
-5. Keep build and test output short (`-v q`, `--nologo`, failures only). Do not read generated files
+2. When a step is impossible or the task is wrong, stop and say so; scope does not change silently.
+3. Keep build and test output short (`-v q`, `--nologo`, failures only). Do not read generated files
    (`ATR.WebUI.Client/src/api/**`, `bin/`, `obj/`, `node_modules/`, `ATR.WebUI/wwwroot/`) unless debugging them.
 
 ## Hard rules
@@ -25,7 +20,7 @@ are `docs/plan.md`; one stage runs per session.
   without them.
 - **Every `/api` endpoint needs a credential** unless it is mapped with `AllowWithoutCredential()`, which the
   sign-in and the sign-out alone are; `AccessTests` pins that set. A request that is not a GET needs the service's
-  own `Origin`. The rules are `docs/plan.md`, "Local access control".
+  own `Origin`. `ATR.WebUI.ServiceInterface/Access/` holds the rules.
 - **No privilege change to make something work.** A sudoers rule, an ACL, a file mode or an SELinux change is
   a decision for the operator: stop and report it.
 - **Host posture is sensitive data.** Subjects, paths, status text and stderr leave the backend only on
@@ -76,7 +71,7 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
   refuses to start when one lacks either. An unknown `/api/*` route returns `ErrorResponse`. The routes read with
   GET; `POST` and `DELETE /api/session` are the ones that do not, and they change a cookie, not the host.
 - An ATR exit code describes the host, not the request: a report whose collection found problems is a 200 with
-  its verdict in `Result`. The status codes the API returns are in `docs/plan.md`.
+  its verdict in `Result`. `EndpointTests`, `AccessTests` and `ErrorEnvelopeTests` assert the status codes.
 - JSON: camelCase, nulls omitted, `JsonNumberHandling.Strict`, enums as strings. A report identifier (`layout`,
   `post-upgrade`) comes from an explicit map, not from an enum naming policy.
 
@@ -106,6 +101,6 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
 
 ## Git
 
-- `develop` is the default branch. A stage works on `feat/atr-webui-<yymmdd><letter>-<stage>` cut from
-  `origin/develop` and pushes that branch alone; the operator opens and merges the pull request.
+- `develop` is the default branch. A change works on a `feat/`, `fix/` or `docs/` branch cut from `origin/develop`
+  and pushes that branch alone; the operator opens and merges the pull request.
 - Conventional Commits. Stage files by name after reading `git status --short`.

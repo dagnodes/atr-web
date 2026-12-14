@@ -12,3 +12,5 @@ ATR.WebUI/wwwroot/
 publish/
 # Scratch directories of ./verify.sh packaging, which cannot use a noexec /tmp.
 .scratch/
+# A maintainer's own Claude Code instructions, beside the shared CLAUDE.md.
+CLAUDE.local.md
