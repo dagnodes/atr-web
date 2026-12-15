@@ -33,13 +33,20 @@ their owner.
 
 ShellCheck and `systemd-analyze security --offline=yes packaging/<unit>` run in an agent session.
 
-## Development port
+## Development port and name
 
-`dotnet run --project ATR.WebUI` listens on `127.0.0.1:38610`, which `ATR.WebUI/Properties/launchSettings.json`
-sets, and `ng serve` forwards `/api` and `/up` there (`ATR.WebUI.Client/proxy.conf.json`). `ai_tools_t` binds
-ephemeral ports alone, from 32768: a bind to an unlabeled port under 32768, such as 28611, fails with
-`Permission denied`. The installed service's port, 28626, carries `nginx_upstream_port_t`, which `ai_tools_t` does
-not connect to, so an agent session does not reach the installed service either.
+`dotnet run --project ATR.WebUI` listens on `https://127.0.0.1:38610` and answers to the name `atr-dev.localhost`,
+which `ATR.WebUI/Properties/launchSettings.json` sets with `Listen__Url`, `AllowedHosts` and `Session__Host`.
+Development has a name of its own because a cookie and an HSTS policy belong to a host name on every port: a
+development session under `atr.localhost` would receive the installed service's cookie. `ng serve` serves
+`https://atr-dev.localhost:4200` and forwards `/api` and `/up` to the backend with the page's `Host`
+(`ATR.WebUI.Client/proxy.conf.json`, `secure: false` for a loopback target under disposable keys), so the page's
+`Origin` is the scheme and `Host` the backend compares it with, and the `Secure` cookie is kept.
+
+`ai_tools_t` binds ephemeral ports alone, from 32768: a bind to an unlabeled port under 32768, such as 4200 or 28611,
+fails with `Permission denied`. In an agent session `ng serve --port 0` takes an ephemeral port. The installed
+service's port, 28626, carries `nginx_upstream_port_t`, which `ai_tools_t` does not connect to, so an agent session
+does not reach the installed service either.
 
 ## Credentials for `dotnet run`
 
@@ -56,31 +63,84 @@ dir="$PWD/.scratch/credentials"
     printf 'dev %s %s\n' "${key:4:8}" "$(printf '%s' "$key" | sha256sum | cut -d' ' -f1)" > "$dir/api-keys"
     head -c 32 /dev/urandom > "$dir/session-key"
 )
+bash packaging/atr-webui-certificate.sh generate --credentials "$dir" \
+    --tls-org Dev --tls-unit DEV --tls-host atr-dev.localhost
 CREDENTIALS_DIRECTORY="$dir" dotnet run --project ATR.WebUI
 ```
 
 ```bash
-curl -s -H @<(sed 's/^/X-Api-Key: /' .scratch/credentials/api-key) http://127.0.0.1:38610/api/overview
+curl -s --cacert .scratch/credentials/tls_0-self-signed-ca.pem \
+    -H @<(sed 's/^/X-Api-Key: /' .scratch/credentials/api-key) https://atr-dev.localhost:38610/api/overview
 ```
 
 - `api-keys` and `session-key` are the files the backend reads; `api-key` is the plain key for `curl` and the
   sign-in page, which the backend does not open. `packaging/install.sh` writes the same forms on a host.
+- The certificate script writes `tls_0-self-signed.cert`, `tls_0-self-signed.key` and `tls_0-self-signed-ca.pem`,
+  the names systemd gives the files of `LoadCredential=tls:`, owned by the caller and under a lock on the directory;
+  it touches no installed path. The backend and `ng serve` (`ssl`, `sslCert` and `sslKey` in
+  `ATR.WebUI.Client/angular.json`) present the same pair, so one root is trusted for both ports: import
+  `tls_0-self-signed-ca.pem` as an authority in the browser used for development. The keys are disposable and are
+  not committed.
+- Without any `tls_` file, `dotnet run` in Development presents a certificate drawn at start, which no client can
+  verify and which changes at every start; the log says so. A key or a root without its certificate, or a pair that
+  fails a check, stops the start in Development too.
 - The path is absolute: the backend refuses a relative `CREDENTIALS_DIRECTORY`.
-- The three names are outside the sandbox's credential patterns, so an agent session reads them back. A file named
-  `*.key` or `*.pem` would be unreadable to the session that wrote it.
+- In this sandbox an agent session reads back the files named `*.key` and `*.pem` it writes, although the
+  sandbox's rules class those names as the operator's, until the project is claimed again: on 2026-12-13 such
+  a file in `.scratch/` became unreadable to the session minutes after it was written, and a shell suite that ran
+  that long stopped with `Permission denied`. The backend's tests draw their pairs in memory. The shell suites exit
+  77 when the session cannot read such a file at their start.
+- A shell suite run by hand takes its scratch directory from `TMPDIR`, removes what it wrote there, and leaves the
+  directory itself, so one parent holds them, `.scratch/tmp/`, and each run's directory goes afterwards:
+
+  ```bash
+  mkdir -p .scratch/tmp && t="$(mktemp -d "$PWD/.scratch/tmp/suite.XXXXXX")"
+  TMPDIR="$t" bash tests/packaging/certificate.sh; rm -rf -- "$t"
+  ```
+
+  `verify.sh packaging` makes and removes its own, `.scratch/packaging.XXXXXX`. The directory is in the checkout
+  because `/tmp` is mounted `noexec` on the host and the installer suite runs stub programs from it in its
+  user-namespace cases. An agent session skips those cases, so there `/tmp` serves (`mktemp -d /tmp/atr-suite.XXXXXX`)
+  and keeps the suite clear of the project's claim.
 - The tests do not use this directory: `TestCredentials` draws a key and a session key into a temporary directory
-  for each run.
+  for each run, and a TLS pair in memory.
 - `curl` reads the header from a file descriptor (`-H @file`), so the key is not in a command line that other
   accounts can read.
-- A browser signs in under `http://atr.localhost:38610`: the backend sets the session cookie under `Session:Host`
-  alone, `atr.localhost` by default, and answers a sign-in under `127.0.0.1` or `localhost` with a 403. Firefox,
-  Chrome and `curl` resolve `atr.localhost` to the loopback address themselves.
 - A sign-in posts `Origin`, which the backend compares with the request's scheme and `Host`. With `curl`:
-  `-H 'Origin: http://atr.localhost:38610'` and that address as the URL. Under `ng serve` the proxy forwards the
-  browser's `Host`, so the page opened as `http://atr.localhost:4200` has a matching origin.
-- Not tried: a sign-in in a browser, under `ng serve` or against the backend's own pages, and whether the dev
-  server answers the name `atr.localhost`. An agent session has no browser, and the cookie is `Secure` with the
-  `__Host-` prefix on a plain-HTTP loopback address.
+  `-H 'Origin: https://atr-dev.localhost:38610'` and that address as the URL. Under `ng serve` the proxy forwards
+  the browser's `Host`, so the page opened as `https://atr-dev.localhost:4200` has a matching origin.
+- Checked in an agent session on 2026-12-13: the gate's `openssl s_client` line against the backend verifies the
+  chain and the name and reads `Negotiated TLS1.3 group: X25519MLKEM768`; through `ng serve` on an ephemeral port,
+  `curl` signs in, reads the overview with the cookie and signs out, and a sign-out whose `Origin` carries the
+  backend's port is a 403. Not tried: a browser, which an agent session does not have.
+
+## A claim locks `appsettings.Development.json`
+
+ATR's shipped secret patterns match a file name with an environment segment (`*.Development.*`, compared without
+case), so a claim of the checkout makes `ATR.WebUI/appsettings.Development.json` readable by its owner alone. The
+backend reads the file from its content root when it starts in Development, and in an agent session that start
+stops:
+
+```
+System.UnauthorizedAccessException: Access to the path '…/ATR.WebUI/appsettings.Development.json' is denied.
+```
+
+- `dotnet run` ends with that exception, and `SmokeTests.UpReturnsPlainTextUp` fails with `The entry point exited
+  without ever building an IHost`; the other tests pass.
+- `git status` lists the file as modified, and `git diff` without a path stops at it with `cannot hash`.
+
+The file holds a log level and no secret. The operator exempts it in `~/.config/ai-tools/secret-patterns`, together
+with the manifest of the same pattern that a build writes under `obj/`:
+
+```text
+!/home/operator/src/atr-webui/*/appsettings.Development.json
+!/home/operator/src/atr-webui/*/staticwebassets.development.json
+```
+
+The `*` of a `!` line spans directories, so the first line also covers the copies a build writes into `bin/`. A
+file that a claim locked before its line was added stays locked: `man 5 ai-tools-secret-patterns` and ATR's
+`docs/projects/lockdown.md`, "A matched file the agent must read", have the commands that return it to the group
+once, and what an operator's own list does to the shipped patterns.
 
 ## Native code in `node_modules`
 

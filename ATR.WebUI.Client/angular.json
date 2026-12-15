@@ -78,7 +78,11 @@
           },
           "defaultConfiguration": "development",
           "options": {
-            "proxyConfig": "proxy.conf.json"
+            "proxyConfig": "proxy.conf.json",
+            "host": "atr-dev.localhost",
+            "ssl": true,
+            "sslCert": "../.scratch/credentials/tls_0-self-signed.cert",
+            "sslKey": "../.scratch/credentials/tls_0-self-signed.key"
           }
         },
         "test": {

@@ -1,0 +1,94 @@
+using ATR.WebUI.ServiceInterface.Access;
+using Microsoft.AspNetCore.HostFiltering;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+
+namespace ATR.WebUI.Configure;
+
+internal static partial class Tls
+{
+    /// <summary>
+    /// Registers the certificate every listener presents (<see cref="ServerCertificate"/>): the pair the TLS files among
+    /// the credentials select, checked against the effective <c>AllowedHosts</c> and <c>Session:Host</c> at the
+    /// <see cref="TimeProvider"/>'s time (<see cref="ServerCertificates.Load"/>). It is loaded once, when the host
+    /// starts: a hosted service resolves it, so a host without a usable certificate does not start, on the test
+    /// server too, where Kestrel does not run. A test registers its own <see cref="TlsFiles"/> before
+    /// <c>Program.Build</c>, so its pairs never touch a disk.
+    /// </summary>
+    public static WebApplicationBuilder AddTls(this WebApplicationBuilder builder)
+    {
+        builder.Services.TryAddSingleton(services =>
+            CredentialFiles.ListTlsFiles(services.GetRequiredService<IOptions<CredentialsOptions>>().Value.Directory));
+        builder.Services.AddSingleton(services =>
+        {
+            // The web defaults split AllowedHosts on ';' and fall back to "*", which the check refuses.
+            var hosts = services.GetRequiredService<IOptions<HostFilteringOptions>>().Value.AllowedHosts;
+            return ServerCertificates.Load(services.GetRequiredService<TlsFiles>(),
+                new TlsHostPolicy([.. hosts], services.GetRequiredService<IOptions<BrowserSessionOptions>>().Value.Host),
+                services.GetRequiredService<IHostEnvironment>().IsDevelopment(),
+                services.GetRequiredService<TimeProvider>().GetUtcNow());
+        });
+        builder.Services.AddHostedService<CertificateAtStart>();
+        return builder;
+    }
+
+    /// <summary>Loads the certificate when the host starts and logs what clients will see: the file, the subject, the
+    /// algorithm, the SHA-256 fingerprint and the end, with a warning when the chain ends within
+    /// <see cref="ServerCertificates.WarningDays"/> days.</summary>
+    internal sealed partial class CertificateAtStart(ServerCertificate certificate, TimeProvider time,
+        ILogger<CertificateAtStart> logger) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            if (certificate.IsEphemeral)
+            {
+                if (logger.IsEnabled(LogLevel.Warning))
+                {
+                    LogEphemeral(logger, certificate.Leaf.Subject, certificate.Fingerprint);
+                }
+
+                return Task.CompletedTask;
+            }
+
+            var end = certificate.EarliestChainExpiry;
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                LogSelected(logger, certificate.Source, certificate.Leaf.Subject, certificate.Algorithm,
+                    certificate.Fingerprint, certificate.LeafNotAfter,
+                    certificate.Root is null ? "none, so its issuer was not checked" : "verified under its -ca.pem",
+                    certificate.Intermediates.Count);
+                if (end < certificate.LeafNotAfter)
+                {
+                    LogChainEnd(logger, certificate.Source, end);
+                }
+            }
+
+            var left = end - time.GetUtcNow();
+            if (left < TimeSpan.FromDays(ServerCertificates.WarningDays) && logger.IsEnabled(LogLevel.Warning))
+            {
+                LogEnding(logger, certificate.Source, (int)Math.Floor(left.TotalDays), end);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Presenting the TLS certificate {File}: {Subject}, "
+            + "{Algorithm}, SHA-256 {Fingerprint}, valid until {NotAfter:u}; root {Root}; {Intermediates} intermediate(s)")]
+        private static partial void LogSelected(ILogger logger, string file, string subject, string algorithm,
+            string fingerprint, DateTimeOffset notAfter, string root, int intermediates);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "The chain of {File} ends earlier, at {End:u}")]
+        private static partial void LogChainEnd(ILogger logger, string file, DateTimeOffset end);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "The TLS certificate {File} has {Days} days left: its chain "
+            + "ends at {End:u}, after which clients refuse the service; replace it and restart the service")]
+        private static partial void LogEnding(ILogger logger, string file, int days, DateTimeOffset end);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "Presenting a certificate drawn at start, {Subject}, SHA-256 "
+            + "{Fingerprint}: no TLS file was passed, so no client can verify it and it changes at every start; "
+            + "docs/development.md generates a set that lasts")]
+        private static partial void LogEphemeral(ILogger logger, string subject, string fingerprint);
+    }
+}

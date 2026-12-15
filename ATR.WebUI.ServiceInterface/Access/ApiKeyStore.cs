@@ -90,7 +90,7 @@ public sealed class ApiKeyStore
                 || !IsLowerHex(fields[2], 2 * SHA256.HashSizeInBytes))
             {
                 throw new FormatException(
-                    $"Line {number} of the API key file is not 'name prefix sha256' (docs/plan.md, Local access control).");
+                    $"Line {number} of the API key file is not 'name prefix sha256'.");
             }
 
             if (!names.Add(fields[0]) || !byPrefix.TryAdd(fields[1],

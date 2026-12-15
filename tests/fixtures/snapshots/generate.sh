@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Writes the snapshot roots under tests/fixtures/snapshots/, one per case SnapshotReaderTests names, in the layout
-# docs/plan.md states for the collector: `current` linking to `runs/<id>`, and in the run `meta` plus `<report>.cmd`,
+# packaging/atr-webui-snapshot.sh writes: `current` linking to `runs/<id>`, and in the run `meta` plus `<report>.cmd`,
 # `.stdout`, `.stderr` and `.exit`. NUnit tests point Snapshots:Root at a root, and the client is checked against them
 # by hand, so the output is committed; run this again after changing it.
 #

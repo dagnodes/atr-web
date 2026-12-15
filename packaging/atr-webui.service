@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 # ATR Web backend: serves the saved snapshots and the SPA as the unprivileged atr-webui account, on the socket
 # atr-webui.socket passes it.
-# It only reads /var/lib/atr-webui/snapshots and its two credentials; every other path is read-only or hidden.
-# Configuration overrides go in a drop-in as Environment= lines (README.md); the address is the socket unit's
-# ListenStream.
+# It only reads /var/lib/atr-webui/snapshots and its credentials; every other path is read-only or hidden.
+# Configuration overrides go in a drop-in as Environment= lines (README.md); the addresses are the socket unit's
+# ListenStream lines, every one of which the service serves with HTTPS.
 #
 # The sandbox keeps what the backend does: read files, answer on the passed socket, log to the journal. It does not
 # start a process, write a file, or open a connection, so the unit takes away every capability, kernel interface,
@@ -33,10 +33,16 @@ Environment=DOTNET_gcServer=0
 Restart=on-failure
 # The API keys' hashes and the key that signs session cookies, both root:root 0600 from install.sh. systemd copies
 # them into a directory this unit alone reads and names it in CREDENTIALS_DIRECTORY; the atr-webui account cannot
-# read /etc/atr-webui, and the unit does not start while either file is missing. The backend reads both once, at
-# start, so a changed file takes effect with a restart.
+# read either file in /etc/atr-webui, and the unit does not start while either is missing. The backend reads every
+# credential once, at start, so a changed file takes effect with a restart.
 LoadCredential=api-keys:/etc/atr-webui/api-keys
 LoadCredential=session-key:/etc/atr-webui/session-key
+# The certificate directory: every file of ws-certs.d becomes the credential tls_<file name>, copied when the service
+# starts, so a replaced certificate reaches the service at its next restart. systemd loads the directory recursively
+# and ignores a symbolic link, so atr-webui-certificate.sh check refuses a subdirectory, whose files would reach the
+# service beside the selected pair. The service presents the .cert last in byte order with the .key of its name, and
+# does not start when that pair fails its checks.
+LoadCredential=tls:/etc/atr-webui/ws-certs.d
 
 # Privileges
 CapabilityBoundingSet=
@@ -80,6 +86,6 @@ RestrictAddressFamilies=AF_UNIX
 IPAddressDeny=any
 IPAddressAllow=localhost
 
-# Resources: the backend reads each report file whole per request (docs/plan.md, backlog).
+# Resources: the backend reads each report file whole per request.
 MemoryMax=512M
 TasksMax=256

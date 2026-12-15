@@ -6,9 +6,15 @@
 # new files to everyone, a umask of 077 and then 000), so the mode checks hold only if install.sh sets its modes. The
 # first run creates the session key and an API key, a second run keeps both, --new-api-key replaces the
 # operator's key alone, a run stopped in the middle of that replacement is finished or undone by the next run, and
-# a second install.sh does not run beside the first. The host steps (sysusers, tmpfiles, semanage, restorecon, systemctl) are skipped under --root
-# and are the operator's acceptance run, as is the key file written through runuser. Changes nothing outside its
-# scratch directory.
+# a second install.sh does not run beside the first. The certificate step: a first install generates the set and
+# needs --tls-org and --tls-unit, a run with a pair keeps it, an operator's pair is checked and never replaced, an
+# emptied directory or leftover files stop the run, a pair that fails its check stops it before the build is
+# exchanged, a stopped publication is finished or undone, /etc/atr-webui opens to 0755 only after its entries are
+# private by their own modes, and a socket drop-in outlasts an install. The host steps (sysusers, tmpfiles,
+# semanage, restorecon, systemctl) are skipped under --root and are the operator's acceptance run, as is the key file
+# written through runuser. What install.sh prints after those steps is checked twice: remaining_steps is called with
+# the host's answers stubbed, and every printed command is read from the script, where each one that needs root
+# begins with sudo. Changes nothing outside its scratch directory.
 #
 #   tests/packaging/install.sh
 set -euo pipefail
@@ -22,10 +28,12 @@ failures=0
 check() {
     local label="$1"
     shift
-    if "$@"; then
+    # The command's own output goes to a file, and its last lines follow a FAIL, where they say why.
+    if "$@" > "${scratch}/check-output" 2>&1; then
         printf 'ok    %s\n' "${label}"
     else
         printf 'FAIL  %s\n' "${label}"
+        tail -n 5 -- "${scratch}/check-output" | sed 's/^/      /'
         failures=$((failures + 1))
     fi
 }
@@ -36,6 +44,16 @@ chmod g+s "${scratch}"
 if command -v setfacl > /dev/null; then
     setfacl -d -m u::rwx,g::rwx,o::rwx "${scratch}"
 fi
+
+# Every install now generates or checks a certificate, which reads the files named *.key it writes. A session whose
+# sandbox keeps such files from it can run none of the checks below, so the run says so and stops: status 77 tells
+# a gate that nothing ran.
+printf 'probe\n' > "${scratch}/probe.key"
+if ! head -c1 "${scratch}/probe.key" > /dev/null 2>&1; then
+    printf 'skip  every check: this account cannot read the files named *.key it writes\n'
+    exit 77
+fi
+rm -f "${scratch}/probe.key"
 
 # install_under <umask> <install.sh argument...>
 install_under() {
@@ -54,6 +72,8 @@ only_mode() {
 }
 absent() { [[ ! -e "$1" ]]; }
 fails() { ! "$@" > /dev/null 2>&1; }
+# into_out <command...>: the command, its output in ${scratch}/out for the checks that read it.
+into_out() { "$@" > "${scratch}/out" 2>&1; }
 
 publish="${scratch}/publish"
 mkdir -p "${publish}/wwwroot/media"
@@ -66,7 +86,8 @@ chmod 0600 "${publish}/ATR.WebUI.dll"
 # A scratch install names its key after the account that ran sudo, as a host install does; the test fixes the name.
 export SUDO_USER=operator
 root="${scratch}/root"
-first_run() { install_under 077 --root "${root}" --publish "${publish}" > "${scratch}/first-run" 2>&1; }
+readonly TLS=(--tls-org DagNodes --tls-unit TEST --tls-node scratch)
+first_run() { install_under 077 --root "${root}" --publish "${publish}" "${TLS[@]}" > "${scratch}/first-run" 2>&1; }
 check "install.sh exits 0 under --root and a umask of 077" first_run
 app="${root}/usr/local/lib/atr-webui"
 libexec="${root}/usr/local/libexec/atr-webui"
@@ -93,7 +114,7 @@ line_matches_key() {
     key="$(< "${operator_key}")"
     [[ "$(< "${etc}/api-keys")" == "operator ${key:4:8} $(printf '%s' "${key}" | sha256sum | cut -d' ' -f1)" ]]
 }
-check "the secrets directory is 0700" mode_is 700 "${etc}"
+check "the configuration directory is 0755" mode_is 755 "${etc}"
 check "the session key is 0600" mode_is 600 "${etc}/session-key"
 check "the session key is 32 bytes" test "$(stat -c '%s' "${etc}/session-key")" = 32
 check "the key file is 0600" mode_is 600 "${etc}/api-keys"
@@ -112,14 +133,15 @@ check "no temporary file is left beside a secret" \
 cp -- "${etc}/session-key" "${scratch}/session-key.first"
 cp -- "${etc}/api-keys" "${scratch}/api-keys.first"
 cp -- "${operator_key}" "${scratch}/api-key.first"
+cp -- "${etc}/ws-certs.d/0-self-signed.cert" "${scratch}/leaf.first"
 
 printf 'old' > "${app}/Retired.dll"
 check "a second run exits 0 under a umask of 000" install_under 000 --root "${root}" --publish "${publish}"
 check "a second run keeps the session key" cmp -s "${etc}/session-key" "${scratch}/session-key.first"
 check "a second run keeps the key file" cmp -s "${etc}/api-keys" "${scratch}/api-keys.first"
 check "a second run keeps the operator's key" cmp -s "${operator_key}" "${scratch}/api-key.first"
-check "the secrets are 0600 in a 0700 directory after both runs" \
-    test "$(stat -c '%a' "${etc}" "${etc}/session-key" "${etc}/api-keys" "${operator_key}" | tr '\n' ' ')" = "700 600 600 600 "
+check "the secrets are 0600 in a 0755 directory after both runs" \
+    test "$(stat -c '%a' "${etc}" "${etc}/session-key" "${etc}/api-keys" "${operator_key}" | tr '\n' ' ')" = "755 600 600 600 "
 check "every installed directory is 0755 after both runs" only_mode 0755 d "${app}" "${libexec}"
 check "every application file is 0644 after both runs" only_mode 0644 f "${app}"
 check "the units and the configuration files are 0644 after both runs" only_mode 0644 f \
@@ -128,11 +150,238 @@ check "a second run removes a file the build no longer ships" absent "${app}/Ret
 check "a second run leaves no staging directory" \
     test -z "$(find "${root}/usr/local/lib" -maxdepth 1 -name '.atr-webui.*' -print -quit)"
 
+# --- The certificate directory ----------------------------------------------------------------------------------------
+stopped_before_the_build() { [[ -e "$1/usr/local/lib/atr-webui/Previous.dll" ]]; }
+certs="${etc}/ws-certs.d"
+GEN=0-self-signed
+# certificate <root> <command...>: the checkout's certificate script on a scratch root.
+readonly CERT_SCRIPT="${here}/../../packaging/atr-webui-certificate.sh"
+certificate() { bash "${CERT_SCRIPT}" "$2" --root "$1" "${@:3}"; }
+check "the first run generated the set" \
+    test -f "${certs}/${GEN}.cert" -a -f "${certs}/${GEN}.key" -a -f "${certs}/${GEN}-ca.pem"
+check "the certificate directory is 0755" mode_is 755 "${certs}"
+check "the generated key is 0600" mode_is 600 "${certs}/${GEN}.key"
+check "the generated certificates are 0644" \
+    test "$(stat -c '%a' "${certs}/${GEN}.cert" "${certs}/${GEN}-ca.pem" | tr '\n' ' ')" = "644 644 "
+check "the certificate script is installed beside the collector, 0755" mode_is 755 "${libexec}/atr-webui-certificate.sh"
+check "the first run names the root clients trust" grep -qF -- "Clients trust ${certs}/${GEN}-ca.pem" "${scratch}/first-run"
+check "the first run checked the pair it generated" grep -q -- "checking ${certs}/${GEN}.cert" "${scratch}/first-run"
+check "the service unit loads the certificate directory" \
+    grep -qx 'LoadCredential=tls:/etc/atr-webui/ws-certs.d' "${root}/etc/systemd/system/atr-webui.service"
+check "the first set's root carries the organisation and the unit" \
+    grep -q 'O=DagNodes, OU=TEST' <(openssl x509 -in "${certs}/${GEN}-ca.pem" -noout -subject -nameopt RFC2253,sep_comma_plus_space,-dn_rev)
+check "the second run kept the pair" cmp -s "${certs}/${GEN}.cert" "${scratch}/leaf.first"
+install_under 022 --root "${root}" --publish "${publish}" --tls-org Other > "${scratch}/out" 2>&1
+check "a --tls- option on a run with a pair is reported as not used" grep -q 'are not used' "${scratch}/out"
+check "and the pair stays" cmp -s "${certs}/${GEN}.cert" "${scratch}/leaf.first"
+
+# A drop-in of the socket unit, which install.sh never writes, outlasts an install.
+mkdir -p "${root}/etc/systemd/system/atr-webui.socket.d"
+printf '[Socket]\nListenStream=\nListenStream=127.0.0.1:28626\nListenStream=[::1]:28626\n' \
+    > "${root}/etc/systemd/system/atr-webui.socket.d/listen.conf"
+cp -- "${root}/etc/systemd/system/atr-webui.socket.d/listen.conf" "${scratch}/listen.conf"
+check "a run with a socket drop-in exits 0" install_under 022 --root "${root}" --publish "${publish}"
+check "the drop-in is as it was" cmp -s "${root}/etc/systemd/system/atr-webui.socket.d/listen.conf" "${scratch}/listen.conf"
+
+# A first install without the root's organisation and unit changes nothing.
+bare="${scratch}/bare"
+check "a first install without --tls-org and --tls-unit is refused" \
+    fails install_under 022 --root "${bare}" --publish "${publish}"
+install_under 022 --root "${bare}" --publish "${publish}" > "${scratch}/out" 2>&1 || true
+check "the refusal names both options" grep -q -- '--tls-org and --tls-unit' "${scratch}/out"
+check "the refused install installed nothing" test ! -e "${bare}/usr" -a ! -e "${bare}/etc"
+
+# The upgrade from a build without HTTPS: /etc/atr-webui is 0700 and holds the two secrets alone.
+a8="${scratch}/a8"
+mkdir -p "${a8}/etc"
+mkdir -m 0700 "${a8}/etc/atr-webui"
+cp -- "${etc}/api-keys" "${etc}/session-key" "${a8}/etc/atr-webui/"
+chmod 0600 "${a8}/etc/atr-webui/api-keys" "${a8}/etc/atr-webui/session-key"
+check "the upgrade from A8 exits 0" install_under 022 --root "${a8}" --publish "${publish}" "${TLS[@]}"
+check "the upgrade generated the set" test -f "${a8}/etc/atr-webui/ws-certs.d/${GEN}.cert"
+check "the upgrade opened /etc/atr-webui to 0755" mode_is 755 "${a8}/etc/atr-webui"
+check "the upgrade kept the key file" cmp -s "${a8}/etc/atr-webui/api-keys" "${etc}/api-keys"
+check "the upgrade kept the session key" cmp -s "${a8}/etc/atr-webui/session-key" "${etc}/session-key"
+
+# A file that is private through the directory alone stops the run before the directory opens.
+exposed="${scratch}/exposed"
+mkdir -p "${exposed}/etc"
+mkdir -m 0700 "${exposed}/etc/atr-webui"
+cp -- "${etc}/api-keys" "${etc}/session-key" "${exposed}/etc/atr-webui/"
+chmod 0600 "${exposed}/etc/atr-webui/api-keys" "${exposed}/etc/atr-webui/session-key"
+printf 'notes\n' > "${exposed}/etc/atr-webui/notes.txt"
+chmod 0644 "${exposed}/etc/atr-webui/notes.txt"
+mkdir "${exposed}/etc/atr-webui/backup"
+exposed_mode="$(stat -c '%a' "${exposed}/etc/atr-webui")"
+check "a readable file in the private directory stops the run" \
+    fails install_under 022 --root "${exposed}" --publish "${publish}" "${TLS[@]}"
+install_under 022 --root "${exposed}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1 || true
+check "the refusal lists the unexpected directory and the readable file" grep -q 'backup notes.txt' "${scratch}/out"
+check "the directory keeps its private mode" mode_is "${exposed_mode}" "${exposed}/etc/atr-webui"
+check "the refused run installed nothing and generated nothing" \
+    test ! -e "${exposed}/usr" -a ! -e "${exposed}/etc/atr-webui/ws-certs.d"
+
+# A key inside ws-certs.d that is private through /etc/atr-webui's 0700 alone stops the run before the directory
+# opens, as does a readable copy of a key beside a correct pair, and a ws-certs.new another mode than the script's.
+mkdir -p "${scratch}/donor/etc/atr-webui"
+certificate "${scratch}/donor" generate --tls-org Operator --tls-unit OPS > /dev/null
+donor="${scratch}/donor/etc/atr-webui/ws-certs.d"
+for case in readable-key key-copy open-staging; do
+    tree="${scratch}/exposed-${case}"
+    mkdir -p "${tree}/etc"
+    mkdir -m 0700 "${tree}/etc/atr-webui"
+    cp -- "${etc}/api-keys" "${etc}/session-key" "${tree}/etc/atr-webui/"
+    chmod 0600 "${tree}/etc/atr-webui/api-keys" "${tree}/etc/atr-webui/session-key"
+    mkdir -m 0755 "${tree}/etc/atr-webui/ws-certs.d"
+    for suffix in .cert .key -ca.pem; do
+        cp -- "${donor}/${GEN}${suffix}" "${tree}/etc/atr-webui/ws-certs.d/50-op${suffix}"
+    done
+    chmod 0644 "${tree}/etc/atr-webui/ws-certs.d/50-op.cert" "${tree}/etc/atr-webui/ws-certs.d/50-op-ca.pem"
+    chmod 0600 "${tree}/etc/atr-webui/ws-certs.d/50-op.key"
+    case "${case}" in
+        readable-key) chmod 0644 "${tree}/etc/atr-webui/ws-certs.d/50-op.key" ; listed=ws-certs.d/50-op.key ;;
+        key-copy)
+            cp -- "${donor}/${GEN}.key" "${tree}/etc/atr-webui/ws-certs.d/50-op.key.bak"
+            chmod 0644 "${tree}/etc/atr-webui/ws-certs.d/50-op.key.bak"
+            listed=ws-certs.d/50-op.key.bak
+            ;;
+        open-staging) mkdir -m 0755 "${tree}/etc/atr-webui/ws-certs.new" ; listed=ws-certs.new ;;
+    esac
+    tree_mode="$(stat -c '%a' "${tree}/etc/atr-webui")"
+    install_under 022 --root "${tree}" --publish "${publish}" > "${scratch}/out" 2>&1 && status=0 || status=$?
+    check "the ${case} tree stops the run" test "${status}" != 0
+    check "the ${case} refusal lists ${listed}" grep -q -- "private through its mode alone: .*${listed}" "${scratch}/out"
+    check "the ${case} tree keeps /etc/atr-webui private" mode_is "${tree_mode}" "${tree}/etc/atr-webui"
+    check "the ${case} run installed nothing" absent "${tree}/usr"
+done
+
+# After the move, check stops an install over a readable copy of a key or a subdirectory, whose files systemd would pass.
+for case in readable-copy subdirectory; do
+    tree="${scratch}/after-${case}"
+    check "the ${case} tree installs" install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}"
+    printf 'previous build' > "${tree}/usr/local/lib/atr-webui/Previous.dll"
+    if [[ "${case}" == readable-copy ]]; then
+        cp -- "${tree}/etc/atr-webui/ws-certs.d/${GEN}.key" "${tree}/etc/atr-webui/ws-certs.d/key.bak"
+        chmod 0644 "${tree}/etc/atr-webui/ws-certs.d/key.bak"
+        reason='holds a private key that other accounts can read'
+    else
+        mkdir "${tree}/etc/atr-webui/ws-certs.d/old"
+        reason='is a directory: systemd passes the files under it'
+    fi
+    install_under 022 --root "${tree}" --publish "${publish}" > "${scratch}/out" 2>&1 && status=0 || status=$?
+    check "an install over a ${case} in ws-certs.d is refused" test "${status}" != 0
+    check "the ${case} refusal says why" grep -q -- "${reason}" "${scratch}/out"
+    check "the ${case} run left the previous build" stopped_before_the_build "${tree}"
+done
+
+# A first generation that was stopped and no longer holds together stops a first install before its first change.
+tree="${scratch}/withdrawn"
+mkdir -p "${tree}/etc"
+mkdir -m 0700 "${tree}/etc/atr-webui"
+ATR_WEBUI_CERT_STOP_AFTER=staged certificate "${tree}" generate --tls-org A --tls-unit B > /dev/null 2>&1 || true
+cp -- "${donor}/${GEN}.cert" "${tree}/etc/atr-webui/ws-certs.new/${GEN}.cert"
+check "the stopped first generation is pending a withdrawal" \
+    test "$(certificate "${tree}" state | tr '\n' ' ')" = "absent pending withdraw "
+tree_mode="$(stat -c '%a' "${tree}/etc/atr-webui")"
+install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1 && status=0 || status=$?
+check "a first install over it is refused" test "${status}" != 0
+check "the refusal names the command that withdraws it" grep -q 'generate withdraws it and changes nothing else' "${scratch}/out"
+check "the refused install changed nothing" test ! -e "${tree}/usr" -a "$(stat -c '%a' "${tree}/etc/atr-webui")" = "${tree_mode}"
+
+# An operator's pair in place before the first install is checked and kept; nothing is generated beside it.
+operator="${scratch}/operator"
+mkdir -p "${operator}/etc/atr-webui/ws-certs.d"
+for suffix in .cert .key -ca.pem; do
+    cp -- "${scratch}/donor/etc/atr-webui/ws-certs.d/${GEN}${suffix}" "${operator}/etc/atr-webui/ws-certs.d/50-operator${suffix}"
+done
+chmod 0600 "${operator}/etc/atr-webui/ws-certs.d/50-operator.key"
+check "a first install with an operator's pair needs no --tls- option" \
+    into_out install_under 022 --root "${operator}" --publish "${publish}"
+check "it checked the operator's pair" grep -q -- 'checking .*/50-operator.cert' "${scratch}/out"
+check "it generated no set beside it" absent "${operator}/etc/atr-webui/ws-certs.d/${GEN}.cert"
+check "the operator's files are as they were" \
+    cmp -s "${operator}/etc/atr-webui/ws-certs.d/50-operator.cert" "${scratch}/donor/etc/atr-webui/ws-certs.d/${GEN}.cert"
+
+# An operator's directory that others cannot read installs, and check names the modes that let clients read the root
+# in place; the operator's modes stay.
+private="${scratch}/operator-private"
+mkdir -p "${private}/etc/atr-webui"
+mkdir "${private}/etc/atr-webui/ws-certs.d"
+# Five digits: the scratch directory is set-group-ID, which a four-digit chmod of a directory leaves set.
+chmod 00700 "${private}/etc/atr-webui/ws-certs.d"
+for suffix in .cert .key -ca.pem; do
+    cp -- "${scratch}/donor/etc/atr-webui/ws-certs.d/${GEN}${suffix}" "${private}/etc/atr-webui/ws-certs.d/50-operator${suffix}"
+done
+chmod 0600 "${private}/etc/atr-webui/ws-certs.d/50-operator.key" "${private}/etc/atr-webui/ws-certs.d/50-operator-ca.pem"
+check "a first install over a private operator directory exits 0" \
+    into_out install_under 022 --root "${private}" --publish "${publish}"
+check "it names the directory's mode to set" grep -q -- 'ws-certs.d is 700, so other accounts cannot read the root in place; chmod 0755' "${scratch}/out"
+check "it names the root's mode to set" grep -q -- '50-operator-ca.pem is 600, so other accounts cannot read it in place; chmod 0644' "${scratch}/out"
+check "the operator's modes stay" \
+    test "$(stat -c '%a' "${private}/etc/atr-webui/ws-certs.d" "${private}/etc/atr-webui/ws-certs.d/50-operator-ca.pem" | tr '\n' ' ')" = "700 600 "
+
+# A run that would leave the service without a pair, or with one that fails its check, stops before the build is
+# exchanged: the file the previous build shipped is still there.
+for case in emptied leftover broken repeated; do
+    tree="${scratch}/${case}"
+    check "the ${case} tree installs" install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}"
+    printf 'previous build' > "${tree}/usr/local/lib/atr-webui/Previous.dll"
+    case "${case}" in
+        emptied) rm -f -- "${tree}/etc/atr-webui/ws-certs.d"/* ;;
+        leftover) rm -f -- "${tree}/etc/atr-webui/ws-certs.d/${GEN}.cert" "${tree}/etc/atr-webui/ws-certs.d/${GEN}-ca.pem" ;;
+        broken) cp -- "${scratch}/donor/etc/atr-webui/ws-certs.d/${GEN}.key" "${tree}/etc/atr-webui/ws-certs.d/${GEN}.key" ;;
+        # The leaf twice: each copy passes as the other's issuer, and the service stops at the repeat.
+        repeated)
+            openssl x509 -in "${tree}/etc/atr-webui/ws-certs.d/${GEN}.cert" > "${scratch}/leaf.repeated"
+            cat -- "${scratch}/leaf.repeated" >> "${tree}/etc/atr-webui/ws-certs.d/${GEN}.cert"
+            ;;
+    esac
+    install_under 022 --root "${tree}" --publish "${publish}" > "${scratch}/out" 2>&1 && status=0 || status=$?
+    check "an install over the ${case} certificate directory is refused" test "${status}" != 0
+    check "the ${case} directory's run left the previous build" stopped_before_the_build "${tree}"
+done
+check "the emptied directory's refusal names the two ways on" \
+    grep -q 'generate --tls-org ORG --tls-unit UNIT' <(install_under 022 --root "${scratch}/emptied" --publish "${publish}" 2>&1)
+check "the leftover files' refusal says they make no pair" \
+    grep -q 'without its certificate, which is no pair' <(install_under 022 --root "${scratch}/leftover" --publish "${publish}" 2>&1)
+check "the broken pair's refusal names the check" \
+    grep -q 'fails atr-webui-certificate.sh check' <(install_under 022 --root "${scratch}/broken" --publish "${publish}" 2>&1)
+check "the repeated certificate's refusal names the repeat" \
+    grep -q 'certificate 1 of 0-self-signed.cert repeats certificate 0' <(install_under 022 --root "${scratch}/repeated" --publish "${publish}" 2>&1)
+
+# A publication the certificate script was stopped in is finished or undone by the next install, which then checks
+# the pair in place.
+for step in staged replaced-cert new-root published; do
+    tree="${scratch}/stopped-${step}"
+    check "the ${step} tree installs" install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}"
+    ATR_WEBUI_CERT_STOP_AFTER="${step}" certificate "${tree}" generate --replace > /dev/null 2>&1 && status=0 || status=$?
+    check "a generation stopped after ${step} exits 97" test "${status}" = 97
+    check "the next install after ${step} exits 0" install_under 022 --root "${tree}" --publish "${publish}"
+    check "after ${step} the publication is resolved" test "$(certificate "${tree}" state)" = "pair ${GEN}.cert"
+    check "after ${step} nothing is staged" absent "${tree}/etc/atr-webui/ws-certs.new"
+    check "after ${step} the pair holds together" \
+        openssl verify -trusted "${tree}/etc/atr-webui/ws-certs.d/${GEN}-ca.pem" "${tree}/etc/atr-webui/ws-certs.d/${GEN}.cert"
+done
+
+# The certificate script beside a running install.sh: the lock is the one install.sh holds on its root.
+# shellcheck disable=SC2094
+locked_certificate() {
+    (
+        flock -n 8 || exit 3
+        certificate "${root}" generate --replace
+    ) 8< "${root}" > "${scratch}/out" 2>&1
+}
+check "the certificate script beside a running install.sh is refused" fails locked_certificate
+check "its refusal names the lock" grep -q 'another install.sh or atr-webui-certificate.sh is running' "${scratch}/out"
+check "and the pair stays" cmp -s "${certs}/${GEN}.cert" "${scratch}/leaf.first"
+
 # The two steps that depend on the host's policy, the module and the port label, against stubs: each has to stop
 # install.sh before it installs a file or runs another host step. A user namespace gives the script the root it asks
-# for and no way to write the real host; as real root the checks are skipped, since a stub that failed to take effect
-# would install for real.
-if ((EUID != 0)) && unshare -r true 2> /dev/null; then
+# for and no way to write the real host, and a mount namespace of its own gives it a /run/lock to take its lock in: the
+# host's is root:root 0755, which the namespace's root cannot write, so without it the run stops at the lock, before
+# the steps under test. As real root the checks are skipped, since a stub that failed to take effect would install for
+# real.
+if ((EUID != 0)) && unshare -r --mount sh -c 'mount -t tmpfs tmpfs /run/lock' 2> /dev/null; then
     stubs="${scratch}/stubs"
     mkdir "${stubs}"
     # semodule -l lists what ${scratch}/modules holds; semodule -i records the call and fails when told to.
@@ -154,7 +403,8 @@ STUB
     chmod 755 "${stubs}"/*
     # host_run: install.sh as the namespace's root with the stubs first on PATH; its output goes to ${scratch}/out.
     host_run() {
-        PATH="${stubs}:${PATH}" unshare -r bash "${INSTALL}" --publish "${publish}" > "${scratch}/out" 2>&1
+        PATH="${stubs}:${PATH}" unshare -r --mount sh -c 'mount -t tmpfs tmpfs /run/lock && exec bash "$@"' sh \
+            "${INSTALL}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1
     }
 
     printf 'nginx_upstream\n' > "${scratch}/modules"
@@ -172,7 +422,7 @@ STUB
     check "that refusal says that nothing was installed" grep -q 'nothing was installed' "${scratch}/out"
     check "that refused run ran no host step" absent "${scratch}/host-step-ran"
 else
-    printf 'skip  the module and port-label refusals: need a user namespace and a non-root caller\n'
+    printf 'skip  the module and port-label refusals: need a user and a mount namespace and a non-root caller\n'
 fi
 # --new-api-key: the operator's line is replaced, so the previous key is revoked, and another operator's line, a
 # comment and the session key stay.
@@ -255,7 +505,7 @@ check "another operator's line survived both interruptions" grep -qFx -- "${othe
 # The same stop on a first install, where the staged key is the only copy of the key the file accepts.
 first="${scratch}/first"
 check "a first install stopped after the key file was written exits non-zero" \
-    fails stopped_run api-keys --root "${first}" --publish "${publish}"
+    fails stopped_run api-keys --root "${first}" --publish "${publish}" "${TLS[@]}"
 check "that install has a key file and no published key" \
     test -s "${first}/etc/atr-webui/api-keys" -a ! -e "${first}/root/.config/atr-webui/api-key"
 check "the next run exits 0" install_under 022 --root "${first}" --publish "${publish}"
@@ -291,7 +541,8 @@ check "an account name that cannot name a key is refused" \
     fails env SUDO_USER='ope rator' bash "${INSTALL}" --root "${unnamed}" --publish "${publish}"
 check "that refused run wrote nothing" absent "${unnamed}"
 
-check "--no-port-label is accepted" bash "${INSTALL}" --root "${scratch}/unlabelled" --publish "${publish}" --no-port-label
+check "--no-port-label is accepted" \
+    bash "${INSTALL}" --root "${scratch}/unlabelled" --publish "${publish}" --no-port-label "${TLS[@]}"
 
 rm "${publish}/wwwroot/index.html"
 fresh="${scratch}/fresh"
@@ -302,6 +553,63 @@ check "an unknown argument is refused" fails bash "${INSTALL}" --root "${fresh}"
 if ((EUID != 0)); then
     check "a run without root and without --root is refused" fails bash "${INSTALL}" --publish "${publish}"
 fi
+
+# What a host install prints last. No case here runs a host install to its end, so remaining_steps is taken from the
+# script and called with the host's answers stubbed: which pair the certificate script selects, whether a name
+# resolves, whether the service is active. The certificate directory is a scratch one with the generated set.
+# closing <certificate directory> <selected .cert> <resolves: yes|no> <active: yes|no> <label_port>
+closing() {
+    # The variables and the three stubs are read by the function the eval defines, which ShellCheck does not see.
+    # shellcheck disable=SC2034,SC2317
+    (
+        eval "$(sed -n '/^remaining_steps() {$/,/^}$/p' "${INSTALL}")"
+        PORT=28626 ETC=/etc/atr-webui CERT_DIR="$1" label_port="$5" \
+            INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-webui/atr-webui-certificate.sh
+        # remaining_steps has a local of its own named selected, so the stubs' answers carry another name.
+        host_selects="$2" host_resolves="$3" host_active="$4"
+        cert() { printf 'pair %s\n' "${host_selects}"; }
+        getent() { [[ "${host_resolves}" == yes ]]; }
+        systemctl() { [[ "${host_active}" == yes ]]; }
+        remaining_steps
+    ) > "${scratch}/closing" 2>&1
+}
+check "the closing lines print" closing "${certs}" "${GEN}.cert" yes yes yes
+check "curl is given the selected pair's root" test "$(grep -c -- \
+    "^  curl -s --cacert ${certs}/${GEN}-ca.pem " "${scratch}/closing")" = 2
+check "a name that resolves draws no hint" fails grep -q 'does not resolve' "${scratch}/closing"
+check "an active service is restarted, with sudo" \
+    grep -q '^  sudo systemctl restart atr-webui.service ' "${scratch}/closing"
+check "a labelled port draws no note" fails grep -q 'was not labelled' "${scratch}/closing"
+check "every command line begins with sudo, or runs as the operator" \
+    fails grep -Ev '^  (sudo |curl -s |systemd-analyze security )' <(grep '^  [^ ]' "${scratch}/closing")
+check "the closing lines print for a host that answers otherwise" closing "${certs}" "${GEN}.cert" no no no
+check "a name that does not resolve is named with its pair" \
+    grep -qx "install.sh: atr.localhost, a name of ${GEN}.cert, does not resolve on this host" "${scratch}/closing"
+check "a service that is not active is not restarted" fails grep -q 'systemctl restart' "${scratch}/closing"
+check "an unlabelled port is noted, its command with sudo" \
+    grep -q '^  (tcp/28626 was not labelled: sudo semanage port -l | grep -w 28626 ' "${scratch}/closing"
+# An operator's pair without a -ca.pem: curl then verifies under the system store, so no --cacert is printed.
+mkdir "${scratch}/rootless"
+cp -- "${certs}/${GEN}.cert" "${scratch}/rootless/50-site.cert"
+check "the closing lines print for a pair without a root" closing "${scratch}/rootless" 50-site.cert yes no yes
+check "curl is given no root the pair lacks" fails grep -q -- '--cacert' "${scratch}/closing"
+check "and still both curl lines" test "$(grep -c '^  curl -s ' "${scratch}/closing")" = 2
+
+# The lines that depend on the host's own paths (a unit enabled before A7, a first snapshot) do not print above, so
+# every printed command is also read from the script: a command begins two spaces in, and a comment or the second
+# line of a note further in. The first check lists what may begin a line, so a command added later is classed here
+# before the suite passes; the second covers a command inside a note.
+sed -n '/Installed\. Remaining steps/,$p' "${INSTALL}" | sed -n "s/^ *printf [\"']  \([^ ].*\)/\1/p" \
+    > "${scratch}/printed"
+needs_root='semanage|systemctl|journalctl|ausearch'
+check "install.sh prints the operator's next commands" \
+    grep -q '^sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer' "${scratch}/printed"
+check "a printed command begins with sudo, or runs as the operator" \
+    fails grep -Ev '^(sudo |curl -s |systemd-analyze security |\(tcp/)' "${scratch}/printed"
+check "no printed command that needs root lacks sudo" \
+    fails grep -Eq "(${needs_root}) " <(sed -E "s/sudo (${needs_root}|%s) //g" "${scratch}/printed")
+check "the journal and the audit log are read with sudo" \
+    test "$(grep -Ec '^sudo (journalctl|ausearch) ' "${scratch}/printed")" = 2
 
 if ((failures > 0)); then
     printf '%d check(s) failed\n' "${failures}" >&2

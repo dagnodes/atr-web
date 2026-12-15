@@ -28,7 +28,7 @@ public sealed class ErrorEnvelopeTests(string environment)
         if (method != HttpMethod.Get)
         {
             // The access gate refuses a request that is not a GET without the service's own origin.
-            request.Headers.Add("Origin", "http://localhost");
+            request.Headers.Add("Origin", TestHost.Origin);
         }
 
         var response = await _host.Client.SendAsync(request).ConfigureAwait(false);
