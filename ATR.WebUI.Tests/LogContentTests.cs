@@ -7,11 +7,13 @@ using Serilog.Events;
 namespace ATR.WebUI.Tests;
 
 /// <summary>
-/// What the service's log holds as its own logging configuration writes it, at Debug, the level an operator sets
-/// through <c>Serilog:MinimumLevel:Default</c> to look into a problem: the events, their properties and those of the
-/// request's scope, as the journal receives them. A request's path, method and headers are the client's text; a line
-/// takes them through <see cref="LogText"/>, so a credential sent in one of them does not reach the journal. A refusal
-/// a client repeats at will writes a bounded number of lines at Debug as at Information.
+/// What the service's log holds as its own logging configuration writes it, at Verbose for every category, the
+/// lowest an operator can set through <c>Serilog:MinimumLevel:Default</c> and
+/// <c>Serilog:MinimumLevel:Override:Microsoft.AspNetCore</c> to look into a problem: the events, their properties and
+/// those of the request's scope, as the journal receives them. A request's path, query, method and headers are the
+/// client's text; the framework's events below Warning, which write the URL, are dropped in the code, and the
+/// service's own lines take the rest through <see cref="LogText"/>, so a credential sent in one of them does not
+/// reach the journal. A refusal a client repeats at will writes a bounded number of lines at any level.
 /// </summary>
 [TestFixture]
 [NonParallelizable]
@@ -31,7 +33,7 @@ public sealed class LogContentTests
         _time = new FakeTimeProvider(Start);
         _host = await TestHost.StartAsync("Production", configure: builder =>
         {
-            RecordingSink.Configure(builder.Configuration, "Debug");
+            RecordingSink.Configure(builder.Configuration, "Verbose");
             builder.Configuration["Quota:RequestsPerMinute"] = "10";
             builder.Services.AddSingleton<TimeProvider>(_time);
         }).ConfigureAwait(false);
@@ -82,9 +84,16 @@ public sealed class LogContentTests
                 && value is ScalarValue { Value: string name } && name == category)
             .Select(logEvent => logEvent.RenderMessage(System.Globalization.CultureInfo.InvariantCulture))];
 
-    /// <summary>An API key sent as a path segment, a method, a <c>Host</c> or an <c>Origin</c> is refused or not
-    /// found, and each refusal writes its line; none of the lines, their properties included, holds the key. The
-    /// lines name the route and mark the client's text they leave out.</summary>
+    private static List<LogEvent> FrameworkDetail() =>
+        [.. RecordingSink.Instance.Events.Where(logEvent => logEvent.Level < LogEventLevel.Warning
+            && logEvent.Properties.TryGetValue("SourceContext", out var value)
+            && value is ScalarValue { Value: string name }
+            && name.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal))];
+
+    /// <summary>An API key sent as a path segment, in a query, as a method, a <c>Host</c> or an <c>Origin</c> is
+    /// refused, not found or ignored, and each refusal writes its line; none of the lines, their properties included,
+    /// holds the key, and no event of the framework below Warning is written. The lines name the route and mark the
+    /// client's text they leave out.</summary>
     [Test]
     public async Task AKeyInAPathAMethodOrAHeaderIsNotLogged()
     {
@@ -104,6 +113,12 @@ public sealed class LogContentTests
                 Is.EqualTo(HttpStatusCode.Forbidden));
             Assert.That(await SendRawAsync(Key, "/api/session", "atr.localhost").ConfigureAwait(false),
                 Is.Not.EqualTo(200));
+            Assert.That(await SendAsync(HttpMethod.Get, "/api/overview?key=" + Key).ConfigureAwait(false),
+                Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(await SendAsync(HttpMethod.Get, "/up?key=" + Key).ConfigureAwait(false),
+                Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(await SendAsync(HttpMethod.Get, "/reports/" + Key).ConfigureAwait(false),
+                Is.Not.EqualTo(HttpStatusCode.OK));
         }
 
         var texts = RecordingSink.Instance.Texts;
@@ -113,6 +128,7 @@ public sealed class LogContentTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(texts, Has.None.Contains(Secret), string.Join("\n", texts));
+            Assert.That(FrameworkDetail(), Is.Empty);
             Assert.That(hostLines, Has.Count.EqualTo(3));
             Assert.That(hostLines[0], Does.Contain("A \"GET\" request was refused: its Host is \"attacker.example\""));
             Assert.That(hostLines[1], Does.Contain("its Host is \"(not a host name)\""));
@@ -123,11 +139,11 @@ public sealed class LogContentTests
         }
     }
 
-    /// <summary>At Debug, a client that sends requests under another name, or past its key's budget, as fast as it
+    /// <summary>At Verbose, a client that sends requests under another name, or past its key's budget, as fast as it
     /// can writes the bounded lines of the host check and of the gate, and the error writer writes none for either
     /// refusal: the number of lines does not follow the number of requests.</summary>
     [Test]
-    public async Task ABurstOfRefusalsWritesBoundedLinesAtDebug()
+    public async Task ABurstOfRefusalsWritesBoundedLinesAtAnyLevel()
     {
         for (var request = 0; request < 200; request++)
         {
@@ -150,6 +166,7 @@ public sealed class LogContentTests
             Assert.That(From(typeof(HostCheck).FullName!), Has.Count.EqualTo(1));
             Assert.That(From(typeof(AccessGate).FullName!), Has.Exactly(1).Contains("past its budget"));
             Assert.That(From("ATR.WebUI.ServiceInterface.Errors.EnvelopeErrorWriter"), Is.Empty);
+            Assert.That(FrameworkDetail(), Is.Empty);
             Assert.That(texts, Has.Count.LessThan(20), string.Join("\n", texts));
         }
     }

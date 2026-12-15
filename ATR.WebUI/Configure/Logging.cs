@@ -1,6 +1,7 @@
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;
+using Serilog.Filters;
 using Serilog.Formatting.Compact;
 
 namespace ATR.WebUI.Configure;
@@ -8,7 +9,9 @@ namespace ATR.WebUI.Configure;
 internal static class Logging
 {
     /// <summary>Serilog to the console: plain text in Development, compact JSON elsewhere for journald. No event
-    /// carries the request's path (<see cref="WithoutRequestPath"/>).</summary>
+    /// carries the request's path or query, whatever the configuration sets: the framework's events below Warning are
+    /// dropped (<see cref="IsFrameworkDetail"/>), and the request scope's path is taken off the others
+    /// (<see cref="WithoutRequestPath"/>).</summary>
     public static WebApplicationBuilder AddLogging(this WebApplicationBuilder builder)
     {
         var development = builder.Environment.IsDevelopment();
@@ -16,6 +19,7 @@ internal static class Logging
         {
             configuration.ReadFrom.Configuration(builder.Configuration);
             configuration.Enrich.With<WithoutRequestPath>();
+            configuration.Filter.ByExcluding(IsFrameworkDetail);
             if (development)
             {
                 configuration.WriteTo.Console();
@@ -27,6 +31,19 @@ internal static class Logging
         });
         return builder;
     }
+
+    private static readonly Func<LogEvent, bool> FromFramework = Matching.FromSource("Microsoft.AspNetCore");
+
+    /// <summary>
+    /// True for an event of ASP.NET Core below Warning. Its request events write the URL, path and query, in the
+    /// message and as properties (<c>Request starting … {Path}{QueryString}</c>, <c>Request finished …</c>), as do
+    /// routing's and the static files' events at Debug, and Kestrel's of a bad request line; a key pasted into a URL
+    /// would reach the journal with them, and a client would write two lines for each request it sends. A filter in
+    /// the code holds whatever level <c>Serilog:MinimumLevel:Override</c> sets for the category; the service's own
+    /// lines say what a request did (<c>Access/LogText.cs</c>).
+    /// </summary>
+    internal static bool IsFrameworkDetail(LogEvent logEvent) =>
+        logEvent.Level < LogEventLevel.Warning && FromFramework(logEvent);
 
     /// <summary>
     /// Takes the <c>RequestPath</c> of the framework's request scope off every event. The scope adds it to each line

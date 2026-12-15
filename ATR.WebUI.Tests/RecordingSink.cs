@@ -16,11 +16,13 @@ public sealed class RecordingSink : ILogEventSink
 
     public static RecordingSink Instance { get; } = new();
 
-    /// <summary>Adds the sink to the configuration of a host, at <paramref name="minimumLevel"/>, as an operator
-    /// sets <c>Serilog:MinimumLevel:Default</c>.</summary>
+    /// <summary>Adds the sink to the configuration of a host, at <paramref name="minimumLevel"/> for every category,
+    /// ASP.NET Core's included, as an operator sets <c>Serilog:MinimumLevel:Default</c> and the shipped
+    /// <c>Serilog:MinimumLevel:Override:Microsoft.AspNetCore</c>.</summary>
     internal static void Configure(Microsoft.Extensions.Configuration.IConfiguration configuration, string minimumLevel)
     {
         configuration["Serilog:MinimumLevel:Default"] = minimumLevel;
+        configuration["Serilog:MinimumLevel:Override:Microsoft.AspNetCore"] = minimumLevel;
         configuration["Serilog:WriteTo:9:Name"] = "Sink";
         configuration["Serilog:WriteTo:9:Args:sink"] =
             $"{typeof(RecordingSink).FullName}::{nameof(Instance)}, {typeof(RecordingSink).Assembly.GetName().Name}";
