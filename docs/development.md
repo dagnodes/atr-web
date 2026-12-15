@@ -36,13 +36,12 @@ ShellCheck and `systemd-analyze security --offline=yes packaging/<unit>` run in 
 ## Development port and name
 
 `dotnet run --project ATR.WebUI` listens on `https://127.0.0.1:38610` and answers to the name `atr-dev.localhost`,
-which `ATR.WebUI/Properties/launchSettings.json` sets with `Listen__Url`, `AllowedHosts` and `Session__Host`;
-`appsettings.Development.json` is read-only to an agent session, so the settings are there. Development has a name
-of its own because a cookie and an HSTS policy belong to a host name on every port: a development session under
-`atr.localhost` would receive the installed service's cookie. `ng serve` serves `https://atr-dev.localhost:4200` and
-forwards `/api` and `/up` to the backend with the page's `Host` (`ATR.WebUI.Client/proxy.conf.json`, `secure: false`
-for a loopback target under disposable keys), so the page's `Origin` is the scheme and `Host` the backend compares it
-with, and the `Secure` cookie is kept.
+which `ATR.WebUI/Properties/launchSettings.json` sets with `Listen__Url`, `AllowedHosts` and `Session__Host`.
+Development has a name of its own because a cookie and an HSTS policy belong to a host name on every port: a
+development session under `atr.localhost` would receive the installed service's cookie. `ng serve` serves
+`https://atr-dev.localhost:4200` and forwards `/api` and `/up` to the backend with the page's `Host`
+(`ATR.WebUI.Client/proxy.conf.json`, `secure: false` for a loopback target under disposable keys), so the page's
+`Origin` is the scheme and `Host` the backend compares it with, and the `Secure` cookie is kept.
 
 `ai_tools_t` binds ephemeral ports alone, from 32768: a bind to an unlabeled port under 32768, such as 4200 or 28611,
 fails with `Permission denied`. In an agent session `ng serve --port 0` takes an ephemeral port. The installed
@@ -114,6 +113,34 @@ curl -s --cacert .scratch/credentials/tls_0-self-signed-ca.pem \
   chain and the name and reads `Negotiated TLS1.3 group: X25519MLKEM768`; through `ng serve` on an ephemeral port,
   `curl` signs in, reads the overview with the cookie and signs out, and a sign-out whose `Origin` carries the
   backend's port is a 403. Not tried: a browser, which an agent session does not have.
+
+## A claim locks `appsettings.Development.json`
+
+ATR's shipped secret patterns match a file name with an environment segment (`*.Development.*`, compared without
+case), so a claim of the checkout makes `ATR.WebUI/appsettings.Development.json` readable by its owner alone. The
+backend reads the file from its content root when it starts in Development, and in an agent session that start
+stops:
+
+```
+System.UnauthorizedAccessException: Access to the path '…/ATR.WebUI/appsettings.Development.json' is denied.
+```
+
+- `dotnet run` ends with that exception, and `SmokeTests.UpReturnsPlainTextUp` fails with `The entry point exited
+  without ever building an IHost`; the other tests pass.
+- `git status` lists the file as modified, and `git diff` without a path stops at it with `cannot hash`.
+
+The file holds a log level and no secret. The operator exempts it in `~/.config/ai-tools/secret-patterns`, together
+with the manifest of the same pattern that a build writes under `obj/`:
+
+```text
+!/home/operator/src/atr-webui/*/appsettings.Development.json
+!/home/operator/src/atr-webui/*/staticwebassets.development.json
+```
+
+The `*` of a `!` line spans directories, so the first line also covers the copies a build writes into `bin/`. A
+file that a claim locked before its line was added stays locked: `man 5 ai-tools-secret-patterns` and ATR's
+`docs/projects/lockdown.md`, "A matched file the agent must read", have the commands that return it to the group
+once, and what an operator's own list does to the shipped patterns.
 
 ## Native code in `node_modules`
 
