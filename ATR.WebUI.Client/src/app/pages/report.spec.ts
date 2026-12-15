@@ -297,6 +297,93 @@ describe('ReportPage', () => {
     expect(text(element)).toContain('/opt/r5');
   });
 
+  it('disables the walk while the first page of a newly selected filter is on its way', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1', 'c1'));
+    await fixture.whenStable();
+    expect(button(element, 'Next').disabled).toBe(false);
+
+    const select = element.querySelector('select')!;
+    select.value = 'unreadable';
+    select.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    // The page shown is still the unfiltered one, whose cursor would walk it under the new filter's name.
+    expect(button(element, 'Next').disabled).toBe(true);
+
+    records().flush(page('r5', 'c5'));
+    await fixture.whenStable();
+    expect(button(element, 'Next').disabled).toBe(false);
+    expect(text(element)).not.toContain('those of the filter before');
+  });
+
+  it('keeps the walk disabled while a newly selected filter is refused with a 429, and reads that filter on the next refresh', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1', 'c1'));
+    await fixture.whenStable();
+
+    const select = element.querySelector('select')!;
+    select.value = 'unreadable';
+    select.dispatchEvent(new Event('change'));
+    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
+    await fixture.whenStable();
+    expect(text(element)).toContain(THROTTLED);
+    expect(text(element)).toContain('those of the filter before');
+    expect(text(element)).toContain('/opt/r1');
+    expect(button(element, 'Next').disabled).toBe(true);
+
+    // The cursor of the page shown belongs to the unfiltered walk: no request leaves with it.
+    button(element, 'Next').click();
+    backend.expectNone((request) => request.url === '/api/reports/layout/records');
+
+    ticks.next();
+    const again = records();
+    expect(again.request.params.get('severity')).toBe('unreadable');
+    expect(cursorOf(again)).toBeNull();
+    again.flush(page('r5', 'c5'));
+    await fixture.whenStable();
+    expect(text(element)).not.toContain(THROTTLED);
+    expect(text(element)).not.toContain('those of the filter before');
+    expect(text(element)).toContain('/opt/r5');
+    expect(button(element, 'Next').disabled).toBe(false);
+
+    button(element, 'Next').click();
+    const next = records();
+    expect(cursorOf(next)).toBe('c5');
+    next.flush(page('r6'));
+  });
+
+  it('still restarts the walk after a refused cursor when the read that restarts it is refused with a 429', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1', 'c1'));
+    await fixture.whenStable();
+
+    button(element, 'Next').click();
+    records().flush(
+      { responseStatus: { errorCode: 'CursorExpired' } },
+      { status: 410, statusText: 'Gone' },
+    );
+    await fixture.whenStable();
+    reports().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
+    await fixture.whenStable();
+    expect(text(element)).toContain(THROTTLED);
+
+    // The snapshot is the one shown, so a read without the restart would leave the refused walk in place.
+    ticks.next();
+    reports().flush({ result: detail() });
+    await fixture.whenStable();
+    const restart = records();
+    expect(cursorOf(restart)).toBeNull();
+    expect(snapshotOf(restart)).toBe(FIRST);
+    restart.flush(page('r1', 'c1'));
+    await fixture.whenStable();
+    expect(text(element)).not.toContain(THROTTLED);
+    expect(text(element)).toContain('A newer snapshot replaced');
+    expect(text(element)).toContain('page 1');
+  });
+
   it('cancels the records request in flight when the route opens another report', async () => {
     const fixture = await open();
     const pending = records();
