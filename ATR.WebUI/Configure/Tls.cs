@@ -40,15 +40,30 @@ internal static partial class Tls
     {
         public static readonly TimeSpan Period = TimeSpan.FromDays(1);
 
+        private PeriodicTimer? _timer;
+
+        /// <summary>The timer starts with the service, on the caller's thread: the host runs
+        /// <see cref="ExecuteAsync"/> on another one, later, and the first check is a day after the start. The start
+        /// has logged the state of this moment (<see cref="CertificateAtStart"/>).</summary>
+        public override Task StartAsync(CancellationToken cancellationToken)
+        {
+            _timer = certificate.IsEphemeral ? null : new PeriodicTimer(Period, time);
+            return base.StartAsync(cancellationToken);
+        }
+
+        public override void Dispose()
+        {
+            _timer?.Dispose();
+            base.Dispose();
+        }
+
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            if (certificate.IsEphemeral)
+            if (_timer is not { } timer)
             {
                 return;
             }
 
-            // The start has logged the state of this moment (CertificateAtStart); the first check is a day on.
-            using var timer = new PeriodicTimer(Period, time);
             try
             {
                 while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))

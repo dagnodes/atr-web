@@ -132,7 +132,9 @@ public sealed class CertificateExpiryWatchTests
         await using var app = Program.Build(builder);
         await app.StartAsync().ConfigureAwait(false);
         var watch = app.Services.GetServices<IHostedService>().OfType<Tls.CertificateExpiryWatch>().Single();
-        Assert.That(watch.ExecuteTask?.IsCompletedSuccessfully, Is.True);
+        // The host runs the watch on another thread, so its end is awaited, not read at once.
+        await watch.ExecuteTask!.WaitAsync(Wait).ConfigureAwait(false);
+        Assert.That(watch.ExecuteTask.IsCompletedSuccessfully, Is.True);
         await app.StopAsync().ConfigureAwait(false);
     }
 
