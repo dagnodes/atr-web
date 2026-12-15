@@ -44,7 +44,8 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
  * a page of the same snapshot. On a `REFRESH` tick the page reads the report again; a newer snapshot restarts the
  * walk at its first page, as does a request the service refuses (400 on `cursor` or `snapshot`, or 410 once the
  * snapshot is pruned). A read the service refuses with a 429 leaves what is shown, under a line that says so; the
- * next tick sends that read again, as it was asked for.
+ * next tick sends that read again, as it was asked for, and a tick while it is on its way sends nothing. A refused
+ * page is dropped once a report read names another snapshot than the page's, or none.
  *
  * The filter the reader selects and the filter of the page shown are two values. They differ while the first page
  * of a new filter is on its way, and for as long as the service refuses it: the page shown is then the filter
@@ -238,12 +239,18 @@ export class ReportPage {
       .subscribe(() => {
         this.now.set(Date.now());
         const refused = this.refused();
+        // One request for the tick while the service is limiting them: the read that was refused. A read still on
+        // its way is left to finish, since sending it again would cancel it, and a read slower than a tick would
+        // then never be answered.
         if (refused?.read === 'records') {
-          // One request for the tick while the service is limiting them: the read that was refused.
-          this.loadRecordsPage(refused, true);
+          if (!inFlight(this.pageRequest)) {
+            this.loadRecordsPage(refused, true);
+          }
         } else if (refused) {
-          this.loadReportDetail(refused.restart, true);
-        } else if (!this.detailRequest || this.detailRequest.closed) {
+          if (!inFlight(this.detailRequest)) {
+            this.loadReportDetail(refused.restart, true);
+          }
+        } else if (!inFlight(this.detailRequest)) {
           this.loadReportDetail(undefined);
         }
       });
@@ -323,8 +330,15 @@ export class ReportPage {
     this.detailRequest = this.api.report(this.name()).subscribe({
       next: ({ report }) => {
         this.now.set(Date.now());
-        // A refused page of records is still to be sent again: this answer is not that page's.
-        if (this.refused()?.read === 'report') {
+        // A refused page of records is still to be sent again while its snapshot is the report's: this answer is
+        // not that page's. Once the report names another snapshot, or none, the page and its resend in flight are
+        // dropped: the service still reads a snapshot a request names after `current` stops linking to it, and the
+        // page would bring back what this answer replaced.
+        const refused = this.refused();
+        if (refused?.read === 'report') {
+          this.refused.set(undefined);
+        } else if (refused?.read === 'records' && refused.report.snapshotId !== report.snapshotId) {
+          this.pageRequest?.unsubscribe();
           this.refused.set(undefined);
         }
         const shown = this.detail();
@@ -418,4 +432,9 @@ export class ReportPage {
     }
     // Status 0 and 5xx open the error page through the interceptor.
   }
+}
+
+/** True while a request has been sent and not yet answered. */
+function inFlight(request: Subscription | undefined): boolean {
+  return request !== undefined && !request.closed;
 }

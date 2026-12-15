@@ -476,6 +476,103 @@ describe('ReportPage', () => {
     expect(text(element)).toContain('page 2');
   });
 
+  it('drops a refused page once a refresh says the report has no snapshot, and does not bring it back', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1', 'c1'));
+    await fixture.whenStable();
+
+    ticks.next();
+    const refresh = reports();
+    button(element, 'Next').click();
+    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
+    await fixture.whenStable();
+    const none = { report: { name: 'layout', kind: 'records', verdict: 'clean', stale: false } };
+    refresh.flush({ result: none });
+    await fixture.whenStable();
+    expect(text(element)).toContain('No records.');
+    expect(text(element)).not.toContain('/opt/r1');
+    expect(text(element)).not.toContain(THROTTLED);
+
+    // The tick reads the report, not the page of the snapshot the report no longer names.
+    ticks.next();
+    backend.expectNone((request) => request.url === '/api/reports/layout/records');
+    reports().flush({ result: none });
+    await fixture.whenStable();
+    expect(text(element)).toContain('No records.');
+    expect(text(element)).not.toContain('/opt/');
+  });
+
+  it('drops a refused page once a refresh names a newer snapshot, and reads that snapshot instead', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1', 'c1'));
+    await fixture.whenStable();
+
+    ticks.next();
+    const refresh = reports();
+    button(element, 'Next').click();
+    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
+    await fixture.whenStable();
+    refresh.flush({ result: detail(NEWER, 'clean') });
+    const first = records();
+    expect(snapshotOf(first)).toBe(NEWER);
+    expect(cursorOf(first)).toBeNull();
+    first.flush(page('r9', undefined, NEWER));
+    await fixture.whenStable();
+    expect(text(element)).toContain('/opt/r9');
+    expect(text(element)).not.toContain(THROTTLED);
+
+    ticks.next();
+    backend.expectNone((request) => request.url === '/api/reports/layout/records');
+    reports().flush({ result: detail(NEWER, 'clean') });
+    await fixture.whenStable();
+    expect(text(element)).toContain('/opt/r9');
+  });
+
+  it('leaves a resent page that is slower than a tick to finish, and sends nothing on that tick', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1', 'c1'));
+    await fixture.whenStable();
+    button(element, 'Next').click();
+    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
+    await fixture.whenStable();
+
+    ticks.next();
+    const again = records();
+    ticks.next();
+    backend.expectNone((request) => request.url === '/api/reports/layout/records');
+    backend.expectNone('/api/reports/layout');
+    expect(again.cancelled).toBe(false);
+    again.flush(page('r2'));
+    await fixture.whenStable();
+    expect(text(element)).not.toContain(THROTTLED);
+    expect(text(element)).toContain('page 2');
+    expect(text(element)).toContain('/opt/r2');
+  });
+
+  it('leaves a resent read of the report that is slower than a tick to finish, and sends nothing on that tick', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1'));
+    await fixture.whenStable();
+    ticks.next();
+    reports().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
+    await fixture.whenStable();
+
+    ticks.next();
+    const again = reports();
+    ticks.next();
+    backend.expectNone('/api/reports/layout');
+    backend.expectNone((request) => request.url === '/api/reports/layout/records');
+    expect(again.cancelled).toBe(false);
+    again.flush({ result: detail() });
+    await fixture.whenStable();
+    expect(text(element)).not.toContain(THROTTLED);
+    expect(text(element)).toContain('/opt/r1');
+  });
+
   it('cancels the records request in flight when the route opens another report', async () => {
     const fixture = await open();
     const pending = records();
