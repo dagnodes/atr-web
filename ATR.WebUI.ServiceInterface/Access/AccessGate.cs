@@ -63,8 +63,8 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
 
         if (!HttpMethods.IsGet(request.Method) && !IsSameOrigin(request))
         {
-            Log.OriginRefused(logger, request.Method, request.Path,
-                LogText.Printable(request.Headers.Origin.ToString()));
+            Log.OriginRefused(logger, LogText.Method(request.Method), LogText.Route(endpoint),
+                LogText.Origin(request.Headers.Origin.ToString()));
             return await RefuseAsync(context, EnvelopeErrorResult.Forbidden(
                 "A request that is not a GET needs this service's own origin in its Origin header.")).ConfigureAwait(false);
         }
@@ -182,7 +182,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     public EnvelopeErrorResult RefuseOtherHost(HttpRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        Log.HostRefused(logger, LogText.Printable(request.Host.Host), _sessionHost);
+        Log.HostRefused(logger, LogText.Host(request.Host.Host), _sessionHost);
         return EnvelopeErrorResult.WrongSessionHost(_sessionHost);
     }
 
@@ -276,7 +276,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
             Message = "Sign-in refused under the host name {Host}; sessions belong to {SessionHost}")]
         public static partial void HostRefused(ILogger logger, string host, string sessionHost);
 
-        [LoggerMessage(Level = LogLevel.Warning, Message = "{Method} {Path} refused: its Origin is {Origin}")]
-        public static partial void OriginRefused(ILogger logger, string method, PathString path, string origin);
+        [LoggerMessage(Level = LogLevel.Warning, Message = "{Method} {Route} refused: its Origin is {Origin}")]
+        public static partial void OriginRefused(ILogger logger, string method, string route, string origin);
     }
 }

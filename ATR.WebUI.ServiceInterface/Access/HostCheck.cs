@@ -49,8 +49,8 @@ public sealed partial class HostCheck(TlsHostPolicy policy, TimeProvider time, I
 
         if (TakeLogLine(out var unreported))
         {
-            LogRefused(logger, context.Request.Method, context.Request.Path, LogText.Printable(host.Value ?? ""),
-                unreported);
+            // Routing has not run, so the line has no route to name in place of the path, which is the client's.
+            LogRefused(logger, LogText.Method(context.Request.Method), LogText.Host(host.Value ?? ""), unreported);
         }
 
         // The security headers' no-store is for /api alone; the refusal is not to be kept on any path.
@@ -87,7 +87,7 @@ public sealed partial class HostCheck(TlsHostPolicy policy, TimeProvider time, I
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Method} {Path} refused: its Host is {Host}, which "
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A {Method} request was refused: its Host is {Host}, which "
         + "AllowedHosts does not hold; {Unreported} more such requests were refused since the last line of this kind")]
-    private static partial void LogRefused(ILogger logger, string method, PathString path, string host, long unreported);
+    private static partial void LogRefused(ILogger logger, string method, string host, long unreported);
 }

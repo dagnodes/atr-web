@@ -29,7 +29,8 @@ backend parses them and serves JSON to a request with an API key or a session; t
 - **Host posture is sensitive data.** Subjects, paths, status text and stderr leave the backend only on
   the single-report endpoints, and every `/api` response carries `Cache-Control: no-store`.
 - **Secrets** never in code, `appsettings*.json`, tests or commits. **Never log** credentials or tokens: a log
-  line names an API key by its prefix.
+  line names an API key by its prefix, and a request's path, method and headers by what `Access/LogText.cs` lets
+  through (the matched route, not the path); no event carries the framework's `RequestPath` (`LogContentTests`).
 - **Do not copy code from ServiceStack or its templates**, and do not add `ServiceStack.*`, `@servicestack/*`,
   OrmLite, MediatR, AutoMapper, a repository layer, or a `Startup.cs`.
 - **No abstraction crosses the REST boundary.** OpenAPI holds concrete object schemas only: no generic schema names,

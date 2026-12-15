@@ -39,11 +39,11 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
         });
 
     /// <summary>400 <c>InvalidHost</c>: a request whose <c>Host</c> is not a name the service answers under. The
-    /// body does not list those names. The writer's line for it is at Debug: the host check, which refuses
-    /// without a credential, writes its own lines and bounds their number.</summary>
+    /// body does not list those names. The writer writes no line for it, at any level: the host check, which
+    /// refuses without a credential, writes its own lines and bounds their number.</summary>
     public static EnvelopeErrorResult InvalidHost() => new(StatusCodes.Status400BadRequest,
         new ResponseStatus { ErrorCode = "InvalidHost", Message = "The Host header does not name this service." },
-        logLevel: LogLevel.Debug);
+        logLevel: LogLevel.None);
 
     /// <summary>404 <c>NotFound</c>.</summary>
     public static EnvelopeErrorResult NotFound(string message) => new(StatusCodes.Status404NotFound,
@@ -79,8 +79,8 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
 
     /// <summary>429 <c>QuotaExceeded</c> with <c>Retry-After</c> in whole seconds, rounded up: the API key is
     /// accepted and its budget of requests holds none until then. The code tells a client this answer from
-    /// <see cref="TooManyRequests"/>, which is about refused keys. The writer's line for it is at Debug: a script
-    /// that runs past its budget would otherwise write a warning for each request, and the gate writes one
+    /// <see cref="TooManyRequests"/>, which is about refused keys. The writer writes no line for it, at any level:
+    /// a script that runs past its budget would otherwise write one for each request, and the gate writes one
     /// a minute for the key.</summary>
     public static EnvelopeErrorResult QuotaExceeded(TimeSpan retryAfter) => new(
         StatusCodes.Status429TooManyRequests,
@@ -88,7 +88,7 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
         {
             ErrorCode = "QuotaExceeded",
             Message = "This API key's budget of requests holds none; the time in Retry-After is until its next one.",
-        }, RetryAfter(retryAfter), LogLevel.Debug);
+        }, RetryAfter(retryAfter), LogLevel.None);
 
     private static (string Name, string Value) RetryAfter(TimeSpan wait) =>
         ("Retry-After", Math.Max(1, (long)Math.Ceiling(wait.TotalSeconds))

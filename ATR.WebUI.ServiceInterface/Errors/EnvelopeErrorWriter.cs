@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ATR.WebUI.ServiceInterface.Access;
 using ATR.WebUI.ServiceInterface.Endpoints;
 using ATR.WebUI.ServiceModel.Types;
 using Microsoft.AspNetCore.Diagnostics;
@@ -16,7 +17,8 @@ namespace ATR.WebUI.ServiceInterface.Errors;
 /// The one writer of an error response. It instantiates the envelope the endpoint declared through
 /// <see cref="EndpointConventions.ProducesEnvelope{TEnvelope}"/>, or <see cref="ErrorResponse"/> for a request that
 /// matched no endpoint, sets <c>Meta.traceId</c>, logs at Warning for 4xx and Error for 5xx unless the caller
-/// names another level, and writes JSON. The
+/// names another level or <see cref="LogLevel.None"/> for no line, and writes JSON. The line names the endpoint's
+/// route pattern, not the request's path, which is the client's text (<see cref="LogText"/>). The
 /// security-header middleware in <c>ATR.WebUI</c> sets <c>Cache-Control: no-store</c> on it, as on every <c>/api</c>
 /// response.
 /// </summary>
@@ -47,8 +49,12 @@ public static partial class EnvelopeErrorWriter
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(EnvelopeErrorWriter));
         var level = logLevel
             ?? (statusCode >= StatusCodes.Status500InternalServerError ? LogLevel.Error : LogLevel.Warning);
-        Log.ErrorResponse(logger, level, exception, context.Request.Method, context.Request.Path, statusCode,
-            status.ErrorCode, traceId);
+        if (level != LogLevel.None && logger.IsEnabled(level))
+        {
+            var method = LogText.Method(context.Request.Method);
+            var route = LogText.Route(endpoint);
+            Log.ErrorResponse(logger, level, exception, method, route, statusCode, status.ErrorCode, traceId);
+        }
 
         context.Response.StatusCode = statusCode;
         var serializerOptions = services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
@@ -65,8 +71,8 @@ public static partial class EnvelopeErrorWriter
 
     private static partial class Log
     {
-        [LoggerMessage(Message = "{Method} {Path} returned {StatusCode} {ErrorCode}, trace {TraceId}")]
+        [LoggerMessage(Message = "{Method} {Route} returned {StatusCode} {ErrorCode}, trace {TraceId}")]
         public static partial void ErrorResponse(ILogger logger, LogLevel level, Exception? exception, string method,
-            PathString path, int statusCode, string errorCode, string traceId);
+            string route, int statusCode, string errorCode, string traceId);
     }
 }

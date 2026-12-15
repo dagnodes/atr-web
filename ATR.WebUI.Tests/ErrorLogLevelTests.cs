@@ -8,14 +8,17 @@ namespace ATR.WebUI.Tests;
 
 /// <summary>
 /// The level of the line the error writer logs for a refusal. A refusal is a Warning, one line for each. Two are the
-/// exception, at Debug, because their number is a client's to choose and another line reports them at a bounded
-/// rate: the host check's, which needs no credential, and the 429 of a key past its budget. The logger here takes
-/// every category, so it sees the writer's own line.
+/// exception, with no line of the writer at any level, because their number is a client's to choose and another line
+/// reports them at a bounded rate: the host check's, which needs no credential, and the 429 of a key past its budget.
+/// The logger here takes every category at every level, so it sees the writer's own line.
 /// </summary>
 [TestFixture]
 public sealed class ErrorLogLevelTests
 {
-    private static async Task<LogLevel> LevelOfAsync(EnvelopeErrorResult result)
+    private static async Task<LogLevel> LevelOfAsync(EnvelopeErrorResult result) =>
+        (await LevelsOfAsync(result).ConfigureAwait(false)).Single();
+
+    private static async Task<List<LogLevel>> LevelsOfAsync(EnvelopeErrorResult result)
     {
         var provider = new CapturingProvider();
         await using var services = new ServiceCollection()
@@ -30,17 +33,17 @@ public sealed class ErrorLogLevelTests
         context.Response.Body = new MemoryStream();
         await result.ExecuteAsync(context).ConfigureAwait(false);
         Assert.That(context.Response.StatusCode, Is.EqualTo(result.StatusCode));
-        return provider.Levels.Single();
+        return provider.Levels;
     }
 
     [Test]
-    public async Task TheRefusalsAClientRepeatsAtWillAreLoggedAtDebug()
+    public async Task TheRefusalsAClientRepeatsAtWillWriteNoLineOfTheWriter()
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(await LevelOfAsync(EnvelopeErrorResult.InvalidHost()).ConfigureAwait(false), Is.EqualTo(LogLevel.Debug));
-            Assert.That(await LevelOfAsync(EnvelopeErrorResult.QuotaExceeded(TimeSpan.FromSeconds(1))).ConfigureAwait(false),
-                Is.EqualTo(LogLevel.Debug));
+            Assert.That(await LevelsOfAsync(EnvelopeErrorResult.InvalidHost()).ConfigureAwait(false), Is.Empty);
+            Assert.That(await LevelsOfAsync(EnvelopeErrorResult.QuotaExceeded(TimeSpan.FromSeconds(1))).ConfigureAwait(false),
+                Is.Empty);
         }
     }
 
