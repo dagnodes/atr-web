@@ -173,6 +173,22 @@ The yearly replacement, in this order:
 A `restore` takes effect the same way, at the service's next restart. An expired certificate is replaced the same
 way, on the host; until then a client that verifies the chain refuses the service.
 
+`generate --replace` and `restore` exchange the set's three files one after another, within milliseconds, and
+a start of the service copies the directory's files one after another without waiting for the script. A running
+service is not affected: it presents the set it loaded. A start that falls into the exchange, which is a request
+that reaches the socket while the service is stopped, or a restart, can receive no generated pair, or a file of one
+set beside a file of the other. The service checks what it received and does not start, so nothing is presented
+from a mixed set; the unit's `Restart=on-failure` starts it again, and that start reads the finished set. Where
+the journal shows a failed start from that moment and the service has not come back,
+`sudo systemctl restart atr-webui.service`. To rule the moment out, at the price of a service that is down while
+the script runs, stop both units around it:
+
+```bash
+sudo systemctl stop atr-webui.socket atr-webui.service
+sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh generate --replace
+sudo systemctl start atr-webui.socket
+```
+
 The order matters more in a browser. Every response carries `Strict-Transport-Security: max-age=31536000`, and a
 browser that has opened the page once without a certificate error keeps that policy for a year: from then on it
 shows no way past a certificate error for `atr.localhost`. A browser that meets the new leaf before it holds the new

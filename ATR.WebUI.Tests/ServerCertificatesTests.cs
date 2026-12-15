@@ -124,6 +124,51 @@ public sealed class ServerCertificatesTests
         AssertRefused(files, "50-x.key is not the key of the leaf in 50-x.cert");
     }
 
+    /// <summary>
+    /// <c>generate --replace</c> and <c>restore</c> exchange the three files of the generated set one after another,
+    /// and systemd copies the directory's files one after another when the service starts, without the script's
+    /// lock. A start that falls into an exchange can receive the files of two generations, or a part of one. Every
+    /// such set is refused, so the service does not present a leaf beside another generation's key or root; the
+    /// next start reads the finished set.
+    /// </summary>
+    [Test]
+    public void AStartInsideAnExchangeOfTheGeneratedSetIsRefused()
+    {
+        const string Base = ServerCertificates.GeneratedBase;
+        var olderRoot = TestPki.Root("Generated Root older");
+        var newerRoot = TestPki.Root("Generated Root newer");
+        var older = TestPki.Files(Base, TestPki.Leaf(olderRoot, AtrLocalhost), root: olderRoot);
+        var newer = TestPki.Files(Base, TestPki.Leaf(newerRoot, AtrLocalhost), root: newerRoot);
+        string[] suffixes = [".cert", ".key", "-ca.pem"];
+        using (Assert.EnterMultipleScope())
+        {
+            // Each file from the older or the newer set, and absent as a third case: 27 sets, two of them whole.
+            for (var choice = 0; choice < 27; choice++)
+            {
+                var files = new Dictionary<string, string>(StringComparer.Ordinal);
+                var picks = new[] { choice % 3, choice / 3 % 3, choice / 9 };
+                for (var index = 0; index < suffixes.Length; index++)
+                {
+                    if (picks[index] < 2)
+                    {
+                        files[Base + suffixes[index]] = (picks[index] == 0 ? older : newer)[Base + suffixes[index]];
+                    }
+                }
+
+                var label = string.Join(", ", picks.Select((pick, index) =>
+                    suffixes[index] + " " + (pick == 0 ? "older" : pick == 1 ? "newer" : "absent")));
+                if (picks.All(pick => pick == 0) || picks.All(pick => pick == 1))
+                {
+                    Assert.That(() => Load(files).Dispose(), Throws.Nothing, label);
+                }
+                else
+                {
+                    Assert.That(() => Load(files)?.Dispose(), Throws.InstanceOf<InvalidOperationException>(), label);
+                }
+            }
+        }
+    }
+
     [Test]
     public void TheGeneratedPairNeedsItsRoot()
     {
