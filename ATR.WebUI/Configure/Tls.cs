@@ -47,13 +47,13 @@ internal static partial class Tls
                 return;
             }
 
-            // The start has logged the state of this moment (CertificateAtStart); the first look is a day on.
+            // The start has logged the state of this moment (CertificateAtStart); the first check is a day on.
             using var timer = new PeriodicTimer(Period, time);
             try
             {
                 while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
                 {
-                    Look();
+                    CheckExpiry();
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -62,8 +62,8 @@ internal static partial class Tls
             }
         }
 
-        /// <summary>One look at the chain's end, at the <see cref="TimeProvider"/>'s time.</summary>
-        internal void Look()
+        /// <summary>One check of the chain's end, at the <see cref="TimeProvider"/>'s time.</summary>
+        internal void CheckExpiry()
         {
             var end = certificate.EarliestChainExpiry;
             var left = end - time.GetUtcNow();

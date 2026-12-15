@@ -9,7 +9,7 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace ATR.WebUI.Tests;
 
-/// <summary>The daily look at the loaded chain's end: silent until the last 30 days, a warning on each day inside
+/// <summary>The daily check of the loaded chain's end: silent until the last 30 days, a warning on each day inside
 /// them, an error from the end on, and nothing once the service has stopped.</summary>
 [TestFixture]
 public sealed class CertificateExpiryWatchTests
@@ -19,31 +19,31 @@ public sealed class CertificateExpiryWatchTests
     // The chain's earliest end is the leaf's: the test root is valid as long.
     private static readonly DateTimeOffset End = TestPki.Until;
 
-    private static (LogLevel Level, string Text)? Look(DateTimeOffset now)
+    private static (LogLevel Level, string Text)? CheckAt(DateTimeOffset now)
     {
         using var certificate = ServerCertificates.Load(TestCredentials.Tls,
             new TlsHostPolicy(["atr.localhost"], "atr.localhost"), development: false, End.AddDays(-100));
         var logger = new CapturingLogger<Tls.CertificateExpiryWatch>();
         using var watch = new Tls.CertificateExpiryWatch(certificate, new FakeTimeProvider(now), logger);
-        watch.Look();
+        watch.CheckExpiry();
         return logger.Lines.Count == 0 ? null : logger.Lines.Single();
     }
 
     [Test]
-    public void TheLookIsSilentUntilTheLast30Days()
+    public void TheCheckIsSilentUntilTheLast30Days()
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Look(End.AddDays(-400)), Is.Null);
-            Assert.That(Look(End.AddDays(-30)), Is.Null, "30 days left to the tick");
+            Assert.That(CheckAt(End.AddDays(-400)), Is.Null);
+            Assert.That(CheckAt(End.AddDays(-30)), Is.Null, "30 days left to the tick");
         }
     }
 
     [Test]
-    public void TheLookWarnsInsideTheLast30Days()
+    public void TheCheckWarnsInsideTheLast30Days()
     {
-        var first = Look(End.AddDays(-30).AddTicks(1));
-        var last = Look(End.AddTicks(-1));
+        var first = CheckAt(End.AddDays(-30).AddTicks(1));
+        var last = CheckAt(End.AddTicks(-1));
         using (Assert.EnterMultipleScope())
         {
             Assert.That(first?.Level, Is.EqualTo(LogLevel.Warning));
@@ -55,10 +55,10 @@ public sealed class CertificateExpiryWatchTests
 
     /// <summary>A certificate is valid up to and not including its end, as the start checks count it.</summary>
     [Test]
-    public void TheLookReportsAnErrorFromTheEndOn()
+    public void TheCheckReportsAnErrorFromTheEndOn()
     {
-        var atTheEnd = Look(End);
-        var later = Look(End.AddDays(40));
+        var atTheEnd = CheckAt(End);
+        var later = CheckAt(End.AddDays(40));
         using (Assert.EnterMultipleScope())
         {
             Assert.That(atTheEnd?.Level, Is.EqualTo(LogLevel.Error));
@@ -69,7 +69,7 @@ public sealed class CertificateExpiryWatchTests
 
     /// <summary>The chain's earliest end counts, here an intermediate's that ends before its leaf.</summary>
     [Test]
-    public void TheLookCountsToTheEarliestEndOfTheChain()
+    public void TheCheckCountsToTheEarliestEndOfTheChain()
     {
         var root = TestPki.Root("Expiry Test Root");
         var intermediate = TestPki.Intermediate(root, "Expiry Test Intermediate", until: End.AddDays(-50));
@@ -79,14 +79,14 @@ public sealed class CertificateExpiryWatchTests
             new TlsHostPolicy(["atr.localhost"], "atr.localhost"), development: false, End.AddDays(-100));
         var logger = new CapturingLogger<Tls.CertificateExpiryWatch>();
         using var watch = new Tls.CertificateExpiryWatch(certificate, new FakeTimeProvider(End.AddDays(-60)), logger);
-        watch.Look();
+        watch.CheckExpiry();
         Assert.That(logger.Lines.Single().Text, Does.Contain("50-operator.cert has 10 days left"));
     }
 
-    /// <summary>The watch as the host runs it: nothing at the start, whose own line covers that moment, one look
+    /// <summary>The watch as the host runs it: nothing at the start, whose own line covers that moment, one check
     /// for each day that passes, and none after the service has stopped.</summary>
     [Test]
-    public async Task TheHostLooksOnceADayUntilItStops()
+    public async Task TheHostChecksOnceADayUntilItStops()
     {
         var logger = new CapturingLogger<Tls.CertificateExpiryWatch>();
         var time = new FakeTimeProvider(End.AddDays(-2).AddHours(-1));
@@ -136,7 +136,7 @@ public sealed class CertificateExpiryWatchTests
         await app.StopAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Waits until the watch has logged <paramref name="count"/> lines: its look runs on another thread
+    /// <summary>Waits until the watch has logged <paramref name="count"/> lines: its check runs on another thread
     /// than the one that moved the clock.</summary>
     private static async Task LinesAsync(CapturingLogger<Tls.CertificateExpiryWatch> logger, int count)
     {
