@@ -65,12 +65,26 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
             Meta = new Dictionary<string, string> { ["sessionHost"] = sessionHost },
         });
 
-    /// <summary>429 <c>TooManyRequests</c> with <c>Retry-After</c> in whole seconds, rounded up.</summary>
+    /// <summary>429 <c>TooManyRequests</c> with <c>Retry-After</c> in whole seconds, rounded up: refused API keys
+    /// have stopped every key check.</summary>
     public static EnvelopeErrorResult TooManyRequests(string message, TimeSpan retryAfter) => new(
         StatusCodes.Status429TooManyRequests,
-        new ResponseStatus { ErrorCode = "TooManyRequests", Message = message },
-        ("Retry-After", Math.Max(1, (long)Math.Ceiling(retryAfter.TotalSeconds))
-            .ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        new ResponseStatus { ErrorCode = "TooManyRequests", Message = message }, RetryAfter(retryAfter));
+
+    /// <summary>429 <c>QuotaExceeded</c> with <c>Retry-After</c> in whole seconds, rounded up: the API key is
+    /// accepted and its budget of requests holds none until then. The code tells a client this answer from
+    /// <see cref="TooManyRequests"/>, which is about refused keys.</summary>
+    public static EnvelopeErrorResult QuotaExceeded(TimeSpan retryAfter) => new(
+        StatusCodes.Status429TooManyRequests,
+        new ResponseStatus
+        {
+            ErrorCode = "QuotaExceeded",
+            Message = "This API key has used its requests of the minute; the time in Retry-After is until its next one.",
+        }, RetryAfter(retryAfter));
+
+    private static (string Name, string Value) RetryAfter(TimeSpan wait) =>
+        ("Retry-After", Math.Max(1, (long)Math.Ceiling(wait.TotalSeconds))
+            .ToString(System.Globalization.CultureInfo.InvariantCulture));
 
     public Task ExecuteAsync(HttpContext httpContext)
     {

@@ -661,6 +661,7 @@ public sealed class AccessTests
         var gate = new AccessGate(
             ApiKeyStore.Parse(TestCredentials.Line("tests", TestCredentials.ApiKey) + "\n"),
             new SessionTokens(TestCredentials.SessionKey), new FailedAttempts(_time),
+            new RequestQuota(Options.Create(new RequestQuotaOptions()), _time),
             Options.Create(new BrowserSessionOptions()), _time, logger);
         for (var check = 0; check < FailedAttempts.Limit + 50; check++)
         {
@@ -718,6 +719,7 @@ public sealed class AccessTests
         var gate = new AccessGate(
             ApiKeyStore.Parse(TestCredentials.Line("tests", TestCredentials.ApiKey) + "\n"),
             new SessionTokens(TestCredentials.SessionKey), new FailedAttempts(_time),
+            new RequestQuota(Options.Create(new RequestQuotaOptions()), _time),
             Options.Create(new BrowserSessionOptions()), _time, logger);
         var mistyped = TestCredentials.ApiKey[..^1] + (TestCredentials.ApiKey[^1] == 'A' ? 'B' : 'A');
         var (key, refusal) = gate.CheckKey(mistyped);

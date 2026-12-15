@@ -33,7 +33,12 @@ internal static partial class Access
             CredentialFiles.LoadApiKeys(services.GetRequiredService<IOptions<CredentialsOptions>>().Value.Directory));
         builder.Services.AddSingleton(services =>
             CredentialFiles.LoadSessionTokens(services.GetRequiredService<IOptions<CredentialsOptions>>().Value.Directory));
+        builder.Services.AddOptions<RequestQuotaOptions>()
+            .BindConfiguration(RequestQuotaOptions.Section)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
         builder.Services.AddSingleton<FailedAttempts>();
+        builder.Services.AddSingleton<RequestQuota>();
         builder.Services.AddSingleton<AccessGate>();
         builder.Services.AddHostedService<CredentialsAtStart>();
         return builder;

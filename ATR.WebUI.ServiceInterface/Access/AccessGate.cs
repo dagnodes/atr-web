@@ -22,11 +22,15 @@ namespace ATR.WebUI.ServiceInterface.Access;
 /// inside both lifetimes; past half the idle timeout the response renews it;</item>
 /// <item>everything else is a 401.</item>
 /// </list>
+/// A request that passes with a key or a session takes one request from that key's budget
+/// (<see cref="RequestQuota"/>), an unknown route included, and is a 429 <c>QuotaExceeded</c> when the budget holds
+/// none; that answer does not renew a session. A request without a credential, a refused key and the sign-out spend
+/// no budget.
 /// A refusal is written as the endpoint's envelope. Log lines name a key by its prefix and never hold a key or
 /// a cookie.
 /// </summary>
 public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, FailedAttempts failures,
-    IOptions<BrowserSessionOptions> options, TimeProvider time, ILogger<AccessGate> logger)
+    RequestQuota quota, IOptions<BrowserSessionOptions> options, TimeProvider time, ILogger<AccessGate> logger)
 {
     public const string ApiKeyHeader = "X-Api-Key";
 
@@ -59,7 +63,8 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
 
         if (!HttpMethods.IsGet(request.Method) && !IsSameOrigin(request))
         {
-            Log.OriginRefused(logger, request.Method, request.Path, Printable(request.Headers.Origin.ToString()));
+            Log.OriginRefused(logger, request.Method, request.Path,
+                LogText.Printable(request.Headers.Origin.ToString()));
             return await RefuseAsync(context, EnvelopeErrorResult.Forbidden(
                 "A request that is not a GET needs this service's own origin in its Origin header.")).ConfigureAwait(false);
         }
@@ -86,8 +91,9 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
 
         var now = time.GetUtcNow();
         var ticket = tokens.TryRead(token);
+        var sessionKey = ticket is null ? null : keys.FindByPrefix(ticket.KeyPrefix);
         var reason = ticket is null ? "not a token of this service"
-            : keys.FindByPrefix(ticket.KeyPrefix)?.Id != ticket.KeyId ? "its API key is no longer in the key file"
+            : sessionKey?.Id != ticket.KeyId ? "its API key is no longer in the key file"
             : !IsLive(ticket, now) ? "past its lifetime"
             : null;
         if (reason is not null)
@@ -99,6 +105,12 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
                 "The session has ended; enter the API key again.")).ConfigureAwait(false);
         }
 
+        // Before the renewal, so a request the budget refuses does not keep a session alive.
+        if (Charge(sessionKey!) is { } throttled)
+        {
+            return await RefuseAsync(context, throttled).ConfigureAwait(false);
+        }
+
         if (now - ticket!.IssuedAt > _idleTimeout / 2)
         {
             AppendCookie(context, ticket with { IssuedAt = now }, now);
@@ -108,8 +120,9 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     }
 
     /// <summary>
-    /// Checks a presented key. Returns its entry, or the refusal to write: 429 while failed checks have reached their
-    /// limit, in which case the key is not looked at, and 401 for a key the key file does not hold.
+    /// Checks a presented key and takes one request from its budget. Returns its entry, or the refusal to write: 429
+    /// while failed checks have reached their limit, in which case the key is not looked at, 401 for a key the key
+    /// file does not hold, and 429 <c>QuotaExceeded</c> for a key of the file whose budget holds no request.
     /// </summary>
     public (ApiKeyEntry? Key, EnvelopeErrorResult? Refusal) CheckKey(string? presented)
     {
@@ -133,7 +146,24 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         }
 
         failures.Succeeded(attempt);
-        return (key, null);
+        return Charge(key) is { } throttled ? (null, throttled) : (key, null);
+    }
+
+    /// <summary>Takes one request from the budget of <paramref name="key"/>. Returns null, or the 429 to write when
+    /// the budget holds none; a budget that ran out is logged once, not once for each refused request.</summary>
+    private EnvelopeErrorResult? Charge(ApiKeyEntry key)
+    {
+        if (quota.TryTake(key.Id, out var wait, out var firstRefusal))
+        {
+            return null;
+        }
+
+        if (firstRefusal)
+        {
+            Log.QuotaReached(logger, key.Name, key.Prefix, quota.Limit);
+        }
+
+        return EnvelopeErrorResult.QuotaExceeded(wait);
     }
 
     /// <summary>
@@ -151,7 +181,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     public EnvelopeErrorResult RefuseOtherHost(HttpRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        Log.HostRefused(logger, Printable(request.Host.Host), _sessionHost);
+        Log.HostRefused(logger, LogText.Printable(request.Host.Host), _sessionHost);
         return EnvelopeErrorResult.WrongSessionHost(_sessionHost);
     }
 
@@ -215,19 +245,6 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         return site.Count == 0 || (site.Count == 1 && site[0] == "same-origin");
     }
 
-    /// <summary>A request header as a log line may hold it: bounded, and without control characters.</summary>
-    private static string Printable(string value)
-    {
-        var text = value.Length > 128 ? value[..128] : value;
-        return string.Create(text.Length, text, static (span, source) =>
-        {
-            for (var index = 0; index < span.Length; index++)
-            {
-                span[index] = char.IsControl(source[index]) ? '?' : source[index];
-            }
-        });
-    }
-
     private static async Task<bool> RefuseAsync(HttpContext context, EnvelopeErrorResult refusal)
     {
         await refusal.ExecuteAsync(context).ConfigureAwait(false);
@@ -245,6 +262,10 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         [LoggerMessage(Level = LogLevel.Warning,
             Message = "API keys are not checked: {Limit} keys were refused within a minute")]
         public static partial void KeyNotChecked(ILogger logger, int limit);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "API key {Name}, prefix {Prefix}, has used its {Limit} "
+            + "requests a minute; its requests are refused until its budget holds one")]
+        public static partial void QuotaReached(ILogger logger, string name, string prefix, int limit);
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Session refused: {Reason}; key prefix {Prefix}")]
         public static partial void SessionRefused(ILogger logger, string reason, string prefix);
