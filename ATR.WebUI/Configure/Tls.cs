@@ -1,5 +1,4 @@
 using ATR.WebUI.ServiceInterface.Access;
-using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
@@ -19,15 +18,10 @@ internal static partial class Tls
     {
         builder.Services.TryAddSingleton(services =>
             CredentialFiles.ListTlsFiles(services.GetRequiredService<IOptions<CredentialsOptions>>().Value.Directory));
-        builder.Services.AddSingleton(services =>
-        {
-            // The web defaults split AllowedHosts on ';' and fall back to "*", which the check refuses.
-            var hosts = services.GetRequiredService<IOptions<HostFilteringOptions>>().Value.AllowedHosts;
-            return ServerCertificates.Load(services.GetRequiredService<TlsFiles>(),
-                new TlsHostPolicy([.. hosts], services.GetRequiredService<IOptions<BrowserSessionOptions>>().Value.Host),
-                services.GetRequiredService<IHostEnvironment>().IsDevelopment(),
-                services.GetRequiredService<TimeProvider>().GetUtcNow());
-        });
+        builder.Services.AddSingleton(services => ServerCertificates.Load(services.GetRequiredService<TlsFiles>(),
+            services.GetRequiredService<TlsHostPolicy>(),
+            services.GetRequiredService<IHostEnvironment>().IsDevelopment(),
+            services.GetRequiredService<TimeProvider>().GetUtcNow()));
         builder.Services.AddHostedService<CertificateAtStart>();
         return builder;
     }

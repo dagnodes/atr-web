@@ -34,6 +34,11 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
             Errors = errors,
         });
 
+    /// <summary>400 <c>InvalidHost</c>: a request whose <c>Host</c> is not a name the service answers under. The
+    /// body does not list those names.</summary>
+    public static EnvelopeErrorResult InvalidHost() => new(StatusCodes.Status400BadRequest,
+        new ResponseStatus { ErrorCode = "InvalidHost", Message = "The Host header does not name this service." });
+
     /// <summary>404 <c>NotFound</c>.</summary>
     public static EnvelopeErrorResult NotFound(string message) => new(StatusCodes.Status404NotFound,
         new ResponseStatus { ErrorCode = "NotFound", Message = message });
