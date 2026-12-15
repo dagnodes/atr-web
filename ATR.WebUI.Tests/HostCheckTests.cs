@@ -204,13 +204,16 @@ public sealed class HostCheckTests
         var insideTheMinute = logger.Lines.Count;
         time.Advance(TimeSpan.FromSeconds(1));
         await RefuseAsync(2).ConfigureAwait(false);
+        time.Advance(HostCheck.LogInterval);
+        await RefuseAsync(1).ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(afterTheBurst, Is.EqualTo(1));
             Assert.That(insideTheMinute, Is.EqualTo(1));
-            Assert.That(logger.Lines, Has.Count.EqualTo(2));
+            Assert.That(logger.Lines, Has.Count.EqualTo(3));
             Assert.That(logger.Lines[0].Text, Does.Contain("its Host is attacker.example").And.Contain("; 0 more such requests"));
             Assert.That(logger.Lines[1].Text, Does.Contain("; 300 more such requests"));
+            Assert.That(logger.Lines[2].Text, Does.Contain("; 1 more such requests"), "a line starts the count anew");
             Assert.That(logger.Lines.Select(line => line.Level), Has.All.EqualTo(LogLevel.Warning));
         }
     }

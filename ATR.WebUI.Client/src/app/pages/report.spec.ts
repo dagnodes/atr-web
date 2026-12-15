@@ -228,6 +228,9 @@ describe('ReportPage', () => {
     const again = records();
     expect(cursorOf(again)).toBe('c1');
     expect(snapshotOf(again)).toBe(FIRST);
+    // The notice stays while the read is on its way again: the service has not answered it yet.
+    await fixture.whenStable();
+    expect(text(element)).toContain(THROTTLED);
     again.flush(page('r2'));
     await fixture.whenStable();
     expect(text(element)).not.toContain(THROTTLED);
@@ -289,13 +292,16 @@ describe('ReportPage', () => {
     select.dispatchEvent(new Event('change'));
     const filtered = records();
     expect(cursorOf(filtered)).toBeNull();
-    filtered.flush(page('r5'));
     await fixture.whenStable();
     expect(text(element)).not.toContain(THROTTLED);
 
-    // The tick reads the report; the refused page is not sent again.
+    // A tick while the filter's page is on its way reads the report: the refused page is not sent again, and
+    // the request for the filter's page is not ended for it.
     ticks.next();
     reports().flush({ result: detail() });
+    await fixture.whenStable();
+    expect(filtered.cancelled).toBe(false);
+    filtered.flush(page('r5'));
     await fixture.whenStable();
     expect(text(element)).toContain('/opt/r5');
   });
@@ -436,6 +442,30 @@ describe('ReportPage', () => {
     await fixture.whenStable();
     expect(text(element)).toContain(THROTTLED);
     expect(text(element)).toContain('page 1');
+
+    ticks.next();
+    const again = records();
+    expect(cursorOf(again)).toBe('c1');
+    again.flush(page('r2'));
+    await fixture.whenStable();
+    expect(text(element)).not.toContain(THROTTLED);
+    expect(text(element)).toContain('page 2');
+  });
+
+  it('sends the refused page again, not the refresh, when a refresh of the report is refused after it', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1', 'c1'));
+    await fixture.whenStable();
+
+    ticks.next();
+    const refresh = reports();
+    button(element, 'Next').click();
+    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
+    await fixture.whenStable();
+    refresh.flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
+    await fixture.whenStable();
+    expect(text(element)).toContain(THROTTLED);
 
     ticks.next();
     const again = records();
