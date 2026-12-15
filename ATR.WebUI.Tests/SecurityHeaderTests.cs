@@ -52,7 +52,30 @@ public sealed class SecurityHeaderTests
             Assert.That(response.Headers.GetValues("Referrer-Policy"), Is.EqualTo(new[] { "no-referrer" }));
             Assert.That(response.Headers.GetValues("Cross-Origin-Opener-Policy"), Is.EqualTo(new[] { "same-origin" }));
             Assert.That(response.Headers.GetValues("Cross-Origin-Resource-Policy"), Is.EqualTo(new[] { "same-origin" }));
+            Assert.That(response.Headers.GetValues("Permissions-Policy").Single(),
+                Does.StartWith("accelerometer=(), ").And.Contain("camera=()").And.Contain("geolocation=()")
+                    .And.Contain("microphone=()").And.Contain("payment=()").And.Contain("usb=()"));
+            // A year, for this host name alone: neither includeSubDomains nor preload.
+            Assert.That(response.Headers.GetValues("Strict-Transport-Security"), Is.EqualTo(new[] { "max-age=31536000" }));
             Assert.That(response.Headers.CacheControl?.NoStore ?? false, Is.EqualTo(api), "no-store on /api alone");
+        }
+    }
+
+    /// <summary>Development can present a certificate drawn at start, and a browser that stored the policy from
+    /// one connection would offer no way past the next start's certificate.</summary>
+    [TestCase("/")]
+    [TestCase("/up")]
+    [TestCase("/api/overview")]
+    [TestCase("/api/x")]
+    public async Task DevelopmentSendsNoTransportSecurityPolicy(string path)
+    {
+        await using var development = await TestHost.StartAsync("Development", webRoot: _webRoot).ConfigureAwait(false);
+        using var response = await development.Client.GetAsync(new Uri(path, UriKind.Relative)).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.Headers.Contains("Strict-Transport-Security"), Is.False);
+            Assert.That(response.Headers.Contains("Permissions-Policy"), Is.True, "the other headers do not depend on it");
+            Assert.That(response.Headers.GetValues("X-Content-Type-Options"), Is.EqualTo(new[] { "nosniff" }));
         }
     }
 
