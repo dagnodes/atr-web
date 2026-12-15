@@ -4,7 +4,7 @@ using System.Net;
 using System.Net.Security;
 using System.Security.Authentication;
 using ATR.WebUI.ServiceInterface.Access;
-using Microsoft.AspNetCore.HostFiltering;
+using ATR.WebUI.ServiceInterface.Endpoints;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -44,6 +44,30 @@ internal sealed class SystemdSockets(IReadOnlyList<ulong> handles)
 
 internal static class Listen
 {
+    /// <summary>The connections served at one time; one more is closed as it is accepted. A browser holds up to six
+    /// for a host name and a script one or a few, on a service that one host's operators read.</summary>
+    public const int MaxConnections = 100;
+
+    /// <summary>The request line: the longest of the API is a page of records with its filter, its snapshot and
+    /// a cursor of at most 256 characters, under 400 bytes.</summary>
+    public const int MaxRequestLineBytes = 2048;
+
+    /// <summary>All header lines of a request together: a browser's, with the session cookie, are under 2 KiB.</summary>
+    public const int MaxRequestHeaderBytes = 8192;
+
+    public const int MaxRequestHeaders = 50;
+
+    /// <summary>What Kestrel buffers of a connection's input before the application reads it; it holds the request
+    /// line and the headers.</summary>
+    public const int MaxRequestBufferBytes = 16384;
+
+    /// <summary>A connection has this long for its TLS handshake, and then for each request's headers.</summary>
+    public static readonly TimeSpan HeadersTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>An idle connection is kept past one refresh tick of the client (60 s), so an open page reads again
+    /// without a new handshake, and is closed before a second tick.</summary>
+    public static readonly TimeSpan KeepAliveTimeout = TimeSpan.FromSeconds(90);
+
     /// <summary>
     /// Makes Kestrel's endpoints every socket systemd passes (<c>atr-webui.socket</c>, with the addresses its drop-ins
     /// add), or, without one, the address <c>Listen:Url</c> names, which is validated on start either way. An endpoint
@@ -51,6 +75,13 @@ internal static class Listen
     /// section fails validation; an endpoint configured in code replaces <c>Urls</c> and <c>ASPNETCORE_URLS</c>.
     /// Every endpoint speaks HTTPS alone, with TLS 1.3 and HTTP/1.1: those are the code's, not settings, so no
     /// configuration loosens them. A request in clear text fails the TLS handshake; no listener redirects it.
+    /// The server's limits are the code's too (<see cref="SetLimits"/>).
+    /// <para>
+    /// No proxy stands in front of the service, so the client's address and the scheme are the connection's. The
+    /// framework reads them from <c>X-Forwarded-For</c> and <c>X-Forwarded-Proto</c> instead when
+    /// <c>ASPNETCORE_FORWARDEDHEADERS_ENABLED</c> is true, from any client on loopback, which every local process is:
+    /// a start with that setting is refused.
+    /// </para>
     /// </summary>
     public static WebApplicationBuilder AddListen(this WebApplicationBuilder builder)
     {
@@ -59,6 +90,10 @@ internal static class Listen
         // configured below, without TLS. Kestrel reads "true" in any letter case, and "1".
         var preferHostingUrls = builder.Configuration[WebHostDefaults.PreferHostingUrlsKey] is { } prefer
             && (string.Equals(prefer, "true", StringComparison.OrdinalIgnoreCase) || prefer == "1");
+        // The key ASPNETCORE_FORWARDEDHEADERS_ENABLED has in the configuration; the web defaults compare it with
+        // "true" in any letter case.
+        var forwardedHeaders = string.Equals(builder.Configuration["ForwardedHeaders_Enabled"], "true",
+            StringComparison.OrdinalIgnoreCase);
         builder.Services.TryAddSingleton(_ => SystemdSockets.FromEnvironment());
         builder.Services.AddOptions<ListenOptions>()
             .BindConfiguration(ListenOptions.Section)
@@ -67,17 +102,17 @@ internal static class Listen
                 "Kestrel:Endpoints is not supported; set Listen:Url, or add a ListenStream in a drop-in of atr-webui.socket.")
             .Validate(_ => !preferHostingUrls,
                 "preferHostingUrls is not supported: it would replace the HTTPS listeners with the hosting URLs.")
+            .Validate(_ => !forwardedHeaders,
+                "ASPNETCORE_FORWARDEDHEADERS_ENABLED=true is not supported: no proxy stands in front of the service, and a client's address and scheme would be read from headers any local process can send.")
             .Validate(options => TryParse(options) is not null,
                 "Listen:Url must be https://<loopback address or localhost>:<port>, the port not 0 for localhost (https://127.0.0.1:0 takes any free port); a non-loopback address also needs Listen:AllowNonLoopback=true.")
             .ValidateOnStart();
-        // HTTP/1.0 makes the Host header optional, and the host filter passes a request without one unless told
-        // otherwise: such a request would reach the pipeline whatever AllowedHosts holds.
-        builder.Services.Configure<HostFilteringOptions>(options => options.AllowEmptyHosts = false);
         builder.Services.AddOptions<KestrelServerOptions>()
             .Configure<IOptions<ListenOptions>, SystemdSockets, ServerCertificate>((kestrel, listen, sockets, certificate) =>
             {
                 // A response does not name the server software.
                 kestrel.AddServerHeader = false;
+                SetLimits(kestrel.Limits);
                 // HTTP/1.1 serves a small REST API and leaves HTTP/2's surface out; Kestrel's Http1 takes 1.0 too.
                 kestrel.ConfigureEndpointDefaults(endpoint => endpoint.Protocols = HttpProtocols.Http1);
                 var https = HttpsOnly(certificate);
@@ -107,6 +142,27 @@ internal static class Listen
     }
 
     /// <summary>
+    /// Sizes the server's limits to this API, in place of defaults sized for any application: they are what bounds
+    /// a request that carries no credential, the client's files and <c>/up</c>, which no quota counts. They are not
+    /// settings, and Kestrel binds no <c>Kestrel:Limits</c> section by itself. They bound what one client takes;
+    /// they do not keep the service available to another while a local process fills the connections.
+    /// </summary>
+    internal static void SetLimits(KestrelServerLimits limits)
+    {
+        limits.MaxConcurrentConnections = MaxConnections;
+        // The API has no WebSocket and no other upgrade.
+        limits.MaxConcurrentUpgradedConnections = 0;
+        // The sign-in's body is the one body the API reads, and that endpoint states the same limit for itself.
+        limits.MaxRequestBodySize = SessionEndpoints.MaxSignInBodyLength;
+        limits.MaxRequestLineSize = MaxRequestLineBytes;
+        limits.MaxRequestHeadersTotalSize = MaxRequestHeaderBytes;
+        limits.MaxRequestHeaderCount = MaxRequestHeaders;
+        limits.MaxRequestBufferSize = MaxRequestBufferBytes;
+        limits.RequestHeadersTimeout = HeadersTimeout;
+        limits.KeepAliveTimeout = KeepAliveTimeout;
+    }
+
+    /// <summary>
     /// TLS 1.3 with the loaded certificate, whose context holds the intermediates every handshake sends, and HTTP/1.1
     /// by ALPN. A handshake callback replaces what <c>ConfigureHttpsDefaults</c> would set, so the pins live in the
     /// handshake's own options. The host's crypto policy chooses the key exchange groups, the cipher suites and the
@@ -115,6 +171,7 @@ internal static class Listen
     private static Action<KestrelListenOptions> HttpsOnly(ServerCertificate certificate) => endpoint =>
         endpoint.UseHttps(new TlsHandshakeCallbackOptions
         {
+            HandshakeTimeout = HeadersTimeout,
             OnConnection = _ => ValueTask.FromResult(new SslServerAuthenticationOptions
             {
                 ServerCertificateContext = certificate.Context,
