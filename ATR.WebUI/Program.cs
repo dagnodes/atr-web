@@ -49,11 +49,13 @@ public sealed class Program
         builder.AddErrors();
         builder.AddSnapshots();
         builder.AddAccess();
+        builder.AddHostCheck();
         builder.AddTls();
         builder.AddListen();
 
         var app = builder.Build();
         app.UseSecurityHeaders();
+        app.UseHostCheck();
         app.UseErrors();
         app.UseApiAccess();
         app.UseSpaFiles();

@@ -21,12 +21,17 @@ backend parses them and serves JSON to a request with an API key or a session; t
 - **Every `/api` endpoint needs a credential** unless it is mapped with `AllowWithoutCredential()`, which the
   sign-in and the sign-out alone are; `AccessTests` pins that set. A request that is not a GET needs the service's
   own `Origin`. `ATR.WebUI.ServiceInterface/Access/` holds the rules.
+- **The listener's guarantees are code, not settings.** HTTPS alone with TLS 1.3 and HTTP/1.1, Kestrel's limits, the
+  check of `Host` against `AllowedHosts` ahead of routing, and no forwarded header: `Configure/Listen.cs` and
+  `Configure/Hosts.cs` hold them, and no `appsettings` key loosens one.
 - **No privilege change to make something work.** A sudoers rule, an ACL, a file mode or an SELinux change is
   a decision for the operator: stop and report it.
 - **Host posture is sensitive data.** Subjects, paths, status text and stderr leave the backend only on
   the single-report endpoints, and every `/api` response carries `Cache-Control: no-store`.
 - **Secrets** never in code, `appsettings*.json`, tests or commits. **Never log** credentials or tokens: a log
-  line names an API key by its prefix.
+  line names an API key by its prefix, and a request's path, method and headers by what `Access/LogText.cs` lets
+  through (the matched route, not the path); ASP.NET Core's events below Warning are dropped in code, and no
+  event carries the framework's `RequestPath` (`LogContentTests`).
 - **Do not copy code from ServiceStack or its templates**, and do not add `ServiceStack.*`, `@servicestack/*`,
   OrmLite, MediatR, AutoMapper, a repository layer, or a `Startup.cs`.
 - **No abstraction crosses the REST boundary.** OpenAPI holds concrete object schemas only: no generic schema names,
@@ -72,6 +77,9 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
   GET; `POST` and `DELETE /api/session` are the ones that do not, and they change a cookie, not the host.
 - An ATR exit code describes the host, not the request: a report whose collection found problems is a 200 with
   its verdict in `Result`. `EndpointTests`, `AccessTests` and `ErrorEnvelopeTests` assert the status codes.
+- A 429 names its cause in `ErrorCode`: `TooManyRequests` while refused keys have stopped the key checks,
+  `QuotaExceeded` when an accepted key's budget of requests holds none (`RequestQuotaTests`). A request under
+  a name outside `AllowedHosts` is a 400 `InvalidHost` on every path (`HostCheckTests`).
 - JSON: camelCase, nulls omitted, `JsonNumberHandling.Strict`, enums as strings. A report identifier (`layout`,
   `post-upgrade`) comes from an explicit map, not from an enum naming policy.
 

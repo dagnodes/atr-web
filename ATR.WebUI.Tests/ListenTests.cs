@@ -8,7 +8,8 @@ using KestrelServerOptions = Microsoft.AspNetCore.Server.Kestrel.Core.KestrelSer
 namespace ATR.WebUI.Tests;
 
 /// <summary>The listen guard: HTTPS on loopback by default, another address only with
-/// <c>Listen:AllowNonLoopback</c>. <c>TlsTests</c> covers the listeners themselves.</summary>
+/// <c>Listen:AllowNonLoopback</c>, and the server's limits. <c>TlsTests</c> covers the listeners themselves and
+/// <c>HostCheckTests</c> the names they answer under.</summary>
 [TestFixture]
 public sealed class ListenTests
 {
@@ -129,40 +130,71 @@ public sealed class ListenTests
         Assert.That(app.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value.AddServerHeader, Is.False);
     }
 
-    /// <summary>Host filtering reads <c>AllowedHosts</c> from the shipped appsettings.json, which holds
-    /// <c>atr.localhost</c> alone, the name of the certificate and of the session: the loopback names and every other
-    /// name are refused before routing. A deployment that allows another name states it beside the
-    /// certificate.</summary>
-    [TestCase("atr.localhost:28626", HttpStatusCode.OK)]
-    [TestCase("ATR.localhost", HttpStatusCode.OK)]
-    [TestCase("localhost:28626", HttpStatusCode.BadRequest)]
-    [TestCase("127.0.0.1:28626", HttpStatusCode.BadRequest)]
-    [TestCase("[::1]:28626", HttpStatusCode.BadRequest)]
-    [TestCase("atr-dev.localhost:38610", HttpStatusCode.BadRequest)]
-    [TestCase("atr.localhost.example:28626", HttpStatusCode.BadRequest)]
-    [TestCase("attacker.example:8080", HttpStatusCode.BadRequest)]
-    public async Task HostFilteringAcceptsTheServicesName(string host, HttpStatusCode status)
+    /// <summary>The server's limits are sized to this API in code. Kestrel binds no <c>Kestrel:Limits</c> section by
+    /// itself, so a configuration that names one changes none of them.</summary>
+    [Test]
+    public async Task TheServersLimitsAreTheCodesAndNoSettingLoosensThem()
     {
-        await using var app = await TestHost.StartAsync("Production").ConfigureAwait(false);
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/up", UriKind.Relative));
-        request.Headers.Host = host;
-        using var response = await app.Client.SendAsync(request).ConfigureAwait(false);
-        Assert.That(response.StatusCode, Is.EqualTo(status));
+        await using var app = TestHost.Build("Production", configure: builder =>
+        {
+            builder.Configuration["Kestrel:Limits:MaxConcurrentConnections"] = "5000";
+            builder.Configuration["Kestrel:Limits:MaxRequestBodySize"] = "30000000";
+            builder.Configuration["Kestrel:Limits:MaxRequestHeadersTotalSize"] = "65536";
+            builder.Configuration["Kestrel:Limits:KeepAliveTimeout"] = "01:00:00";
+        });
+        var limits = app.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value.Limits;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(limits.MaxConcurrentConnections, Is.EqualTo(100));
+            Assert.That(limits.MaxConcurrentUpgradedConnections, Is.Zero);
+            Assert.That(limits.MaxRequestBodySize, Is.EqualTo(1024));
+            Assert.That(limits.MaxRequestLineSize, Is.EqualTo(2048));
+            Assert.That(limits.MaxRequestHeadersTotalSize, Is.EqualTo(8192));
+            Assert.That(limits.MaxRequestHeaderCount, Is.EqualTo(50));
+            Assert.That(limits.MaxRequestBufferSize, Is.EqualTo(16384));
+            Assert.That(limits.RequestHeadersTimeout, Is.EqualTo(TimeSpan.FromSeconds(10)));
+            Assert.That(limits.KeepAliveTimeout, Is.EqualTo(TimeSpan.FromSeconds(90)));
+        }
     }
 
-    /// <summary>HTTP/1.0 makes <c>Host</c> optional, and the host filter lets a request without one through unless
-    /// <c>AllowEmptyHosts</c> is false: such a request would pass whatever <c>AllowedHosts</c> holds.</summary>
-    [Test]
-    public async Task HostFilteringRefusesARequestWithoutAHost()
+    /// <summary>No proxy stands in front of the service. With <c>ASPNETCORE_FORWARDEDHEADERS_ENABLED=true</c> the
+    /// framework would take a client's address and scheme from headers any local process can send.</summary>
+    [TestCase("true")]
+    [TestCase("True")]
+    [TestCase("TRUE")]
+    public async Task TheHostDoesNotStartWithForwardedHeadersEnabled(string value)
     {
-        await using var app = await TestHost.StartAsync("Production").ConfigureAwait(false);
-        var context = await app.Server.SendAsync(http =>
+        await using var app = TestHost.Build("Production",
+            configure: builder => builder.Configuration["ForwardedHeaders_Enabled"] = value);
+        var thrown = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync()).ConfigureAwait(false);
+        Assert.That(thrown!.Message, Does.Contain("ASPNETCORE_FORWARDEDHEADERS_ENABLED"));
+    }
+
+    [TestCase("false")]
+    [TestCase("")]
+    public async Task TheHostStartsWithForwardedHeadersSwitchedOff(string value)
+    {
+        await using var app = TestHost.Build("Production",
+            configure: builder => builder.Configuration["ForwardedHeaders_Enabled"] = value);
+        await app.StartAsync().ConfigureAwait(false);
+        await app.StopAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>The variable reaches the configuration under the key the start checks, as the framework reads
+    /// it.</summary>
+    [Test]
+    public void TheForwardedHeadersVariableIsTheKeyTheStartChecks()
+    {
+        const string Variable = "ASPNETCORE_FORWARDEDHEADERS_ENABLED";
+        var before = Environment.GetEnvironmentVariable(Variable);
+        Environment.SetEnvironmentVariable(Variable, "true");
+        try
         {
-            http.Request.Method = "GET";
-            http.Request.Path = "/up";
-            http.Request.Protocol = "HTTP/1.0";
-            http.Request.Headers.Remove("Host");
-        }).ConfigureAwait(false);
-        Assert.That(context.Response.StatusCode, Is.EqualTo((int)HttpStatusCode.BadRequest));
+            Assert.That(Program.CreateBuilder([]).Configuration["ForwardedHeaders_Enabled"], Is.EqualTo("true"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(Variable, before);
+        }
     }
 }

@@ -129,6 +129,9 @@ against the leaf, the dates of every certificate, a leaf that is not a CA and se
 P-384 or P-521, RSA of 3072 bits or more, ML-DSA-65 or ML-DSA-87), the chain under the `-ca.pem` where there is one,
 no root inside the `.cert`, and every name in `AllowedHosts` among the certificate's names. The journal names the file,
 the subject, the algorithm, the SHA-256 fingerprint and the end, with a warning when fewer than 30 days remain.
+While it runs, the service looks at the chain it loaded once a day, and logs a warning on each day of its last 30 and
+an error from its end on; it goes on presenting that chain, which clients then refuse. The socket starts the service
+on a request, so a host nobody reads logs nothing: `check` reports the files' days left at any time.
 
 ```bash
 sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh check
@@ -169,6 +172,31 @@ The yearly replacement, in this order:
 
 A `restore` takes effect the same way, at the service's next restart. An expired certificate is replaced the same
 way, on the host; until then a client that verifies the chain refuses the service.
+
+`generate --replace` and `restore` exchange the set's three files one after another, within milliseconds, and
+a start of the service copies the directory's files one after another without waiting for the script. A running
+service is not affected: it presents the set it loaded. A start that falls into the exchange, which is a request
+that reaches the socket while the service is stopped, or a restart, can receive no generated pair, or a file of one
+set beside a file of the other. The service checks what it received and does not start, so nothing is presented
+from a mixed set; the unit's `Restart=on-failure` starts it again, and that start reads the finished set. Where
+the journal shows a failed start from that moment and the service has not come back,
+`sudo systemctl restart atr-webui.service`. To rule the moment out, at the price of a service that is down while
+the script runs, stop both units around it:
+
+```bash
+sudo systemctl stop atr-webui.socket atr-webui.service
+sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh generate --replace
+sudo systemctl start atr-webui.socket
+```
+
+The order matters more in a browser. A response under `atr.localhost` carries
+`Strict-Transport-Security: max-age=31536000`, and a browser that has opened the page once without a certificate
+error keeps that policy for a year: from then on it shows no way past a certificate error for `atr.localhost`. A browser that meets the new leaf before it holds the new
+root cannot open the page until the root is imported, and an exception is no longer offered. The policy is the host
+name's on every port, so that browser also takes `http://atr.localhost:<any port>` to `https://`; a development
+server has the name `atr-dev.localhost` for that reason, and sends no such header. The service gives the policy for
+the DNS names in `AllowedHosts` alone, and never for `localhost`, which is every local program's name: the refusal
+of a request under another name carries none.
 
 ### A kept root
 
@@ -251,9 +279,8 @@ ListenStream=[::1]:28626
 
 The listeners of one host share a port, and the sign-in page builds the address to sign in at from its own port.
 
-An address outside loopback is supported once the service's local hardening (HSTS, Kestrel's limits, a request
-quota per API key) is in and a run on a host with such an address has passed; until then it is the operator's test.
-It needs all of:
+An address outside loopback is supported once a run on a host with such an address has passed; until then it is the
+operator's test. It needs all of:
 
 - `IPAddressAllow=` for the clients' networks in a drop-in of the socket unit, and the same in one of the service
   unit, with `FreeBind=yes` where the address comes up after the socket;
@@ -282,7 +309,8 @@ It needs all of:
 
 What it gives up: on this host the port's SELinux type keeps agent sessions away, while a remote client is held by TLS
 and the API key alone; the failed-attempt limit is one count for the service, so a remote client that sends refused
-keys delays every sign-in; and the reports describe the host's security posture.
+keys delays every sign-in; the 100 connections the service holds are every client's together, so a client that
+fills them keeps the others out; and the reports describe the host's security posture.
 
 ## API keys and sign-in
 
@@ -335,8 +363,18 @@ A second operator gets a key the same way. `install.sh` runs one at a time on a 
 between the two files is finished by that operator's next run, which prints what it did.
 
 Once ten key checks of the last minute have failed, no key is checked until the oldest of them is a minute old
-(429 with `Retry-After`); a browser that is signed in keeps working meanwhile. The service log names a key by its
-prefix, the second field of its line.
+(429 `TooManyRequests` with `Retry-After`); a browser that is signed in keeps working meanwhile. The service log
+names a key by its prefix, the second field of its line.
+
+Each key has a budget of requests under `/api` (`Quota:RequestsPerMinute`, 120), which its browser sessions spend
+too: it holds 120 requests and one comes back every half second. A key sustains 120 requests a minute, and one that
+paused sends its 120 at once beside what comes back meanwhile, so up to 239 in that one minute. A request past the
+budget is a 429 with the code `QuotaExceeded` and, in `Retry-After`, the seconds until the next one; a script waits
+that long, and the page says that the service is limiting the key and reads again on its next refresh, a minute
+later at most. A script that runs away slows the operator whose key it has, and no other, and the journal names
+the key once a minute while it goes on. A request without a key or a session, a refused key and the
+sign-out spend no budget. The budget counts requests: it does not keep connections or processor time free for
+another client.
 
 The port's SELinux type still decides which confined programs reach the listener at all: `ai_tools_t`, an ATR
 agent session, may connect to `http_port_t`, and with ATR's `localipc` group to unlabeled, unreserved and ephemeral
@@ -361,9 +399,14 @@ as `Environment=` lines. The addresses the installed service answers on are the 
 | `Session:Host` | `atr.localhost` | the one DNS name, among `AllowedHosts`, under which a browser signs in and the session cookie is read |
 | `Session:IdleTimeoutDays` | `30` | a session without a request for this many days has ended; 1 to 3650, at most the absolute lifetime |
 | `Session:AbsoluteLifetimeDays` | `90` | a session ends this many days after its sign-in; 1 to 3650 |
-| `Serilog:MinimumLevel:Default` | `Information` | log level; the log goes to the journal as compact JSON |
+| `Quota:RequestsPerMinute` | `120` | the requests under `/api` that come back to one API key's budget in a minute, and the most the budget holds, its sessions included; 10 to 10000 |
+| `Serilog:MinimumLevel:Default` | `Information` | log level; the log goes to the journal as compact JSON. A line names the route a request matched, not its path; ASP.NET Core's events below `Warning`, which write the URL, are dropped whatever `Serilog:MinimumLevel:Override` sets; and a request under another name or past its key's budget writes one line a minute at every level, `Debug` included |
 
-The TLS protocol (1.3) and HTTP/1.1 are fixed in the code, and no setting loosens them. The collector's paths are
-fixed: `/usr/local/libexec/ai-tools/ai-tools-admin` and `/usr/local/bin/ai-tools`.
+The TLS protocol (1.3) and HTTP/1.1 are fixed in the code, and no setting loosens them. So are the server's limits,
+sized to this API: 100 connections, a request line of 2048 bytes, 8192 bytes of request headers in 50 lines, a body
+of 1024 bytes, 10 seconds for the TLS handshake and for a request's headers, and 90 seconds for an idle connection.
+No proxy stands in front of the service, so it reads no forwarding header, and
+`ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` stops the start. The collector's paths are fixed:
+`/usr/local/libexec/ai-tools/ai-tools-admin` and `/usr/local/bin/ai-tools`.
 
 Licensed under MIT; see [LICENSE](LICENSE). [SECURITY.md](SECURITY.md) says how to report a vulnerability.

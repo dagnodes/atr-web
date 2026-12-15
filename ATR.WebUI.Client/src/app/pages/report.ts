@@ -1,9 +1,18 @@
-import { Component, DestroyRef, effect, inject, input, signal, untracked } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { AtrReportDetail, AtrSeverity, QueryAtrReportRecordsResponse } from '../../api/models';
-import { ApiError } from '../core/api-error';
+import { ApiError, THROTTLED, isThrottled } from '../core/api-error';
 import { ReportsApi } from '../core/reports-api';
 import { LastChecked } from '../shared/last-checked';
 import { RawText } from '../shared/raw-text';
@@ -14,19 +23,43 @@ const PAGE_SIZE = 50;
 const SEVERITIES: AtrSeverity[] = ['attention', 'unreadable', 'info', 'ok'];
 const NEWER_SNAPSHOT =
   'A newer snapshot replaced the one these pages came from; showing its first page.';
+const OTHER_FILTER = 'The records below are those of the filter before this one.';
+
+/** One page of records to read: the report whose snapshot it is of, and the walk's state once it is shown. */
+interface RecordsRead {
+  report: AtrReportDetail;
+  severity: AtrSeverity | undefined;
+  /** The cursor to read the page with; undefined for a first page. */
+  cursor: string | undefined;
+  previousPageCursors: (string | undefined)[];
+  notice: string | undefined;
+}
+
+/** A read of the page: the report, with the notice of a walk to restart, or one page of its records. */
+type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records' } & RecordsRead);
 
 /**
  * `/report/:name`. A records report is a table read one page at a time from the snapshot of the report shown: every
  * request names that `snapshot`, and the page keeps the cursor of every page it has shown, so "previous" re-reads
  * a page of the same snapshot. On a `REFRESH` tick the page reads the report again; a newer snapshot restarts the
  * walk at its first page, as does a request the service refuses (400 on `cursor` or `snapshot`, or 410 once the
- * snapshot is pruned).
+ * snapshot is pruned). A read the service refuses with a 429 leaves what is shown, under a line that says so; the
+ * next tick sends that read again, as it was asked for, and a tick while it is on its way sends nothing. A refused
+ * page is dropped once a report read names another snapshot than the page's, or none.
+ *
+ * The filter the reader selects and the filter of the page shown are two values. They differ while the first page
+ * of a new filter is on its way, and for as long as the service refuses it: the page shown is then the filter
+ * before, which a line says, and its "previous" and "next" would walk that filter under the new one's name, so
+ * both are disabled.
  */
 @Component({
   selector: 'app-report',
   imports: [RouterLink, VerdictBadge, LastChecked, RawText],
   template: `
     <a routerLink="/" class="text-sm text-sky-700 underline">Overview</a>
+    @if (throttled()) {
+      <p role="status" class="mt-2 text-sm text-amber-800">{{ throttledNotice }}</p>
+    }
     @if (detail(); as report) {
       <div class="mt-2 flex flex-wrap items-center gap-3">
         <h2 class="text-lg font-semibold text-slate-900">{{ report.name }}</h2>
@@ -76,6 +109,9 @@ const NEWER_SNAPSHOT =
           </select>
           @if (notice(); as notice) {
             <span class="text-amber-800">{{ notice }}</span>
+          }
+          @if (otherFilter()) {
+            <span class="text-amber-800">{{ otherFilterNotice }}</span>
           }
         </div>
         @if (page(); as page) {
@@ -130,16 +166,16 @@ const NEWER_SNAPSHOT =
             <button
               type="button"
               class="rounded border border-slate-300 px-3 py-1 disabled:opacity-40"
-              [disabled]="trail().length === 0"
+              [disabled]="previousPageCursors().length === 0 || otherFilter()"
               (click)="previous()"
             >
               Previous
             </button>
-            <span class="text-slate-500">page {{ trail().length + 1 }}</span>
+            <span class="text-slate-500">page {{ previousPageCursors().length + 1 }}</span>
             <button
               type="button"
               class="rounded border border-slate-300 px-3 py-1 disabled:opacity-40"
-              [disabled]="!page.hasMore"
+              [disabled]="!page.hasMore || otherFilter()"
               (click)="next(page)"
             >
               Next
@@ -147,11 +183,11 @@ const NEWER_SNAPSHOT =
           </div>
         } @else if (!report.snapshotId) {
           <p class="mt-4 text-slate-500">No records.</p>
-        } @else if (!error()) {
+        } @else if (!error() && !throttled()) {
           <p class="mt-4 text-slate-500">Loading records…</p>
         }
       }
-    } @else if (!error()) {
+    } @else if (!error() && !throttled()) {
       <p class="mt-4 text-slate-500">Loading…</p>
     }
     @if (error(); as error) {
@@ -168,11 +204,26 @@ export class ReportPage {
   /** The report shown; for a records report, it and `page` are always of one snapshot. */
   protected readonly detail = signal<AtrReportDetail | undefined>(undefined);
   protected readonly page = signal<QueryAtrReportRecordsResponse | undefined>(undefined);
+  /** The filter the reader selected, which the next first page is read with. */
   protected readonly severity = signal<AtrSeverity | undefined>(undefined);
+  /** The filter `page` was read with. */
+  private readonly shownSeverity = signal<AtrSeverity | undefined>(undefined);
+  /** True while the page shown is of another filter than the one selected. */
+  protected readonly otherFilter = computed(
+    () => this.page() !== undefined && this.severity() !== this.shownSeverity(),
+  );
+  protected readonly otherFilterNotice = OTHER_FILTER;
   /** The cursors of the pages before the one shown; empty on the first page. */
-  protected readonly trail = signal<(string | undefined)[]>([]);
+  protected readonly previousPageCursors = signal<(string | undefined)[]>([]);
   protected readonly notice = signal<string | undefined>(undefined);
   protected readonly error = signal<string | undefined>(undefined);
+  /**
+   * The one read the service refused with a 429, kept with what the next refresh tick needs to send it again. It
+   * stays until that read is answered or the reader asks for something else, and the notice shows for as long.
+   */
+  private readonly refused = signal<Read | undefined>(undefined);
+  protected readonly throttled = computed(() => this.refused() !== undefined);
+  protected readonly throttledNotice = THROTTLED;
   /** The cursor the page shown was read with; undefined for a first page. */
   private cursor: string | undefined;
   private detailRequest?: Subscription;
@@ -188,8 +239,20 @@ export class ReportPage {
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
         this.now.set(Date.now());
-        if (!this.detailRequest || this.detailRequest.closed) {
-          this.readDetail(undefined);
+        const refused = this.refused();
+        // One request for the tick while the service is limiting them: the read that was refused. A read still on
+        // its way is left to finish, since sending it again would cancel it, and a read slower than a tick would
+        // then never be answered.
+        if (refused?.read === 'records') {
+          if (!inFlight(this.pageRequest)) {
+            this.loadRecordsPage(refused, true);
+          }
+        } else if (refused) {
+          if (!inFlight(this.detailRequest)) {
+            this.loadReportDetail(refused.restart, true);
+          }
+        } else if (!inFlight(this.detailRequest)) {
+          this.loadReportDetail(undefined);
         }
       });
     inject(DestroyRef).onDestroy(() => {
@@ -200,25 +263,44 @@ export class ReportPage {
 
   protected filter(event: Event): void {
     const value = (event.target as HTMLSelectElement).value;
-    this.severity.set(value === '' ? undefined : (value as AtrSeverity));
+    const severity = value === '' ? undefined : (value as AtrSeverity);
+    this.severity.set(severity);
     const report = this.detail();
     if (report) {
-      this.load(report, undefined, [], undefined);
+      this.loadRecordsPage({
+        report,
+        severity,
+        cursor: undefined,
+        previousPageCursors: [],
+        notice: undefined,
+      });
     }
   }
 
   protected next(page: QueryAtrReportRecordsResponse): void {
     const report = this.detail();
-    if (report && page.nextCursor) {
-      this.load(report, page.nextCursor, [...this.trail(), this.cursor], this.notice());
+    if (report && page.nextCursor && !this.otherFilter()) {
+      this.loadRecordsPage({
+        report,
+        severity: this.shownSeverity(),
+        cursor: page.nextCursor,
+        previousPageCursors: [...this.previousPageCursors(), this.cursor],
+        notice: this.notice(),
+      });
     }
   }
 
   protected previous(): void {
     const report = this.detail();
-    const trail = this.trail();
-    if (report && trail.length > 0) {
-      this.load(report, trail[trail.length - 1], trail.slice(0, -1), this.notice());
+    const cursors = this.previousPageCursors();
+    if (report && cursors.length > 0 && !this.otherFilter()) {
+      this.loadRecordsPage({
+        report,
+        severity: this.shownSeverity(),
+        cursor: cursors[cursors.length - 1],
+        previousPageCursors: cursors.slice(0, -1),
+        notice: this.notice(),
+      });
     }
   }
 
@@ -228,71 +310,113 @@ export class ReportPage {
     this.detail.set(undefined);
     this.page.set(undefined);
     this.error.set(undefined);
+    this.refused.set(undefined);
     this.severity.set(undefined);
-    this.trail.set([]);
+    this.shownSeverity.set(undefined);
+    this.previousPageCursors.set([]);
     this.notice.set(undefined);
-    this.readDetail(undefined);
+    this.loadReportDetail(undefined);
   }
 
   /**
    * Reads the report from the run `current` links to. A records report of another snapshot than the one shown
    * replaces it once its first page arrives; `restart` restarts the walk even on the same snapshot, with that notice.
+   * `resending` is true for the refused read the tick sends again, which stays the refused read until it is answered.
    */
-  private readDetail(restart: string | undefined): void {
+  private loadReportDetail(restart: string | undefined, resending = false): void {
     this.detailRequest?.unsubscribe();
+    if (!resending) {
+      this.refused.set(undefined);
+    }
     this.detailRequest = this.api.report(this.name()).subscribe({
       next: ({ report }) => {
         this.now.set(Date.now());
+        // A refused page of records is still to be sent again while its snapshot is the report's: this answer is
+        // not that page's. Once the report names another snapshot, or none, the page and its resend in flight are
+        // dropped: the service still reads a snapshot a request names after `current` stops linking to it, and the
+        // page would bring back what this answer replaced.
+        const refused = this.refused();
+        if (refused?.read === 'report') {
+          this.refused.set(undefined);
+        } else if (refused?.read === 'records' && refused.report.snapshotId !== report.snapshotId) {
+          this.pageRequest?.unsubscribe();
+          this.refused.set(undefined);
+        }
         const shown = this.detail();
         if (report.kind !== 'records' || !report.snapshotId) {
           this.pageRequest?.unsubscribe();
           this.page.set(undefined);
-          this.trail.set([]);
+          this.previousPageCursors.set([]);
           this.detail.set(report);
         } else if (restart !== undefined || shown?.snapshotId !== report.snapshotId) {
-          this.load(
+          this.loadRecordsPage({
             report,
-            undefined,
-            [],
-            restart ?? (shown?.snapshotId ? NEWER_SNAPSHOT : undefined),
-          );
+            severity: this.severity(),
+            cursor: undefined,
+            previousPageCursors: [],
+            notice: restart ?? (shown?.snapshotId ? NEWER_SNAPSHOT : undefined),
+          });
         } else {
           this.detail.set(report);
         }
       },
-      error: (error: unknown) => this.fail(error),
+      error: (error: unknown) => {
+        if (isThrottled(error)) {
+          // The restart is kept with the read: the next tick must still leave a walk the service refused. A
+          // refused page of records stays the read to send again, since a tick sends one.
+          if (this.refused()?.read !== 'records') {
+            this.refused.set({ read: 'report', restart });
+          }
+          return;
+        }
+        this.fail(error);
+      },
     });
   }
 
-  /** Reads one page of `report`'s snapshot; the page, `report` and the walk's state are shown together. */
-  private load(
-    report: AtrReportDetail,
-    cursor: string | undefined,
-    trail: (string | undefined)[],
-    notice: string | undefined,
-  ): void {
+  /** Reads one page of a report's snapshot; the page, the report and the walk's state are shown together. */
+  private loadRecordsPage(read: RecordsRead, resending = false): void {
+    const { report, severity, cursor, previousPageCursors, notice } = read;
     this.pageRequest?.unsubscribe();
+    if (!resending) {
+      this.refused.set(undefined);
+    }
     this.pageRequest = this.api
       .records(report.name, {
         limit: PAGE_SIZE,
         snapshot: report.snapshotId ?? undefined,
-        severity: cursor ? undefined : this.severity(),
+        // A cursor carries the filter of the walk it belongs to.
+        severity: cursor ? undefined : severity,
         cursor,
       })
       .subscribe({
         next: (page) => {
           this.detail.set(report);
           this.cursor = cursor;
-          this.trail.set(trail);
+          this.shownSeverity.set(severity);
+          this.previousPageCursors.set(previousPageCursors);
           this.notice.set(notice);
           this.page.set(page);
+          this.refused.set(undefined);
+          this.error.set(undefined);
         },
         error: (error: unknown) => {
+          if (isThrottled(error)) {
+            this.refused.set({
+              read: 'records',
+              report,
+              severity,
+              cursor,
+              previousPageCursors,
+              notice,
+            });
+            return;
+          }
           if (
             error instanceof ApiError &&
             (error.status === 410 || error.fieldError('cursor') || error.fieldError('snapshot'))
           ) {
-            this.readDetail(NEWER_SNAPSHOT);
+            this.loadReportDetail(NEWER_SNAPSHOT);
             return;
           }
           this.fail(error);
@@ -301,6 +425,7 @@ export class ReportPage {
   }
 
   private fail(error: unknown): void {
+    this.refused.set(undefined);
     if (error instanceof ApiError && error.status === 404) {
       this.error.set('No report has this name.');
     } else if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
@@ -308,4 +433,9 @@ export class ReportPage {
     }
     // Status 0 and 5xx open the error page through the interceptor.
   }
+}
+
+/** True while a request has been sent and not yet answered. */
+function inFlight(request: Subscription | undefined): boolean {
+  return request !== undefined && !request.closed;
 }

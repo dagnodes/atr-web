@@ -6,7 +6,9 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using ATR.WebUI.Configure;
 using ATR.WebUI.ServiceInterface.Access;
+using ATR.WebUI.ServiceInterface.Endpoints;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
@@ -17,7 +19,9 @@ namespace ATR.WebUI.Tests;
 /// The listeners over Kestrel itself, on ephemeral loopback ports: the address <c>Listen:Url</c> names, and sockets
 /// passed as systemd passes them. Every listener speaks TLS 1.3 and HTTP/1.1 alone and presents the selected pair
 /// with its intermediates, which a client that trusts the root alone verifies without a cached intermediate or
-/// a network.
+/// a network. The server's limits are checked here too, since the test server has none: the request line, the
+/// headers, the body and the connections. Its two timeouts are pinned as values in <c>ListenTests</c>; a test of
+/// either would wait ten seconds or more of real time.
 /// </summary>
 [TestFixture]
 public sealed class TlsTests
@@ -45,7 +49,8 @@ public sealed class TlsTests
     /// <c>Listen:Url</c> without them. The sockets' descriptors pass to Kestrel, which closes them: their handles are
     /// marked invalid and the sockets are never disposed, since a dispose shuts a socket down through its
     /// descriptor whatever the handle's state.</summary>
-    private static async Task<Listener> StartAsync(int sockets = 0, TlsFiles? tls = null)
+    private static async Task<Listener> StartAsync(int sockets = 0, TlsFiles? tls = null,
+        Action<WebApplication>? mapEndpoints = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.Configuration["Snapshots:Root"] = RepositoryPaths.Fixture("clean");
@@ -71,7 +76,7 @@ public sealed class TlsTests
             builder.Services.AddSingleton(new SystemdSockets(handles));
         }
 
-        var app = Program.Build(builder);
+        var app = Program.Build(builder, mapEndpoints);
         try
         {
             await app.StartAsync().ConfigureAwait(false);
@@ -245,7 +250,7 @@ public sealed class TlsTests
     }
 
     /// <summary>Kestrel's HTTP/1 takes HTTP/1.0, whose Host is optional: a request with one is served, and one
-    /// without is refused by the host filter.</summary>
+    /// without is refused by the host check.</summary>
     [Test]
     public async Task Http10IsServedWithAHostAlone()
     {
@@ -257,6 +262,235 @@ public sealed class TlsTests
             Assert.That(withHost, Does.Match(@"^HTTP/1\.[01] 200 "));
             Assert.That(withHost, Does.EndWith("up"));
             Assert.That(withoutHost, Does.Match(@"^HTTP/1\.[01] 400 "));
+            Assert.That(withoutHost, Does.Contain("\"errorCode\":\"InvalidHost\""));
+        }
+    }
+
+    /// <summary>Two 400s that a client can tell apart. A request Kestrel cannot read as HTTP, here HTTP/1.1 without
+    /// its required Host, is refused by the server before the application's pipeline: no body and none of the
+    /// application's headers. A well-formed request under another name is refused by the host check, with the
+    /// envelope and the headers of every response.</summary>
+    [Test]
+    public async Task KestrelRefusesAMalformedRequestAndTheHostCheckAnotherName()
+    {
+        await using var listener = await StartAsync().ConfigureAwait(false);
+        var malformed = await RawAsync(listener.Ports[0], "GET /up HTTP/1.1\r\n\r\n").ConfigureAwait(false);
+        var otherName = await RawAsync(listener.Ports[0],
+            "GET /up HTTP/1.1\r\nHost: attacker.example\r\nConnection: close\r\n\r\n").ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(malformed, Does.StartWith("HTTP/1.1 400 "));
+            Assert.That(malformed, Does.Contain("Content-Length: 0").And.Not.Contain("Content-Security-Policy")
+                .And.Not.Contain("errorCode"));
+            Assert.That(otherName, Does.StartWith("HTTP/1.1 400 "));
+            Assert.That(otherName, Does.Contain("Content-Type: application/json").And.Contain("\"errorCode\":\"InvalidHost\"")
+                .And.Contain("Content-Security-Policy: ").And.Contain("Cache-Control: no-store")
+                .And.Not.Contain("Strict-Transport-Security"));
+        }
+    }
+
+    /// <summary>The longest request line of the API is under 400 bytes; the server reads 2048 and answers a longer
+    /// one itself.</summary>
+    [Test]
+    public async Task ARequestLineOver2048BytesIsRefused()
+    {
+        await using var listener = await StartAsync().ConfigureAwait(false);
+        static string Request(int length)
+        {
+            var line = "GET /up?x= HTTP/1.1\r\n";
+            return line.Insert(10, new string('a', length - line.Length)) + "Host: atr.localhost\r\nConnection: close\r\n\r\n";
+        }
+
+        var within = await RawAsync(listener.Ports[0], Request(2048)).ConfigureAwait(false);
+        var over = await RawAsync(listener.Ports[0], Request(2049)).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(within, Does.StartWith("HTTP/1.1 200 "));
+            Assert.That(over, Does.StartWith("HTTP/1.1 414 "));
+        }
+    }
+
+    /// <summary>A browser's headers with the session cookie are under 2 KiB; the server reads 8192 bytes of header
+    /// lines and 50 of them.</summary>
+    [Test]
+    public async Task RequestHeadersOverTheirLimitsAreRefused()
+    {
+        await using var listener = await StartAsync().ConfigureAwait(false);
+        static string Request(string headers) =>
+            "GET /up HTTP/1.1\r\nHost: atr.localhost\r\nConnection: close\r\n" + headers + "\r\n";
+        static string Lines(int count) =>
+            string.Concat(Enumerable.Range(0, count).Select(index => $"X-Fill-{index}: a\r\n"));
+
+        var within = await RawAsync(listener.Ports[0], Request("X-Fill: " + new string('a', 7000) + "\r\n")).ConfigureAwait(false);
+        var tooLong = await RawAsync(listener.Ports[0], Request("X-Fill: " + new string('a', 9000) + "\r\n")).ConfigureAwait(false);
+        // Host and Connection are two of the 50.
+        var manyWithin = await RawAsync(listener.Ports[0], Request(Lines(48))).ConfigureAwait(false);
+        var tooMany = await RawAsync(listener.Ports[0], Request(Lines(49))).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(within, Does.StartWith("HTTP/1.1 200 "));
+            Assert.That(tooLong, Does.StartWith("HTTP/1.1 431 "));
+            Assert.That(manyWithin, Does.StartWith("HTTP/1.1 200 "));
+            Assert.That(tooMany, Does.StartWith("HTTP/1.1 431 "));
+        }
+    }
+
+    /// <summary>No endpoint reads a longer body than the sign-in's 1024 bytes, whose limit is its own declaration:
+    /// here an endpoint without one reads a body, and the server's limit answers.</summary>
+    [Test]
+    public async Task ABodyOver1024BytesIsRefusedOnAnyEndpoint()
+    {
+        await using var listener = await StartAsync(mapEndpoints: app =>
+            app.MapPost("/api/probe/body", async (HttpRequest request) =>
+            {
+                using var reader = new StreamReader(request.Body);
+                await reader.ReadToEndAsync().ConfigureAwait(false);
+                return TypedResults.Ok(new GetProbeResponseDTO());
+            }).ProducesEnvelope<GetProbeResponseDTO>().WithName("PostProbeBody")).ConfigureAwait(false);
+        var port = listener.Ports[0];
+        using var client = ClientFor(port);
+        async Task<HttpStatusCode> PostAsync(int length)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("api/probe/body", UriKind.Relative))
+            {
+                Content = new StringContent(new string('a', length), Encoding.ASCII, "text/plain"),
+            };
+            request.Headers.Add("Origin", $"https://atr.localhost:{port}");
+            request.Headers.Add("X-Api-Key", TestCredentials.ApiKey);
+            using var response = await client.SendAsync(request).ConfigureAwait(false);
+            return response.StatusCode;
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await PostAsync(1024).ConfigureAwait(false), Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(await PostAsync(1025).ConfigureAwait(false), Is.EqualTo(HttpStatusCode.RequestEntityTooLarge));
+        }
+    }
+
+    /// <summary>The server holds 100 connections and closes one more as it accepts it; a place that comes free is
+    /// taken by the next client. The connections here complete their handshake, so each is counted before the next
+    /// one arrives.</summary>
+    [Test]
+    public async Task TheConnectionOverTheLimitIsClosed()
+    {
+        await using var listener = await StartAsync().ConfigureAwait(false);
+        var port = listener.Ports[0];
+        var held = new List<SslStream>();
+        try
+        {
+            for (var connection = 0; connection < Listen.MaxConnections; connection++)
+            {
+                held.Add(await ConnectAsync(port).ConfigureAwait(false));
+            }
+
+            Assert.That(async () => (await ConnectAsync(port).ConfigureAwait(false)).Dispose(),
+                Throws.InstanceOf<IOException>().Or.InstanceOf<AuthenticationException>().Or.InstanceOf<SocketException>(),
+                "the connection over the limit");
+
+            await held[0].DisposeAsync().ConfigureAwait(false);
+            held.RemoveAt(0);
+            // The server counts the closed connection down a moment after the client closed it.
+            SslStream? next = null;
+            for (var attempt = 0; attempt < 100 && next is null; attempt++)
+            {
+                try
+                {
+                    next = await ConnectAsync(port).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is IOException or AuthenticationException or SocketException)
+                {
+                    await Task.Delay(50).ConfigureAwait(false);
+                }
+            }
+
+            Assert.That(next, Is.Not.Null, "a place that came free is taken");
+            held.Add(next!);
+        }
+        finally
+        {
+            foreach (var connection in held)
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        static async Task<SslStream> ConnectAsync(int port)
+        {
+            var tcp = new TcpClient();
+            try
+            {
+                await tcp.ConnectAsync(IPAddress.Loopback, port).WaitAsync(Wait).ConfigureAwait(false);
+                var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
+                await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                {
+                    TargetHost = "atr.localhost",
+                    CertificateChainPolicy = TrustingTheRootAlone(),
+                }).WaitAsync(Wait).ConfigureAwait(false);
+                return ssl;
+            }
+            catch
+            {
+                tcp.Dispose();
+                throw;
+            }
+        }
+    }
+
+    /// <summary>No proxy stands in front of the service: the client's address, the scheme and the name are the
+    /// connection's and the request's own, whatever forwarding headers a client sends. This pins the service as it
+    /// ships, where nothing reads those headers; that the one switch which would read them stops the start is
+    /// <c>ListenTests</c>'.</summary>
+    [Test]
+    public async Task ForwardingHeadersChangeNeitherTheAddressNorTheScheme()
+    {
+        await using var listener = await StartAsync(mapEndpoints: app => app.MapGet("/peer", (HttpContext context) =>
+            $"{context.Connection.RemoteIpAddress}|{context.Request.Scheme}|{context.Request.Host.Host}")).ConfigureAwait(false);
+        using var client = ClientFor(listener.Ports[0]);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("peer", UriKind.Relative));
+        request.Headers.Add("X-Forwarded-For", "203.0.113.7");
+        request.Headers.Add("X-Forwarded-Proto", "http");
+        request.Headers.Add("X-Forwarded-Host", "attacker.example");
+        request.Headers.Add("Forwarded", "for=203.0.113.7;proto=http;host=attacker.example");
+        using var response = await client.SendAsync(request).ConfigureAwait(false);
+        Assert.That(await response.Content.ReadAsStringAsync().ConfigureAwait(false), Is.EqualTo("127.0.0.1|https|atr.localhost"));
+    }
+
+    /// <summary>The start refuses <c>ASPNETCORE_FORWARDEDHEADERS_ENABLED</c> where the framework reads it as on,
+    /// <c>true</c> in any letter case (<c>ListenTests</c>), and starts with any other value: there the framework
+    /// leaves the forwarding headers unread too, which this pins against the framework's own reading of the
+    /// variable.</summary>
+    [TestCase("1")]
+    [TestCase("yes")]
+    [TestCase("on")]
+    [TestCase(" true")]
+    [TestCase("true ")]
+    public async Task AnyOtherValueOfTheForwardedHeadersSwitchLeavesThemUnread(string value)
+    {
+        const string Variable = "ASPNETCORE_FORWARDEDHEADERS_ENABLED";
+        var before = Environment.GetEnvironmentVariable(Variable);
+        Listener listener;
+        Environment.SetEnvironmentVariable(Variable, value);
+        try
+        {
+            listener = await StartAsync(mapEndpoints: app => app.MapGet("/peer", (HttpContext context) =>
+                $"{context.Connection.RemoteIpAddress}|{context.Request.Scheme}|{context.Request.Host.Host}")).ConfigureAwait(false);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(Variable, before);
+        }
+
+        await using (listener.ConfigureAwait(false))
+        {
+            using var client = ClientFor(listener.Ports[0]);
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("peer", UriKind.Relative));
+            request.Headers.Add("X-Forwarded-For", "203.0.113.7");
+            request.Headers.Add("X-Forwarded-Proto", "http");
+            request.Headers.Add("X-Forwarded-Host", "attacker.example");
+            using var response = await client.SendAsync(request).ConfigureAwait(false);
+            Assert.That(await response.Content.ReadAsStringAsync().ConfigureAwait(false),
+                Is.EqualTo("127.0.0.1|https|atr.localhost"));
         }
     }
 
@@ -350,17 +584,5 @@ public sealed class CertificateStartLogTests
                 StringComparison.Ordinal)), Is.EqualTo(warns));
             Assert.That(logger.Lines.Select(line => line.Text), Has.None.Contains("PRIVATE KEY"));
         }
-    }
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public List<(LogLevel Level, string Text)> Lines { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Lines.Add((logLevel, formatter(state, exception)));
     }
 }

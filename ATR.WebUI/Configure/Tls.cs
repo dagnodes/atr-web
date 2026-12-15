@@ -1,5 +1,4 @@
 using ATR.WebUI.ServiceInterface.Access;
-using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
@@ -19,17 +18,88 @@ internal static partial class Tls
     {
         builder.Services.TryAddSingleton(services =>
             CredentialFiles.ListTlsFiles(services.GetRequiredService<IOptions<CredentialsOptions>>().Value.Directory));
-        builder.Services.AddSingleton(services =>
-        {
-            // The web defaults split AllowedHosts on ';' and fall back to "*", which the check refuses.
-            var hosts = services.GetRequiredService<IOptions<HostFilteringOptions>>().Value.AllowedHosts;
-            return ServerCertificates.Load(services.GetRequiredService<TlsFiles>(),
-                new TlsHostPolicy([.. hosts], services.GetRequiredService<IOptions<BrowserSessionOptions>>().Value.Host),
-                services.GetRequiredService<IHostEnvironment>().IsDevelopment(),
-                services.GetRequiredService<TimeProvider>().GetUtcNow());
-        });
+        builder.Services.AddSingleton(services => ServerCertificates.Load(services.GetRequiredService<TlsFiles>(),
+            services.GetRequiredService<TlsHostPolicy>(),
+            services.GetRequiredService<IHostEnvironment>().IsDevelopment(),
+            services.GetRequiredService<TimeProvider>().GetUtcNow()));
         builder.Services.AddHostedService<CertificateAtStart>();
+        builder.Services.AddHostedService<CertificateExpiryWatch>();
         return builder;
+    }
+
+    /// <summary>
+    /// Looks at the loaded chain once a day and logs how close its earliest end is, among the leaf, the intermediates
+    /// and the root where there is one: a warning inside the last <see cref="ServerCertificates.WarningDays"/> days,
+    /// an error from the end on. The service goes on presenting what it loaded, which clients refuse after the end:
+    /// a new set reaches it at a restart. The check knows the loaded set, not the files, and logs only while the
+    /// service runs; <c>atr-webui-certificate.sh check</c> reports the files at any time. A certificate drawn at
+    /// start is not watched.
+    /// </summary>
+    internal sealed partial class CertificateExpiryWatch(ServerCertificate certificate, TimeProvider time,
+        ILogger<CertificateExpiryWatch> logger) : BackgroundService
+    {
+        public static readonly TimeSpan Period = TimeSpan.FromDays(1);
+
+        private PeriodicTimer? _timer;
+
+        /// <summary>The timer starts with the service, on the caller's thread: the host runs
+        /// <see cref="ExecuteAsync"/> on another one, later, and the first check is a day after the start. The start
+        /// has logged the state of this moment (<see cref="CertificateAtStart"/>).</summary>
+        public override Task StartAsync(CancellationToken cancellationToken)
+        {
+            _timer = certificate.IsEphemeral ? null : new PeriodicTimer(Period, time);
+            return base.StartAsync(cancellationToken);
+        }
+
+        public override void Dispose()
+        {
+            _timer?.Dispose();
+            base.Dispose();
+        }
+
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            if (_timer is not { } timer)
+            {
+                return;
+            }
+
+            try
+            {
+                while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+                {
+                    CheckExpiry();
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                // The host is stopping.
+            }
+        }
+
+        /// <summary>One check of the chain's end, at the <see cref="TimeProvider"/>'s time.</summary>
+        internal void CheckExpiry()
+        {
+            var end = certificate.EarliestChainExpiry;
+            var left = end - time.GetUtcNow();
+            // A certificate is valid up to and not including its end, as the start checks count it.
+            if (left <= TimeSpan.Zero)
+            {
+                LogEnded(logger, certificate.Source, end);
+            }
+            else if (left < TimeSpan.FromDays(ServerCertificates.WarningDays))
+            {
+                LogEnding(logger, certificate.Source, (int)Math.Floor(left.TotalDays), end);
+            }
+        }
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "The TLS certificate {File} has {Days} days left: its chain "
+            + "ends at {End:u}, after which clients refuse the service; replace it and restart the service")]
+        private static partial void LogEnding(ILogger logger, string file, int days, DateTimeOffset end);
+
+        [LoggerMessage(Level = LogLevel.Error, Message = "The chain of the TLS certificate {File} ended at {End:u}: "
+            + "clients refuse the service until it is replaced and the service restarted")]
+        private static partial void LogEnded(ILogger logger, string file, DateTimeOffset end);
     }
 
     /// <summary>Loads the certificate when the host starts and logs what clients will see: the file, the subject, the

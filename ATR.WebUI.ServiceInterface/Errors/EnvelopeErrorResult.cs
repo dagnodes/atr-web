@@ -1,6 +1,7 @@
 using ATR.WebUI.ServiceModel.Types;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.Extensions.Logging;
 
 namespace ATR.WebUI.ServiceInterface.Errors;
 
@@ -13,12 +14,15 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
 {
     private readonly ResponseStatus _status;
     private readonly (string Name, string Value)? _header;
+    private readonly LogLevel? _logLevel;
 
-    private EnvelopeErrorResult(int statusCode, ResponseStatus status, (string Name, string Value)? header = null)
+    private EnvelopeErrorResult(int statusCode, ResponseStatus status, (string Name, string Value)? header = null,
+        LogLevel? logLevel = null)
     {
         StatusCode = statusCode;
         _status = status;
         _header = header;
+        _logLevel = logLevel;
     }
 
     public int StatusCode { get; }
@@ -33,6 +37,13 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
             Message = "One or more request parameters are invalid.",
             Errors = errors,
         });
+
+    /// <summary>400 <c>InvalidHost</c>: a request whose <c>Host</c> is not a name the service answers under. The
+    /// body does not list those names. The writer writes no line for it, at any level: the host check, which
+    /// refuses without a credential, writes its own lines and bounds their number.</summary>
+    public static EnvelopeErrorResult InvalidHost() => new(StatusCodes.Status400BadRequest,
+        new ResponseStatus { ErrorCode = "InvalidHost", Message = "The Host header does not name this service." },
+        logLevel: LogLevel.None);
 
     /// <summary>404 <c>NotFound</c>.</summary>
     public static EnvelopeErrorResult NotFound(string message) => new(StatusCodes.Status404NotFound,
@@ -60,12 +71,28 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
             Meta = new Dictionary<string, string> { ["sessionHost"] = sessionHost },
         });
 
-    /// <summary>429 <c>TooManyRequests</c> with <c>Retry-After</c> in whole seconds, rounded up.</summary>
+    /// <summary>429 <c>TooManyRequests</c> with <c>Retry-After</c> in whole seconds, rounded up: refused API keys
+    /// have stopped every key check.</summary>
     public static EnvelopeErrorResult TooManyRequests(string message, TimeSpan retryAfter) => new(
         StatusCodes.Status429TooManyRequests,
-        new ResponseStatus { ErrorCode = "TooManyRequests", Message = message },
-        ("Retry-After", Math.Max(1, (long)Math.Ceiling(retryAfter.TotalSeconds))
-            .ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        new ResponseStatus { ErrorCode = "TooManyRequests", Message = message }, RetryAfter(retryAfter));
+
+    /// <summary>429 <c>QuotaExceeded</c> with <c>Retry-After</c> in whole seconds, rounded up: the API key is
+    /// accepted and its budget of requests holds none until then. The code tells a client this answer from
+    /// <see cref="TooManyRequests"/>, which is about refused keys. The writer writes no line for it, at any level:
+    /// a script that runs past its budget would otherwise write one for each request, and the gate writes one
+    /// a minute for the key.</summary>
+    public static EnvelopeErrorResult QuotaExceeded(TimeSpan retryAfter) => new(
+        StatusCodes.Status429TooManyRequests,
+        new ResponseStatus
+        {
+            ErrorCode = "QuotaExceeded",
+            Message = "This API key's budget of requests holds none; the time in Retry-After is until its next one.",
+        }, RetryAfter(retryAfter), LogLevel.None);
+
+    private static (string Name, string Value) RetryAfter(TimeSpan wait) =>
+        ("Retry-After", Math.Max(1, (long)Math.Ceiling(wait.TotalSeconds))
+            .ToString(System.Globalization.CultureInfo.InvariantCulture));
 
     public Task ExecuteAsync(HttpContext httpContext)
     {
@@ -75,6 +102,6 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
             httpContext.Response.Headers[name] = value;
         }
 
-        return EnvelopeErrorWriter.WriteAsync(httpContext, StatusCode, _status, null);
+        return EnvelopeErrorWriter.WriteAsync(httpContext, StatusCode, _status, null, _logLevel);
     }
 }

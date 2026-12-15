@@ -52,7 +52,54 @@ public sealed class SecurityHeaderTests
             Assert.That(response.Headers.GetValues("Referrer-Policy"), Is.EqualTo(new[] { "no-referrer" }));
             Assert.That(response.Headers.GetValues("Cross-Origin-Opener-Policy"), Is.EqualTo(new[] { "same-origin" }));
             Assert.That(response.Headers.GetValues("Cross-Origin-Resource-Policy"), Is.EqualTo(new[] { "same-origin" }));
+            Assert.That(response.Headers.GetValues("Permissions-Policy").Single(),
+                Does.StartWith("accelerometer=(), ").And.Contain("camera=()").And.Contain("geolocation=()")
+                    .And.Contain("microphone=()").And.Contain("payment=()").And.Contain("usb=()"));
+            // A year, for this host name alone: neither includeSubDomains nor preload.
+            Assert.That(response.Headers.GetValues("Strict-Transport-Security"), Is.EqualTo(new[] { "max-age=31536000" }));
             Assert.That(response.Headers.CacheControl?.NoStore ?? false, Is.EqualTo(api), "no-store on /api alone");
+        }
+    }
+
+    /// <summary>Development can present a certificate drawn at start, and a browser that stored the policy from
+    /// one connection would offer no way past the next start's certificate.</summary>
+    [TestCase("/")]
+    [TestCase("/up")]
+    [TestCase("/api/overview")]
+    [TestCase("/api/x")]
+    public async Task DevelopmentSendsNoTransportSecurityPolicy(string path)
+    {
+        await using var development = await TestHost.StartAsync("Development", webRoot: _webRoot).ConfigureAwait(false);
+        using var response = await development.Client.GetAsync(new Uri(path, UriKind.Relative)).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.Headers.Contains("Strict-Transport-Security"), Is.False);
+            Assert.That(response.Headers.Contains("Permissions-Policy"), Is.True, "the other headers do not depend on it");
+            Assert.That(response.Headers.GetValues("X-Content-Type-Options"), Is.EqualTo(new[] { "nosniff" }));
+        }
+    }
+
+    /// <summary>The transport policy is given for the service's own DNS names. <c>localhost</c> is every local
+    /// program's name: a policy for it would take each of their <c>http://localhost</c> ports to HTTPS in that
+    /// browser for a year. A browser keeps no policy for an address.</summary>
+    [TestCase("atr.localhost:28626", true)]
+    [TestCase("ATR.localhost", true)]
+    [TestCase("localhost:28626", false)]
+    [TestCase("LocalHost", false)]
+    [TestCase("127.0.0.1:28626", false)]
+    [TestCase("[::1]:28626", false)]
+    public async Task TheTransportPolicyIsForTheServicesOwnNames(string host, bool policy)
+    {
+        await using var app = await TestHost.StartAsync("Production", configure: builder =>
+            builder.Configuration["AllowedHosts"] = "atr.localhost;localhost;127.0.0.1;[::1]").ConfigureAwait(false);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/up", UriKind.Relative));
+        request.Headers.Host = host;
+        using var response = await app.Client.SendAsync(request).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(response.Headers.Contains("Strict-Transport-Security"), Is.EqualTo(policy));
+            Assert.That(response.Headers.Contains("Permissions-Policy"), Is.True);
         }
     }
 
