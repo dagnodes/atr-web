@@ -85,8 +85,14 @@ export class SignInPage {
     });
   }
 
-  /** A 403 for the host name says where the browser signs in; every other refusal has its line in `MESSAGES`. */
+  /**
+   * A 403 for the host name says where the browser signs in, and a 429 for the key's request quota is not the 429
+   * of refused keys; every other refusal has its line in `MESSAGES`.
+   */
   private explain(error: ApiError): string {
+    if (error.responseStatus?.errorCode === 'QuotaExceeded') {
+      return 'The service accepts this key and is limiting its requests for the moment. Try again within a minute.';
+    }
     if (error.responseStatus?.errorCode === 'WrongSessionHost') {
       const address = signInAddress(error.responseStatus.meta?.['sessionHost'], this.page);
       return address

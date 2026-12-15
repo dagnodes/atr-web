@@ -19,6 +19,18 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * What a page shows while the service refuses its requests with a 429. A page reads with the session, so the 429 is
+ * the request quota of the session's API key; the page keeps what it shows and reads again on the next refresh.
+ */
+export const THROTTLED =
+  "The service is limiting this API key's requests for the moment. The page reads again within a minute.";
+
+/** True for a 429: the service refused the request without looking at what it asked for. */
+export function isThrottled(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === 429;
+}
+
 /** The shape every `{Verb}{Noun}ResponseDTO` shares. */
 interface Envelope<T> {
   result?: T | null;

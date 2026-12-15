@@ -3,7 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { AtrReportDetail, AtrSeverity, QueryAtrReportRecordsResponse } from '../../api/models';
-import { ApiError } from '../core/api-error';
+import { ApiError, THROTTLED, isThrottled } from '../core/api-error';
 import { ReportsApi } from '../core/reports-api';
 import { LastChecked } from '../shared/last-checked';
 import { RawText } from '../shared/raw-text';
@@ -20,13 +20,17 @@ const NEWER_SNAPSHOT =
  * request names that `snapshot`, and the page keeps the cursor of every page it has shown, so "previous" re-reads
  * a page of the same snapshot. On a `REFRESH` tick the page reads the report again; a newer snapshot restarts the
  * walk at its first page, as does a request the service refuses (400 on `cursor` or `snapshot`, or 410 once the
- * snapshot is pruned).
+ * snapshot is pruned). A read the service refuses with a 429 leaves what is shown, under a line that says so; the
+ * next tick sends that read again.
  */
 @Component({
   selector: 'app-report',
   imports: [RouterLink, VerdictBadge, LastChecked, RawText],
   template: `
     <a routerLink="/" class="text-sm text-sky-700 underline">Overview</a>
+    @if (throttled()) {
+      <p role="status" class="mt-2 text-sm text-amber-800">{{ throttledNotice }}</p>
+    }
     @if (detail(); as report) {
       <div class="mt-2 flex flex-wrap items-center gap-3">
         <h2 class="text-lg font-semibold text-slate-900">{{ report.name }}</h2>
@@ -147,11 +151,11 @@ const NEWER_SNAPSHOT =
           </div>
         } @else if (!report.snapshotId) {
           <p class="mt-4 text-slate-500">No records.</p>
-        } @else if (!error()) {
+        } @else if (!error() && !throttled()) {
           <p class="mt-4 text-slate-500">Loading records…</p>
         }
       }
-    } @else if (!error()) {
+    } @else if (!error() && !throttled()) {
       <p class="mt-4 text-slate-500">Loading…</p>
     }
     @if (error(); as error) {
@@ -173,6 +177,10 @@ export class ReportPage {
   protected readonly trail = signal<(string | undefined)[]>([]);
   protected readonly notice = signal<string | undefined>(undefined);
   protected readonly error = signal<string | undefined>(undefined);
+  protected readonly throttled = signal(false);
+  protected readonly throttledNotice = THROTTLED;
+  /** The read of a page the service refused with a 429, which the next tick sends again. */
+  private throttledRead?: () => void;
   /** The cursor the page shown was read with; undefined for a first page. */
   private cursor: string | undefined;
   private detailRequest?: Subscription;
@@ -188,7 +196,12 @@ export class ReportPage {
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
         this.now.set(Date.now());
-        if (!this.detailRequest || this.detailRequest.closed) {
+        if (this.throttledRead) {
+          // One request for the tick while the service is limiting them: the page that was refused.
+          const read = this.throttledRead;
+          this.throttledRead = undefined;
+          read();
+        } else if (!this.detailRequest || this.detailRequest.closed) {
           this.readDetail(undefined);
         }
       });
@@ -228,6 +241,8 @@ export class ReportPage {
     this.detail.set(undefined);
     this.page.set(undefined);
     this.error.set(undefined);
+    this.throttled.set(false);
+    this.throttledRead = undefined;
     this.severity.set(undefined);
     this.trail.set([]);
     this.notice.set(undefined);
@@ -243,6 +258,7 @@ export class ReportPage {
     this.detailRequest = this.api.report(this.name()).subscribe({
       next: ({ report }) => {
         this.now.set(Date.now());
+        this.throttled.set(false);
         const shown = this.detail();
         if (report.kind !== 'records' || !report.snapshotId) {
           this.pageRequest?.unsubscribe();
@@ -272,6 +288,7 @@ export class ReportPage {
     notice: string | undefined,
   ): void {
     this.pageRequest?.unsubscribe();
+    this.throttledRead = undefined;
     this.pageRequest = this.api
       .records(report.name, {
         limit: PAGE_SIZE,
@@ -286,8 +303,14 @@ export class ReportPage {
           this.trail.set(trail);
           this.notice.set(notice);
           this.page.set(page);
+          this.throttled.set(false);
         },
         error: (error: unknown) => {
+          if (isThrottled(error)) {
+            this.throttled.set(true);
+            this.throttledRead = () => this.load(report, cursor, trail, notice);
+            return;
+          }
           if (
             error instanceof ApiError &&
             (error.status === 410 || error.fieldError('cursor') || error.fieldError('snapshot'))
@@ -301,7 +324,9 @@ export class ReportPage {
   }
 
   private fail(error: unknown): void {
-    if (error instanceof ApiError && error.status === 404) {
+    if (isThrottled(error)) {
+      this.throttled.set(true);
+    } else if (error instanceof ApiError && error.status === 404) {
       this.error.set('No report has this name.');
     } else if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
       this.error.set(error.message);

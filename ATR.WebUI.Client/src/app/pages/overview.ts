@@ -4,17 +4,23 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { GetAtrOverviewResponse } from '../../api/models';
-import { ApiError } from '../core/api-error';
+import { ApiError, THROTTLED, isThrottled } from '../core/api-error';
 import { ReportsApi } from '../core/reports-api';
 import { LastChecked } from '../shared/last-checked';
 import { REFRESH } from '../shared/refresh';
 import { VerdictBadge } from '../shared/verdict-badge';
 
-/** One tile per report: verdict, counts and when it was last checked, read again on every `REFRESH` tick. */
+/**
+ * One tile per report: verdict, counts and when it was last checked, read again on every `REFRESH` tick. A read the
+ * service refuses with a 429 leaves the tiles as they are, under a line that says so, and the next tick reads again.
+ */
 @Component({
   selector: 'app-overview',
   imports: [DatePipe, RouterLink, VerdictBadge, LastChecked],
   template: `
+    @if (throttled()) {
+      <p role="status" class="mb-4 text-sm text-amber-800">{{ throttledNotice }}</p>
+    }
     @if (overview(); as overview) {
       <p class="mb-4 text-sm text-slate-600">
         {{ overview.atrVersion ?? 'ATR version unknown' }}
@@ -65,7 +71,7 @@ import { VerdictBadge } from '../shared/verdict-badge';
       </ul>
     } @else if (error(); as error) {
       <p class="text-rose-700">{{ error }}</p>
-    } @else {
+    } @else if (!throttled()) {
       <p class="text-slate-500">Loading…</p>
     }
   `,
@@ -74,6 +80,8 @@ export class OverviewPage {
   private readonly api = inject(ReportsApi);
   protected readonly overview = signal<GetAtrOverviewResponse | undefined>(undefined);
   protected readonly error = signal<string | undefined>(undefined);
+  protected readonly throttled = signal(false);
+  protected readonly throttledNotice = THROTTLED;
   protected readonly now = signal(Date.now());
   private request?: Subscription;
 
@@ -98,9 +106,16 @@ export class OverviewPage {
         this.now.set(Date.now());
         this.overview.set(overview);
         this.error.set(undefined);
+        this.throttled.set(false);
       },
-      error: (error: unknown) =>
-        this.error.set(error instanceof ApiError ? error.message : String(error)),
+      error: (error: unknown) => {
+        if (isThrottled(error)) {
+          this.throttled.set(true);
+        } else {
+          this.throttled.set(false);
+          this.error.set(error instanceof ApiError ? error.message : String(error));
+        }
+      },
     });
   }
 }

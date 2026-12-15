@@ -86,6 +86,22 @@ describe('SignInPage', () => {
     expect(navigateByUrl).toHaveBeenCalledWith('/');
   });
 
+  it("tells the 429 of the key's request quota from the 429 of refused keys", async () => {
+    await open();
+    await submit(KEY);
+    backend
+      .expectOne('/api/session')
+      .flush(
+        { responseStatus: { errorCode: 'QuotaExceeded', message: 'server text' } },
+        { status: 429, statusText: 'Too Many Requests' },
+      );
+    await fixture.whenStable();
+    const alert = page().querySelector('[role=alert]')?.textContent;
+    expect(alert).toContain('accepts this key and is limiting its requests');
+    expect(alert).not.toContain('Too many keys were refused');
+    expect(button().disabled).toBe(false);
+  });
+
   it('says so when the browser did not keep the cookie, until the next sign-in', async () => {
     await open();
     const state = TestBed.inject(SessionState);
