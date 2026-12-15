@@ -21,6 +21,9 @@ backend parses them and serves JSON to a request with an API key or a session; t
 - **Every `/api` endpoint needs a credential** unless it is mapped with `AllowWithoutCredential()`, which the
   sign-in and the sign-out alone are; `AccessTests` pins that set. A request that is not a GET needs the service's
   own `Origin`. `ATR.WebUI.ServiceInterface/Access/` holds the rules.
+- **The listener's guarantees are code, not settings.** HTTPS alone with TLS 1.3 and HTTP/1.1, Kestrel's limits, the
+  check of `Host` against `AllowedHosts` ahead of routing, and no forwarded header: `Configure/Listen.cs` and
+  `Configure/Hosts.cs` hold them, and no `appsettings` key loosens one.
 - **No privilege change to make something work.** A sudoers rule, an ACL, a file mode or an SELinux change is
   a decision for the operator: stop and report it.
 - **Host posture is sensitive data.** Subjects, paths, status text and stderr leave the backend only on
@@ -72,6 +75,9 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
   GET; `POST` and `DELETE /api/session` are the ones that do not, and they change a cookie, not the host.
 - An ATR exit code describes the host, not the request: a report whose collection found problems is a 200 with
   its verdict in `Result`. `EndpointTests`, `AccessTests` and `ErrorEnvelopeTests` assert the status codes.
+- A 429 names its cause in `ErrorCode`: `TooManyRequests` while refused keys have stopped the key checks,
+  `QuotaExceeded` when an accepted key has used its requests of the minute (`RequestQuotaTests`). A request under
+  a name outside `AllowedHosts` is a 400 `InvalidHost` on every path (`HostCheckTests`).
 - JSON: camelCase, nulls omitted, `JsonNumberHandling.Strict`, enums as strings. A report identifier (`layout`,
   `post-upgrade`) comes from an explicit map, not from an enum naming policy.
 
