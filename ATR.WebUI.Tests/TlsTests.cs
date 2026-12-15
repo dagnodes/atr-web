@@ -456,6 +456,44 @@ public sealed class TlsTests
         Assert.That(await response.Content.ReadAsStringAsync().ConfigureAwait(false), Is.EqualTo("127.0.0.1|https|atr.localhost"));
     }
 
+    /// <summary>The start refuses <c>ASPNETCORE_FORWARDEDHEADERS_ENABLED</c> where the framework reads it as on,
+    /// <c>true</c> in any letter case (<c>ListenTests</c>), and starts with any other value: there the framework
+    /// leaves the forwarding headers unread too, which this pins against the framework's own reading of the
+    /// variable.</summary>
+    [TestCase("1")]
+    [TestCase("yes")]
+    [TestCase("on")]
+    [TestCase(" true")]
+    [TestCase("true ")]
+    public async Task AnyOtherValueOfTheForwardedHeadersSwitchLeavesThemUnread(string value)
+    {
+        const string Variable = "ASPNETCORE_FORWARDEDHEADERS_ENABLED";
+        var before = Environment.GetEnvironmentVariable(Variable);
+        Listener listener;
+        Environment.SetEnvironmentVariable(Variable, value);
+        try
+        {
+            listener = await StartAsync(mapEndpoints: app => app.MapGet("/peer", (HttpContext context) =>
+                $"{context.Connection.RemoteIpAddress}|{context.Request.Scheme}|{context.Request.Host.Host}")).ConfigureAwait(false);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(Variable, before);
+        }
+
+        await using (listener.ConfigureAwait(false))
+        {
+            using var client = ClientFor(listener.Ports[0]);
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("peer", UriKind.Relative));
+            request.Headers.Add("X-Forwarded-For", "203.0.113.7");
+            request.Headers.Add("X-Forwarded-Proto", "http");
+            request.Headers.Add("X-Forwarded-Host", "attacker.example");
+            using var response = await client.SendAsync(request).ConfigureAwait(false);
+            Assert.That(await response.Content.ReadAsStringAsync().ConfigureAwait(false),
+                Is.EqualTo("127.0.0.1|https|atr.localhost"));
+        }
+    }
+
     /// <summary>A request in clear text fails the TLS handshake: no listener answers it, and none redirects it.</summary>
     [Test]
     public async Task AClearTextRequestGetsNoAnswer()
