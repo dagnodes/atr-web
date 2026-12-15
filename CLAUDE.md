@@ -104,3 +104,6 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
 - `develop` is the default branch. A change works on a `feat/`, `fix/` or `docs/` branch cut from `origin/develop`
   and pushes that branch alone; the operator opens and merges the pull request.
 - Conventional Commits. Stage files by name after reading `git status --short`.
+- Every commit is signed off by its author (`git commit -s`, the DCO of `CONTRIBUTING.md`) and carries no
+  `Co-Authored-By` or other trailer naming a tool or a model, whatever a session's attribution default says. A new
+  file is MIT under `REUSE.toml` unless its own SPDX header states another licence.
