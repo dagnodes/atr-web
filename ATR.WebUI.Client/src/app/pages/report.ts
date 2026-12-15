@@ -49,7 +49,8 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
  *
  * The filter the reader selects and the filter of the page shown are two values. They differ while the first page
  * of a new filter is on its way, and for as long as the service refuses it: the page shown is then the filter
- * before, its "previous" and "next" would walk that filter under the new one's name, and both are disabled.
+ * before, which a line says, and its "previous" and "next" would walk that filter under the new one's name, so
+ * both are disabled.
  */
 @Component({
   selector: 'app-report',
@@ -109,7 +110,7 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
           @if (notice(); as notice) {
             <span class="text-amber-800">{{ notice }}</span>
           }
-          @if (otherFilter() && (throttled() || error())) {
+          @if (otherFilter()) {
             <span class="text-amber-800">{{ otherFilterNotice }}</span>
           }
         </div>

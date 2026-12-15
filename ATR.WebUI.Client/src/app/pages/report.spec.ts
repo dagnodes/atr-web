@@ -317,8 +317,11 @@ describe('ReportPage', () => {
     select.value = 'unreadable';
     select.dispatchEvent(new Event('change'));
     await fixture.whenStable();
-    // The page shown is still the unfiltered one, whose cursor would walk it under the new filter's name.
+    // The page shown is still the unfiltered one, whose cursor would walk it under the new filter's name, and
+    // a line says whose records they are for as long as the new filter's page is on its way.
     expect(button(element, 'Next').disabled).toBe(true);
+    expect(text(element)).toContain('/opt/r1');
+    expect(text(element)).toContain('those of the filter before');
 
     records().flush(page('r5', 'c5'));
     await fixture.whenStable();
