@@ -48,7 +48,8 @@ describe('ReportPage', () => {
   let backend: HttpTestingController;
   let ticks: Subject<void>;
 
-  async function open() {
+  /** Opens the page on `layout`; `answered` false leaves its first read of the report for the test to answer. */
+  async function open(answered = true) {
     ticks = new Subject<void>();
     TestBed.configureTestingModule({
       imports: [ReportPage],
@@ -63,8 +64,10 @@ describe('ReportPage', () => {
     const fixture = TestBed.createComponent(ReportPage);
     fixture.componentRef.setInput('name', 'layout');
     await fixture.whenStable();
-    backend.expectOne('/api/reports/layout').flush({ result: detail() });
-    await fixture.whenStable();
+    if (answered) {
+      backend.expectOne('/api/reports/layout').flush({ result: detail() });
+      await fixture.whenStable();
+    }
     return fixture;
   }
 
@@ -382,6 +385,65 @@ describe('ReportPage', () => {
     expect(text(element)).not.toContain(THROTTLED);
     expect(text(element)).toContain('A newer snapshot replaced');
     expect(text(element)).toContain('page 1');
+  });
+
+  it('says that the service limits the key when its first read of the report is refused with a 429, and recovers', async () => {
+    const fixture = await open(false);
+    const element = fixture.nativeElement as HTMLElement;
+    reports().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
+    await fixture.whenStable();
+    expect(text(element)).toContain(THROTTLED);
+    expect(text(element)).not.toContain('Loading');
+
+    ticks.next();
+    reports().flush({ result: detail() });
+    await fixture.whenStable();
+    records().flush(page('r1'));
+    await fixture.whenStable();
+    expect(text(element)).not.toContain(THROTTLED);
+    expect(text(element)).toContain('/opt/r1');
+  });
+
+  it('drops the notice when the read that was refused with a 429 is answered with another refusal', async () => {
+    const fixture = await open(false);
+    const element = fixture.nativeElement as HTMLElement;
+    reports().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
+    await fixture.whenStable();
+    expect(text(element)).toContain(THROTTLED);
+
+    ticks.next();
+    reports().flush(
+      { responseStatus: { errorCode: 'NotFound', message: 'x' } },
+      { status: 404, statusText: 'Not Found' },
+    );
+    await fixture.whenStable();
+    expect(text(element)).toContain('No report has this name.');
+    expect(text(element)).not.toContain(THROTTLED);
+  });
+
+  it('keeps the notice while a refused page waits, though a refresh of the report is answered in between', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1', 'c1'));
+    await fixture.whenStable();
+
+    ticks.next();
+    const refresh = reports();
+    button(element, 'Next').click();
+    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
+    await fixture.whenStable();
+    refresh.flush({ result: detail() });
+    await fixture.whenStable();
+    expect(text(element)).toContain(THROTTLED);
+    expect(text(element)).toContain('page 1');
+
+    ticks.next();
+    const again = records();
+    expect(cursorOf(again)).toBe('c1');
+    again.flush(page('r2'));
+    await fixture.whenStable();
+    expect(text(element)).not.toContain(THROTTLED);
+    expect(text(element)).toContain('page 2');
   });
 
   it('cancels the records request in flight when the route opens another report', async () => {

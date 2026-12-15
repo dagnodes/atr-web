@@ -35,9 +35,8 @@ interface RecordsRead {
   notice: string | undefined;
 }
 
-/** A read the service refused with a 429, kept with what the next refresh tick needs to send it again. */
-type RefusedRead =
-  { read: 'report'; restart: string | undefined } | ({ read: 'records' } & RecordsRead);
+/** A read of the page: the report, with the notice of a walk to restart, or one page of its records. */
+type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records' } & RecordsRead);
 
 /**
  * `/report/:name`. A records report is a table read one page at a time from the snapshot of the report shown: every
@@ -216,10 +215,13 @@ export class ReportPage {
   protected readonly previousPageCursors = signal<(string | undefined)[]>([]);
   protected readonly notice = signal<string | undefined>(undefined);
   protected readonly error = signal<string | undefined>(undefined);
-  protected readonly throttled = signal(false);
+  /**
+   * The one read the service refused with a 429, kept with what the next refresh tick needs to send it again. It
+   * stays until that read is answered or the reader asks for something else, and the notice shows for as long.
+   */
+  private readonly refused = signal<Read | undefined>(undefined);
+  protected readonly throttled = computed(() => this.refused() !== undefined);
   protected readonly throttledNotice = THROTTLED;
-  /** The one read the service refused last, until it is sent again or the reader asks for something else. */
-  private refused?: RefusedRead;
   /** The cursor the page shown was read with; undefined for a first page. */
   private cursor: string | undefined;
   private detailRequest?: Subscription;
@@ -235,12 +237,12 @@ export class ReportPage {
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
         this.now.set(Date.now());
-        const refused = this.refused;
+        const refused = this.refused();
         if (refused?.read === 'records') {
           // One request for the tick while the service is limiting them: the read that was refused.
-          this.loadRecordsPage(refused);
+          this.loadRecordsPage(refused, true);
         } else if (refused) {
-          this.loadReportDetail(refused.restart);
+          this.loadReportDetail(refused.restart, true);
         } else if (!this.detailRequest || this.detailRequest.closed) {
           this.loadReportDetail(undefined);
         }
@@ -300,8 +302,7 @@ export class ReportPage {
     this.detail.set(undefined);
     this.page.set(undefined);
     this.error.set(undefined);
-    this.throttled.set(false);
-    this.refused = undefined;
+    this.refused.set(undefined);
     this.severity.set(undefined);
     this.shownSeverity.set(undefined);
     this.previousPageCursors.set([]);
@@ -312,14 +313,20 @@ export class ReportPage {
   /**
    * Reads the report from the run `current` links to. A records report of another snapshot than the one shown
    * replaces it once its first page arrives; `restart` restarts the walk even on the same snapshot, with that notice.
+   * `resending` is true for the refused read the tick sends again, which stays the refused read until it is answered.
    */
-  private loadReportDetail(restart: string | undefined): void {
+  private loadReportDetail(restart: string | undefined, resending = false): void {
     this.detailRequest?.unsubscribe();
-    this.refused = undefined;
+    if (!resending) {
+      this.refused.set(undefined);
+    }
     this.detailRequest = this.api.report(this.name()).subscribe({
       next: ({ report }) => {
         this.now.set(Date.now());
-        this.throttled.set(false);
+        // A refused page of records is still to be sent again: this answer is not that page's.
+        if (this.refused()?.read === 'report') {
+          this.refused.set(undefined);
+        }
         const shown = this.detail();
         if (report.kind !== 'records' || !report.snapshotId) {
           this.pageRequest?.unsubscribe();
@@ -340,9 +347,11 @@ export class ReportPage {
       },
       error: (error: unknown) => {
         if (isThrottled(error)) {
-          // The restart is kept with the read: the next tick must still leave a walk the service refused.
-          this.throttled.set(true);
-          this.refused = { read: 'report', restart };
+          // The restart is kept with the read: the next tick must still leave a walk the service refused. A
+          // refused page of records stays the read to send again, since a tick sends one.
+          if (this.refused()?.read !== 'records') {
+            this.refused.set({ read: 'report', restart });
+          }
           return;
         }
         this.fail(error);
@@ -351,10 +360,12 @@ export class ReportPage {
   }
 
   /** Reads one page of a report's snapshot; the page, the report and the walk's state are shown together. */
-  private loadRecordsPage(read: RecordsRead): void {
+  private loadRecordsPage(read: RecordsRead, resending = false): void {
     const { report, severity, cursor, previousPageCursors, notice } = read;
     this.pageRequest?.unsubscribe();
-    this.refused = undefined;
+    if (!resending) {
+      this.refused.set(undefined);
+    }
     this.pageRequest = this.api
       .records(report.name, {
         limit: PAGE_SIZE,
@@ -371,20 +382,19 @@ export class ReportPage {
           this.previousPageCursors.set(previousPageCursors);
           this.notice.set(notice);
           this.page.set(page);
-          this.throttled.set(false);
+          this.refused.set(undefined);
           this.error.set(undefined);
         },
         error: (error: unknown) => {
           if (isThrottled(error)) {
-            this.throttled.set(true);
-            this.refused = {
+            this.refused.set({
               read: 'records',
               report,
               severity,
               cursor,
               previousPageCursors,
               notice,
-            };
+            });
             return;
           }
           if (
@@ -400,7 +410,7 @@ export class ReportPage {
   }
 
   private fail(error: unknown): void {
-    this.throttled.set(false);
+    this.refused.set(undefined);
     if (error instanceof ApiError && error.status === 404) {
       this.error.set('No report has this name.');
     } else if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
