@@ -572,7 +572,7 @@ remaining_steps() {
             "${PORT}" "${PORT}"
         printf '   unreserved_port_t, which an ATR agent session may connect to)\n'
     fi
-    # Before A7 the service started at boot on its own; the socket starts it now.
+    # A build from before socket activation enabled the service at boot; the socket starts it now.
     if [[ -L /etc/systemd/system/multi-user.target.wants/atr-webui.service ]]; then
         printf '  sudo systemctl disable atr-webui.service\n'
     fi

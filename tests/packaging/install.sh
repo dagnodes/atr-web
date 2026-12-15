@@ -192,16 +192,17 @@ check "the refusal names both options" grep -q -- '--tls-org and --tls-unit' "${
 check "the refused install installed nothing" test ! -e "${bare}/usr" -a ! -e "${bare}/etc"
 
 # The upgrade from a build without HTTPS: /etc/atr-webui is 0700 and holds the two secrets alone.
-a8="${scratch}/a8"
-mkdir -p "${a8}/etc"
-mkdir -m 0700 "${a8}/etc/atr-webui"
-cp -- "${etc}/api-keys" "${etc}/session-key" "${a8}/etc/atr-webui/"
-chmod 0600 "${a8}/etc/atr-webui/api-keys" "${a8}/etc/atr-webui/session-key"
-check "the upgrade from A8 exits 0" install_under 022 --root "${a8}" --publish "${publish}" "${TLS[@]}"
-check "the upgrade generated the set" test -f "${a8}/etc/atr-webui/ws-certs.d/${GEN}.cert"
-check "the upgrade opened /etc/atr-webui to 0755" mode_is 755 "${a8}/etc/atr-webui"
-check "the upgrade kept the key file" cmp -s "${a8}/etc/atr-webui/api-keys" "${etc}/api-keys"
-check "the upgrade kept the session key" cmp -s "${a8}/etc/atr-webui/session-key" "${etc}/session-key"
+keys_only="${scratch}/keys-only"
+mkdir -p "${keys_only}/etc"
+mkdir -m 0700 "${keys_only}/etc/atr-webui"
+cp -- "${etc}/api-keys" "${etc}/session-key" "${keys_only}/etc/atr-webui/"
+chmod 0600 "${keys_only}/etc/atr-webui/api-keys" "${keys_only}/etc/atr-webui/session-key"
+check "the upgrade from a build without certificates exits 0" \
+    install_under 022 --root "${keys_only}" --publish "${publish}" "${TLS[@]}"
+check "the upgrade generated the set" test -f "${keys_only}/etc/atr-webui/ws-certs.d/${GEN}.cert"
+check "the upgrade opened /etc/atr-webui to 0755" mode_is 755 "${keys_only}/etc/atr-webui"
+check "the upgrade kept the key file" cmp -s "${keys_only}/etc/atr-webui/api-keys" "${etc}/api-keys"
+check "the upgrade kept the session key" cmp -s "${keys_only}/etc/atr-webui/session-key" "${etc}/session-key"
 
 # A file that is private through the directory alone stops the run before the directory opens.
 exposed="${scratch}/exposed"
@@ -595,7 +596,7 @@ check "the closing lines print for a pair without a root" closing "${scratch}/ro
 check "curl is given no root the pair lacks" fails grep -q -- '--cacert' "${scratch}/closing"
 check "and still both curl lines" test "$(grep -c '^  curl -s ' "${scratch}/closing")" = 2
 
-# The lines that depend on the host's own paths (a unit enabled before A7, a first snapshot) do not print above, so
+# The lines that depend on the host's own paths (a unit that an earlier build enabled, a first snapshot) do not print above, so
 # every printed command is also read from the script: a command begins two spaces in, and a comment or the second
 # line of a note further in. The first check lists what may begin a line, so a command added later is classed here
 # before the suite passes; the second covers a command inside a note.

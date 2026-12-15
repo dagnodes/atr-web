@@ -234,8 +234,7 @@ do, does not take the root's word for another site. After `generate --replace` t
 way, and the old one is deleted from Authorities once the service presents the new leaf (the yearly replacement in
 [The generated set](#the-generated-set)). In Chrome: Settings, Privacy and security, Security, Manage certificates,
 then the authorities installed by the user. A managing machine keeps the root under the name `check` prints,
-`atr-webui-root_<node>_<time>.pem`. Not checked yet: the import in Chrome on EL10, which is the operator's host
-run.
+`atr-webui-root_<node>_<time>.pem`. The Firefox steps are checked on EL10; the Chrome path is not.
 
 ### Addresses: socket drop-ins
 
@@ -252,8 +251,9 @@ ListenStream=[::1]:28626
 
 The listeners of one host share a port, and the sign-in page builds the address to sign in at from its own port.
 
-An address outside loopback is supported once the local hardening of stage A9b is in and the operator's run on
-a host with such an address has passed; until then it is the operator's test. It needs all of:
+An address outside loopback is supported once the service's local hardening (HSTS, Kestrel's limits, a request
+quota per API key) is in and a run on a host with such an address has passed; until then it is the operator's test.
+It needs all of:
 
 - `IPAddressAllow=` for the clients' networks in a drop-in of the socket unit, and the same in one of the service
   unit, with `FreeBind=yes` where the address comes up after the socket;
