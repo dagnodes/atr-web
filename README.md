@@ -366,4 +366,4 @@ as `Environment=` lines. The addresses the installed service answers on are the 
 The TLS protocol (1.3) and HTTP/1.1 are fixed in the code, and no setting loosens them. The collector's paths are
 fixed: `/usr/local/libexec/ai-tools/ai-tools-admin` and `/usr/local/bin/ai-tools`.
 
-Licensed under MIT; see [LICENSE](LICENSE).
+Licensed under MIT; see [LICENSE](LICENSE). [SECURITY.md](SECURITY.md) says how to report a vulnerability.
