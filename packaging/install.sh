@@ -559,24 +559,28 @@ while IFS= read -r name; do
 done < <(openssl x509 -in "${CERT_DIR}/${selected}" -noout -ext subjectAltName 2> /dev/null | tr ',' '\n' \
     | sed -n 's/^ *DNS://p')
 
+# The operator pastes the lines below into a shell of their own account, so each command that needs root carries
+# sudo, as README.md has it. journalctl is one of them: for an account outside the journal's groups it prints that
+# account's entries alone, which reads as "no warning" when the units logged one.
 printf '\nInstalled. Remaining steps:\n'
 if [[ "${label_port}" == no ]]; then
-    printf '  (tcp/%s was not labelled: semanage port -l | grep -w %s shows its type, and no line means\n' \
+    printf '  (tcp/%s was not labelled: sudo semanage port -l | grep -w %s shows its type, and no line means\n' \
         "${PORT}" "${PORT}"
     printf '   unreserved_port_t, which an ATR agent session may connect to)\n'
 fi
 # Before A7 the service started at boot on its own; the socket starts it now.
 if [[ -L /etc/systemd/system/multi-user.target.wants/atr-webui.service ]]; then
-    printf '  systemctl disable atr-webui.service\n'
+    printf '  sudo systemctl disable atr-webui.service\n'
 fi
-printf '  systemctl enable --now atr-webui.socket atr-webui-snapshot.timer\n'
+printf '  sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer\n'
 if systemctl is-active --quiet atr-webui.service; then
-    printf '  systemctl restart atr-webui.service      # loads this build, the keys and the certificates in %s\n' "${ETC}"
+    printf '  sudo systemctl restart atr-webui.service  # loads this build, the keys and the certificates in %s\n' \
+        "${ETC}"
 fi
 if [[ ! -e /var/lib/atr-webui/snapshots/current ]]; then
-    printf '  systemctl start atr-webui-snapshot.service  # the first snapshot\n'
+    printf '  sudo systemctl start atr-webui-snapshot.service  # the first snapshot\n'
 fi
-printf '\nThen check the host run, as root where a command reads the journal or the audit log:\n'
+printf '\nThen check the host run:\n'
 printf '  curl -s %shttps://atr.localhost:%s/up\n' "${cacert}" "${PORT}"
 # The key reaches curl as a header file on a file descriptor: a key in curl's arguments would be readable by other
 # accounts while curl runs.
@@ -586,7 +590,7 @@ printf '                                                 # as the operator, not 
 printf '  sudo %s check   # the pair, and an openssl s_client line that verifies the connection\n' \
     "${INSTALLED_CERT_SCRIPT}"
 printf '  systemd-analyze security atr-webui.service    # the exposure rating, about 0.5\n'
-printf '  journalctl -b -p warning -u atr-webui.socket -u atr-webui.service -u atr-webui-snapshot.service\n'
+printf '  sudo journalctl -b -p warning -u atr-webui.socket -u atr-webui.service -u atr-webui-snapshot.service\n'
 printf '                                                 # nothing at warning or above, no EPERM\n'
 # The audit log also holds "granted" records, which an auditallow rule writes for an access it permits.
-printf '  ausearch -m AVC -ts recent | grep denied       # no line that names dotnet or atr-webui\n'
+printf '  sudo ausearch -m AVC -ts recent | grep denied  # no line that names dotnet or atr-webui\n'

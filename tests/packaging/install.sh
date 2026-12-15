@@ -12,7 +12,8 @@
 # exchanged, a stopped publication is finished or undone, /etc/atr-webui opens to 0755 only after its entries are
 # private by their own modes, and a socket drop-in outlasts an install. The host steps (sysusers, tmpfiles,
 # semanage, restorecon, systemctl) are skipped under --root and are the operator's acceptance run, as is the key file
-# written through runuser. Changes nothing outside its scratch directory.
+# written through runuser. The commands install.sh prints after those steps are read from the script: each one that
+# needs root begins with sudo. Changes nothing outside its scratch directory.
 #
 #   tests/packaging/install.sh
 set -euo pipefail
@@ -551,6 +552,22 @@ check "an unknown argument is refused" fails bash "${INSTALL}" --root "${fresh}"
 if ((EUID != 0)); then
     check "a run without root and without --root is refused" fails bash "${INSTALL}" --publish "${publish}"
 fi
+
+# The commands install.sh prints after a host install, which the operator pastes into a shell of their own account.
+# No case here runs a host install to its end, so the lines are read from the script: a printed command begins two
+# spaces in, and a comment or the second line of a note further in. The first check lists what may begin a line, so
+# a command added later is classed here before the suite passes; the second covers a command inside a note.
+sed -n '/Installed\. Remaining steps/,$p' "${INSTALL}" | sed -n "s/^ *printf [\"']  \([^ ].*\)/\1/p" \
+    > "${scratch}/printed"
+needs_root='semanage|systemctl|journalctl|ausearch'
+check "install.sh prints the operator's next commands" \
+    grep -q '^sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer' "${scratch}/printed"
+check "a printed command begins with sudo, or runs as the operator" \
+    fails grep -Ev '^(sudo |curl -s |systemd-analyze security |\(tcp/)' "${scratch}/printed"
+check "no printed command that needs root lacks sudo" \
+    fails grep -Eq "(${needs_root}) " <(sed -E "s/sudo (${needs_root}|%s) //g" "${scratch}/printed")
+check "the journal and the audit log are read with sudo" \
+    test "$(grep -Ec '^sudo (journalctl|ausearch) ' "${scratch}/printed")" = 2
 
 if ((failures > 0)); then
     printf '%d check(s) failed\n' "${failures}" >&2
