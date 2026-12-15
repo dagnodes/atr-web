@@ -189,12 +189,14 @@ sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh generate --replace
 sudo systemctl start atr-webui.socket
 ```
 
-The order matters more in a browser. Every response carries `Strict-Transport-Security: max-age=31536000`, and a
-browser that has opened the page once without a certificate error keeps that policy for a year: from then on it
-shows no way past a certificate error for `atr.localhost`. A browser that meets the new leaf before it holds the new
+The order matters more in a browser. A response under `atr.localhost` carries
+`Strict-Transport-Security: max-age=31536000`, and a browser that has opened the page once without a certificate
+error keeps that policy for a year: from then on it shows no way past a certificate error for `atr.localhost`. A browser that meets the new leaf before it holds the new
 root cannot open the page until the root is imported, and an exception is no longer offered. The policy is the host
 name's on every port, so that browser also takes `http://atr.localhost:<any port>` to `https://`; a development
-server has the name `atr-dev.localhost` for that reason, and sends no such header.
+server has the name `atr-dev.localhost` for that reason, and sends no such header. The service gives the policy for
+the DNS names in `AllowedHosts` alone, and never for `localhost`, which is every local program's name: the refusal
+of a request under another name carries none.
 
 ### A kept root
 
@@ -364,11 +366,13 @@ Once ten key checks of the last minute have failed, no key is checked until the 
 (429 `TooManyRequests` with `Retry-After`); a browser that is signed in keeps working meanwhile. The service log
 names a key by its prefix, the second field of its line.
 
-Each key has a budget of 120 requests under `/api` a minute (`Quota:RequestsPerMinute`), which its browser sessions
-spend too: it holds 120 requests and one comes back every half second. A request past it is a 429 with the code
-`QuotaExceeded` and, in `Retry-After`, the seconds until the next one; a script waits that long, and the page says
-that the service is limiting the key and reads again on its next refresh, a minute later at most. A script that runs
-away slows the operator whose key it has, and no other. A request without a key or a session, a refused key and the
+Each key has a budget of requests under `/api` (`Quota:RequestsPerMinute`, 120), which its browser sessions spend
+too: it holds 120 requests and one comes back every half second. A key sustains 120 requests a minute, and one that
+paused sends its 120 at once beside what comes back meanwhile, so up to 239 in that one minute. A request past the
+budget is a 429 with the code `QuotaExceeded` and, in `Retry-After`, the seconds until the next one; a script waits
+that long, and the page says that the service is limiting the key and reads again on its next refresh, a minute
+later at most. A script that runs away slows the operator whose key it has, and no other, and the journal names
+the key once a minute while it goes on. A request without a key or a session, a refused key and the
 sign-out spend no budget. The budget counts requests: it does not keep connections or processor time free for
 another client.
 
@@ -395,7 +399,7 @@ as `Environment=` lines. The addresses the installed service answers on are the 
 | `Session:Host` | `atr.localhost` | the one DNS name, among `AllowedHosts`, under which a browser signs in and the session cookie is read |
 | `Session:IdleTimeoutDays` | `30` | a session without a request for this many days has ended; 1 to 3650, at most the absolute lifetime |
 | `Session:AbsoluteLifetimeDays` | `90` | a session ends this many days after its sign-in; 1 to 3650 |
-| `Quota:RequestsPerMinute` | `120` | the requests under `/api` one API key makes in a minute, its sessions included; 10 to 10000 |
+| `Quota:RequestsPerMinute` | `120` | the requests under `/api` that come back to one API key's budget in a minute, and the most the budget holds, its sessions included; 10 to 10000 |
 | `Serilog:MinimumLevel:Default` | `Information` | log level; the log goes to the journal as compact JSON |
 
 The TLS protocol (1.3) and HTTP/1.1 are fixed in the code, and no setting loosens them. So are the server's limits,

@@ -76,7 +76,7 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
 - An ATR exit code describes the host, not the request: a report whose collection found problems is a 200 with
   its verdict in `Result`. `EndpointTests`, `AccessTests` and `ErrorEnvelopeTests` assert the status codes.
 - A 429 names its cause in `ErrorCode`: `TooManyRequests` while refused keys have stopped the key checks,
-  `QuotaExceeded` when an accepted key has used its requests of the minute (`RequestQuotaTests`). A request under
+  `QuotaExceeded` when an accepted key's budget of requests holds none (`RequestQuotaTests`). A request under
   a name outside `AllowedHosts` is a 400 `InvalidHost` on every path (`HostCheckTests`).
 - JSON: camelCase, nulls omitted, `JsonNumberHandling.Strict`, enums as strings. A report identifier (`layout`,
   `post-upgrade`) comes from an explicit map, not from an enum naming policy.

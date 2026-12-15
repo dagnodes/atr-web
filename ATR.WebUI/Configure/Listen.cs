@@ -79,8 +79,8 @@ internal static class Listen
     /// <para>
     /// No proxy stands in front of the service, so the client's address and the scheme are the connection's. The
     /// framework reads them from <c>X-Forwarded-For</c> and <c>X-Forwarded-Proto</c> instead when
-    /// <c>ASPNETCORE_FORWARDEDHEADERS_ENABLED</c> is true, from any client on loopback, which every local process is:
-    /// a start with that setting is refused.
+    /// <c>ASPNETCORE_FORWARDEDHEADERS_ENABLED</c> is true, and with that switch from any client, since it drops its
+    /// own limit to loopback proxies: a start with that setting is refused.
     /// </para>
     /// </summary>
     public static WebApplicationBuilder AddListen(this WebApplicationBuilder builder)
@@ -103,7 +103,7 @@ internal static class Listen
             .Validate(_ => !preferHostingUrls,
                 "preferHostingUrls is not supported: it would replace the HTTPS listeners with the hosting URLs.")
             .Validate(_ => !forwardedHeaders,
-                "ASPNETCORE_FORWARDEDHEADERS_ENABLED=true is not supported: no proxy stands in front of the service, and a client's address and scheme would be read from headers any local process can send.")
+                "ASPNETCORE_FORWARDEDHEADERS_ENABLED=true is not supported: no proxy stands in front of the service, and a client's address and scheme would be read from headers any client can send.")
             .Validate(options => TryParse(options) is not null,
                 "Listen:Url must be https://<loopback address or localhost>:<port>, the port not 0 for localhost (https://127.0.0.1:0 takes any free port); a non-loopback address also needs Listen:AllowNonLoopback=true.")
             .ValidateOnStart();
