@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using ATR.WebUI.ServiceInterface.Errors;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -9,7 +11,8 @@ namespace ATR.WebUI.ServiceInterface.Access;
 /// included, which HTTP/1.0 permits: a page of another site that resolves its own name to this address does not reach
 /// the service under that name. The names are the ones the start compared with the certificate
 /// (<see cref="TlsHostPolicy"/>), taken one by one without a wildcard, so the comparison is of the whole name,
-/// without the port and without regard to letter case; an IPv6 address is written in brackets on both sides.
+/// without the port and without regard to letter case. A request's <c>Host</c> holds an IPv6 address in brackets;
+/// <c>AllowedHosts</c> may hold it with or without them, as the start check reads both.
 /// The refusal is a 400 <c>ErrorResponse</c> on every path, with <c>Cache-Control: no-store</c>. The framework's own
 /// host filter runs ahead of the application's pipeline and answers with a page of its own, so the host does not
 /// register it (<c>Configure/Hosts.cs</c>).
@@ -23,7 +26,7 @@ public sealed partial class HostCheck(TlsHostPolicy policy, TimeProvider time, I
 {
     public static readonly TimeSpan LogInterval = TimeSpan.FromMinutes(1);
 
-    private readonly HashSet<string> _allowed = new(policy.AllowedHosts, StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _allowed = new(policy.AllowedHosts.Select(Bracketed), StringComparer.OrdinalIgnoreCase);
     private readonly Lock _lock = new();
 
     // The monotonic time of the last line, and the refusals since it that wrote none.
@@ -31,12 +34,15 @@ public sealed partial class HostCheck(TlsHostPolicy policy, TimeProvider time, I
     private bool _logged;
     private long _unreported;
 
+    /// <summary>True when <paramref name="host"/> is a name the service answers under.</summary>
+    public bool Answers(HostString host) => host.HasValue && _allowed.Contains(host.Host);
+
     /// <summary>Returns true when the request may go on. Otherwise the refusal has been written.</summary>
     public async Task<bool> AllowAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
         var host = context.Request.Host;
-        if (host.HasValue && _allowed.Contains(host.Host))
+        if (Answers(host))
         {
             return true;
         }
@@ -52,6 +58,12 @@ public sealed partial class HostCheck(TlsHostPolicy policy, TimeProvider time, I
         await EnvelopeErrorResult.InvalidHost().ExecuteAsync(context).ConfigureAwait(false);
         return false;
     }
+
+    private static string Bracketed(string host) =>
+        !host.StartsWith('[') && IPAddress.TryParse(host, out var address)
+        && address.AddressFamily == AddressFamily.InterNetworkV6
+            ? $"[{host}]"
+            : host;
 
     /// <summary>True when this refusal writes the line, with the number of refusals since the last line that wrote
     /// none.</summary>

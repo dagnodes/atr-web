@@ -284,8 +284,8 @@ public sealed class TlsTests
                 .And.Not.Contain("errorCode"));
             Assert.That(otherName, Does.StartWith("HTTP/1.1 400 "));
             Assert.That(otherName, Does.Contain("Content-Type: application/json").And.Contain("\"errorCode\":\"InvalidHost\"")
-                .And.Contain("Content-Security-Policy: ").And.Contain("Strict-Transport-Security: max-age=31536000")
-                .And.Contain("Cache-Control: no-store"));
+                .And.Contain("Content-Security-Policy: ").And.Contain("Cache-Control: no-store")
+                .And.Not.Contain("Strict-Transport-Security"));
         }
     }
 
@@ -438,7 +438,9 @@ public sealed class TlsTests
     }
 
     /// <summary>No proxy stands in front of the service: the client's address, the scheme and the name are the
-    /// connection's and the request's own, whatever forwarding headers a client sends.</summary>
+    /// connection's and the request's own, whatever forwarding headers a client sends. This pins the service as it
+    /// ships, where nothing reads those headers; that the one switch which would read them stops the start is
+    /// <c>ListenTests</c>'.</summary>
     [Test]
     public async Task ForwardingHeadersChangeNeitherTheAddressNorTheScheme()
     {

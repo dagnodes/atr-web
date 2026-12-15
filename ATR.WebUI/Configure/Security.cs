@@ -1,3 +1,5 @@
+using ATR.WebUI.ServiceInterface.Access;
+
 namespace ATR.WebUI.Configure;
 
 internal static class Security
@@ -25,11 +27,13 @@ internal static class Security
     /// which the exception handler's clearing of the response headers does not remove, so an error response carries
     /// them as a success does. <c>Program</c> registers this middleware first.
     /// <para>
-    /// Outside Development every response also carries <c>Strict-Transport-Security</c>. Every listener speaks HTTPS
-    /// alone, so the header tells a browser nothing new about this port; what it adds is that the browser, once it
-    /// has stored the policy from a connection without a certificate error, offers no way past such an error
-    /// afterwards, and takes <c>http://</c> for this host name to <c>https://</c> on every port. Development is left
-    /// out because its certificate can be one drawn at start.
+    /// Outside Development a response under a name the service answers also carries
+    /// <c>Strict-Transport-Security</c>. Every listener speaks HTTPS alone, so the header tells a browser nothing new
+    /// about this port; what it adds is that the browser, once it has stored the policy from a connection without
+    /// a certificate error, offers no way past such an error afterwards, and takes <c>http://</c> for that host name
+    /// to <c>https://</c> on every port. So the policy is given for the service's own names alone
+    /// (<see cref="TakesTransportPolicy"/>), and Development is left out because its certificate can be one drawn at
+    /// start. An answer Kestrel writes itself, to a request it cannot read, carries none of these headers.
     /// </para>
     /// </summary>
     public static WebApplication UseSecurityHeaders(this WebApplication app)
@@ -47,7 +51,7 @@ internal static class Security
                 headers["Cross-Origin-Opener-Policy"] = "same-origin";
                 headers["Cross-Origin-Resource-Policy"] = "same-origin";
                 headers["Permissions-Policy"] = PermissionsPolicy;
-                if (!development)
+                if (!development && TakesTransportPolicy(context))
                 {
                     headers.StrictTransportSecurity = StrictTransportSecurity;
                 }
@@ -62,5 +66,20 @@ internal static class Security
             return next(context);
         });
         return app;
+    }
+
+    /// <summary>
+    /// True when the request's <c>Host</c> is a DNS name of <c>AllowedHosts</c> other than <c>localhost</c>. The
+    /// refusal of a request under another name gives that name no policy: a certificate can hold a name the service
+    /// does not answer under. <c>localhost</c> is every local program's name, and a policy for it would take each of
+    /// their <c>http://localhost</c> ports to HTTPS in that browser for a year. A browser keeps no policy for an
+    /// address.
+    /// </summary>
+    private static bool TakesTransportPolicy(HttpContext context)
+    {
+        var host = context.Request.Host;
+        return context.RequestServices.GetRequiredService<HostCheck>().Answers(host)
+               && Uri.CheckHostName(host.Host) == UriHostNameType.Dns
+               && !string.Equals(host.Host, "localhost", StringComparison.OrdinalIgnoreCase);
     }
 }

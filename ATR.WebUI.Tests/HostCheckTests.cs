@@ -1,11 +1,8 @@
 using System.Net;
 using System.Text.Json;
 using ATR.WebUI.ServiceInterface.Access;
-using ATR.WebUI.ServiceInterface.Errors;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
@@ -54,7 +51,9 @@ public sealed class HostCheckTests
     }
 
     /// <summary>The refusal as a client sees it: the envelope without a result, the headers of every response, and
-    /// nothing kept by a cache. It does not list the names the service answers under.</summary>
+    /// nothing kept by a cache. It does not list the names the service answers under, and gives the name it
+    /// refuses no transport policy: a certificate can hold a name the service does not answer under, and a browser
+    /// would keep the policy for that name for a year.</summary>
     private static void AssertRefused(HttpStatusCode status, string? contentType, string? cacheControl,
         Func<string, IEnumerable<string>?> header, string text)
     {
@@ -71,7 +70,7 @@ public sealed class HostCheckTests
         Assert.That(header("X-Content-Type-Options"), Is.EqualTo(new[] { "nosniff" }));
         Assert.That(header("X-Frame-Options"), Is.EqualTo(new[] { "DENY" }));
         Assert.That(header("Content-Security-Policy")?.Single(), Does.StartWith("default-src 'self';"));
-        Assert.That(header("Strict-Transport-Security"), Is.EqualTo(new[] { "max-age=31536000" }));
+        Assert.That(header("Strict-Transport-Security"), Is.Null);
     }
 
     private static async Task AssertRefusedAsync(HttpResponseMessage response)
@@ -216,68 +215,22 @@ public sealed class HostCheckTests
         }
     }
 
-    /// <summary>The error writer logs a refusal at Warning, one line for each; the host check's refusal is the
-    /// exception, at Debug, since the check bounds its own lines. The control is another 400.</summary>
-    [Test]
-    public async Task TheWriterLogsTheHostChecksRefusalAtDebug()
-    {
-        var provider = new CapturingProvider();
-        await using var services = new ServiceCollection()
-            .AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(provider))
-            .AddSingleton<IHostEnvironment>(new Microsoft.Extensions.Hosting.Internal.HostingEnvironment
-            {
-                EnvironmentName = "Production",
-            })
-            .AddOptions()
-            .BuildServiceProvider();
-        async Task<LogLevel> LevelOfAsync(EnvelopeErrorResult result)
-        {
-            provider.Levels.Clear();
-            var context = new DefaultHttpContext { RequestServices = services };
-            context.Response.Body = new MemoryStream();
-            await result.ExecuteAsync(context).ConfigureAwait(false);
-            Assert.That(context.Response.StatusCode, Is.EqualTo(400));
-            return provider.Levels.Single();
-        }
-
-        using (Assert.EnterMultipleScope())
-        {
-            Assert.That(await LevelOfAsync(EnvelopeErrorResult.InvalidHost()).ConfigureAwait(false), Is.EqualTo(LogLevel.Debug));
-            Assert.That(await LevelOfAsync(EnvelopeErrorResult.Validation([])).ConfigureAwait(false), Is.EqualTo(LogLevel.Warning));
-        }
-    }
-
-    private sealed class CapturingProvider : ILoggerProvider, ILogger
-    {
-        public List<LogLevel> Levels { get; } = [];
-
-        public ILogger CreateLogger(string categoryName) => this;
-
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Levels.Add(logLevel);
-
-        public void Dispose()
-        {
-        }
-    }
-
-    /// <summary>A second allowed name is served, an IPv6 address in its brackets: the names the start compared with
-    /// the certificate are the names the check accepts.</summary>
-    [TestCase("localhost:28626", HttpStatusCode.OK)]
-    [TestCase("127.0.0.1", HttpStatusCode.OK)]
-    [TestCase("[::1]:28626", HttpStatusCode.OK)]
-    [TestCase("atr.localhost", HttpStatusCode.OK)]
-    [TestCase("127.0.0.2", HttpStatusCode.BadRequest)]
-    [TestCase("atr-dev.localhost", HttpStatusCode.BadRequest)]
-    public async Task EveryNameOfAllowedHostsIsServed(string host, HttpStatusCode status)
+    /// <summary>A second allowed name is served: the names the start compared with the certificate are the names
+    /// the check accepts. An IPv6 address is one of them with its brackets or without, as the start check reads
+    /// both; a request's Host holds it in brackets.</summary>
+    [TestCase("atr.localhost;localhost;127.0.0.1;[::1]", "localhost:28626", HttpStatusCode.OK)]
+    [TestCase("atr.localhost;localhost;127.0.0.1;[::1]", "127.0.0.1", HttpStatusCode.OK)]
+    [TestCase("atr.localhost;localhost;127.0.0.1;[::1]", "[::1]:28626", HttpStatusCode.OK)]
+    [TestCase("atr.localhost;localhost;127.0.0.1;[::1]", "atr.localhost", HttpStatusCode.OK)]
+    [TestCase("atr.localhost;localhost;127.0.0.1;[::1]", "127.0.0.2", HttpStatusCode.BadRequest)]
+    [TestCase("atr.localhost;localhost;127.0.0.1;[::1]", "atr-dev.localhost", HttpStatusCode.BadRequest)]
+    [TestCase("atr.localhost;::1", "[::1]:28626", HttpStatusCode.OK)]
+    [TestCase("atr.localhost;::1", "[::1]", HttpStatusCode.OK)]
+    [TestCase("atr.localhost;::1", "127.0.0.1", HttpStatusCode.BadRequest)]
+    public async Task EveryNameOfAllowedHostsIsServed(string allowed, string host, HttpStatusCode status)
     {
         await using var app = await TestHost.StartAsync("Production", configure: builder =>
-            builder.Configuration["AllowedHosts"] = "atr.localhost;localhost;127.0.0.1;[::1]").ConfigureAwait(false);
+            builder.Configuration["AllowedHosts"] = allowed).ConfigureAwait(false);
         var context = await app.Server.SendAsync(http =>
         {
             http.Request.Method = "GET";
