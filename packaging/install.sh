@@ -544,53 +544,59 @@ for unit in "${UNITS[@]}"; do
 done
 systemctl daemon-reload
 
-# The selected pair: its root, where it has one, is what curl and the browsers below trust. A DNS name of the
-# certificate that does not resolve here is a hint, not a failure: the test that counts is the HTTPS request from the
-# client that uses the name, and /etc/hosts is the operator's.
-selected="$(cert state 2> /dev/null | head -n 1)"
-selected="${selected#pair }"
-cacert=""
-if [[ -f "${CERT_DIR}/${selected%.cert}-ca.pem" ]]; then
-    cacert="--cacert ${CERT_DIR}/${selected%.cert}-ca.pem "
-fi
-while IFS= read -r name; do
-    getent hosts "${name}" > /dev/null || printf 'install.sh: %s, a name of %s, does not resolve on this host\n' \
-        "${name}" "${selected}"
-done < <(openssl x509 -in "${CERT_DIR}/${selected}" -noout -ext subjectAltName 2> /dev/null | tr ',' '\n' \
-    | sed -n 's/^ *DNS://p')
+# remaining_steps: what a host install prints last, the commands that remain and the ones that check the run. It
+# does not change a file or start a unit. It is a function so that tests/packaging/install.sh, where no case runs
+# a host install to its end, calls it against a scratch certificate directory.
+remaining_steps() {
+    # The selected pair: its root, where it has one, is what curl and the browsers below trust. A DNS name of the
+    # certificate that does not resolve here is a hint, not a failure: the test that counts is the HTTPS request
+    # from the client that uses the name, and /etc/hosts is the operator's.
+    local selected cacert="" name
+    selected="$(cert state 2> /dev/null | head -n 1)"
+    selected="${selected#pair }"
+    if [[ -f "${CERT_DIR}/${selected%.cert}-ca.pem" ]]; then
+        cacert="--cacert ${CERT_DIR}/${selected%.cert}-ca.pem "
+    fi
+    while IFS= read -r name; do
+        getent hosts "${name}" > /dev/null || printf 'install.sh: %s, a name of %s, does not resolve on this host\n' \
+            "${name}" "${selected}"
+    done < <(openssl x509 -in "${CERT_DIR}/${selected}" -noout -ext subjectAltName 2> /dev/null | tr ',' '\n' \
+        | sed -n 's/^ *DNS://p')
 
-# The operator pastes the lines below into a shell of their own account, so each command that needs root carries
-# sudo, as README.md has it. journalctl is one of them: for an account outside the journal's groups it prints that
-# account's entries alone, which reads as "no warning" when the units logged one.
-printf '\nInstalled. Remaining steps:\n'
-if [[ "${label_port}" == no ]]; then
-    printf '  (tcp/%s was not labelled: sudo semanage port -l | grep -w %s shows its type, and no line means\n' \
-        "${PORT}" "${PORT}"
-    printf '   unreserved_port_t, which an ATR agent session may connect to)\n'
-fi
-# Before A7 the service started at boot on its own; the socket starts it now.
-if [[ -L /etc/systemd/system/multi-user.target.wants/atr-webui.service ]]; then
-    printf '  sudo systemctl disable atr-webui.service\n'
-fi
-printf '  sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer\n'
-if systemctl is-active --quiet atr-webui.service; then
-    printf '  sudo systemctl restart atr-webui.service  # loads this build, the keys and the certificates in %s\n' \
-        "${ETC}"
-fi
-if [[ ! -e /var/lib/atr-webui/snapshots/current ]]; then
-    printf '  sudo systemctl start atr-webui-snapshot.service  # the first snapshot\n'
-fi
-printf '\nThen check the host run:\n'
-printf '  curl -s %shttps://atr.localhost:%s/up\n' "${cacert}" "${PORT}"
-# The key reaches curl as a header file on a file descriptor: a key in curl's arguments would be readable by other
-# accounts while curl runs.
-printf "  curl -s %s-H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) https://atr.localhost:%s/api/overview\n" \
-    "${cacert}" "${PORT}"
-printf '                                                 # as the operator, not root: the reports, and 401 without the header\n'
-printf '  sudo %s check   # the pair, and an openssl s_client line that verifies the connection\n' \
-    "${INSTALLED_CERT_SCRIPT}"
-printf '  systemd-analyze security atr-webui.service    # the exposure rating, about 0.5\n'
-printf '  sudo journalctl -b -p warning -u atr-webui.socket -u atr-webui.service -u atr-webui-snapshot.service\n'
-printf '                                                 # nothing at warning or above, no EPERM\n'
-# The audit log also holds "granted" records, which an auditallow rule writes for an access it permits.
-printf '  sudo ausearch -m AVC -ts recent | grep denied  # no line that names dotnet or atr-webui\n'
+    # The operator pastes the lines below into a shell of their own account, so each command that needs root carries
+    # sudo, as README.md has it. journalctl is one of them: for an account outside the journal's groups it prints that
+    # account's entries alone, which reads as "no warning" when the units logged one.
+    printf '\nInstalled. Remaining steps:\n'
+    if [[ "${label_port}" == no ]]; then
+        printf '  (tcp/%s was not labelled: sudo semanage port -l | grep -w %s shows its type, and no line means\n' \
+            "${PORT}" "${PORT}"
+        printf '   unreserved_port_t, which an ATR agent session may connect to)\n'
+    fi
+    # Before A7 the service started at boot on its own; the socket starts it now.
+    if [[ -L /etc/systemd/system/multi-user.target.wants/atr-webui.service ]]; then
+        printf '  sudo systemctl disable atr-webui.service\n'
+    fi
+    printf '  sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer\n'
+    if systemctl is-active --quiet atr-webui.service; then
+        printf '  sudo systemctl restart atr-webui.service  # loads this build, the keys and the certificates in %s\n' \
+            "${ETC}"
+    fi
+    if [[ ! -e /var/lib/atr-webui/snapshots/current ]]; then
+        printf '  sudo systemctl start atr-webui-snapshot.service  # the first snapshot\n'
+    fi
+    printf '\nThen check the host run:\n'
+    printf '  curl -s %shttps://atr.localhost:%s/up\n' "${cacert}" "${PORT}"
+    # The key reaches curl as a header file on a file descriptor: a key in curl's arguments would be readable by other
+    # accounts while curl runs.
+    printf "  curl -s %s-H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) https://atr.localhost:%s/api/overview\n" \
+        "${cacert}" "${PORT}"
+    printf '                                                 # as the operator, not root: the reports, and 401 without the header\n'
+    printf '  sudo %s check   # the pair, and an openssl s_client line that verifies the connection\n' \
+        "${INSTALLED_CERT_SCRIPT}"
+    printf '  systemd-analyze security atr-webui.service    # the exposure rating, about 0.5\n'
+    printf '  sudo journalctl -b -p warning -u atr-webui.socket -u atr-webui.service -u atr-webui-snapshot.service\n'
+    printf '                                                 # nothing at warning or above, no EPERM\n'
+    # The audit log also holds "granted" records, which an auditallow rule writes for an access it permits.
+    printf '  sudo ausearch -m AVC -ts recent | grep denied  # no line that names dotnet or atr-webui\n'
+}
+remaining_steps

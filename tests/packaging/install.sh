@@ -12,8 +12,9 @@
 # exchanged, a stopped publication is finished or undone, /etc/atr-webui opens to 0755 only after its entries are
 # private by their own modes, and a socket drop-in outlasts an install. The host steps (sysusers, tmpfiles,
 # semanage, restorecon, systemctl) are skipped under --root and are the operator's acceptance run, as is the key file
-# written through runuser. The commands install.sh prints after those steps are read from the script: each one that
-# needs root begins with sudo. Changes nothing outside its scratch directory.
+# written through runuser. What install.sh prints after those steps is checked twice: remaining_steps is called with
+# the host's answers stubbed, and every printed command is read from the script, where each one that needs root
+# begins with sudo. Changes nothing outside its scratch directory.
 #
 #   tests/packaging/install.sh
 set -euo pipefail
@@ -553,10 +554,51 @@ if ((EUID != 0)); then
     check "a run without root and without --root is refused" fails bash "${INSTALL}" --publish "${publish}"
 fi
 
-# The commands install.sh prints after a host install, which the operator pastes into a shell of their own account.
-# No case here runs a host install to its end, so the lines are read from the script: a printed command begins two
-# spaces in, and a comment or the second line of a note further in. The first check lists what may begin a line, so
-# a command added later is classed here before the suite passes; the second covers a command inside a note.
+# What a host install prints last. No case here runs a host install to its end, so remaining_steps is taken from the
+# script and called with the host's answers stubbed: which pair the certificate script selects, whether a name
+# resolves, whether the service is active. The certificate directory is a scratch one with the generated set.
+# closing <certificate directory> <selected .cert> <resolves: yes|no> <active: yes|no> <label_port>
+closing() {
+    # The variables and the three stubs are read by the function the eval defines, which ShellCheck does not see.
+    # shellcheck disable=SC2034,SC2317
+    (
+        eval "$(sed -n '/^remaining_steps() {$/,/^}$/p' "${INSTALL}")"
+        PORT=28626 ETC=/etc/atr-webui CERT_DIR="$1" label_port="$5" \
+            INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-webui/atr-webui-certificate.sh
+        # remaining_steps has a local of its own named selected, so the stubs' answers carry another name.
+        host_selects="$2" host_resolves="$3" host_active="$4"
+        cert() { printf 'pair %s\n' "${host_selects}"; }
+        getent() { [[ "${host_resolves}" == yes ]]; }
+        systemctl() { [[ "${host_active}" == yes ]]; }
+        remaining_steps
+    ) > "${scratch}/closing" 2>&1
+}
+check "the closing lines print" closing "${certs}" "${GEN}.cert" yes yes yes
+check "curl is given the selected pair's root" test "$(grep -c -- \
+    "^  curl -s --cacert ${certs}/${GEN}-ca.pem " "${scratch}/closing")" = 2
+check "a name that resolves draws no hint" fails grep -q 'does not resolve' "${scratch}/closing"
+check "an active service is restarted, with sudo" \
+    grep -q '^  sudo systemctl restart atr-webui.service ' "${scratch}/closing"
+check "a labelled port draws no note" fails grep -q 'was not labelled' "${scratch}/closing"
+check "every command line begins with sudo, or runs as the operator" \
+    fails grep -Ev '^  (sudo |curl -s |systemd-analyze security )' <(grep '^  [^ ]' "${scratch}/closing")
+check "the closing lines print for a host that answers otherwise" closing "${certs}" "${GEN}.cert" no no no
+check "a name that does not resolve is named with its pair" \
+    grep -qx "install.sh: atr.localhost, a name of ${GEN}.cert, does not resolve on this host" "${scratch}/closing"
+check "a service that is not active is not restarted" fails grep -q 'systemctl restart' "${scratch}/closing"
+check "an unlabelled port is noted, its command with sudo" \
+    grep -q '^  (tcp/28626 was not labelled: sudo semanage port -l | grep -w 28626 ' "${scratch}/closing"
+# An operator's pair without a -ca.pem: curl then verifies under the system store, so no --cacert is printed.
+mkdir "${scratch}/rootless"
+cp -- "${certs}/${GEN}.cert" "${scratch}/rootless/50-site.cert"
+check "the closing lines print for a pair without a root" closing "${scratch}/rootless" 50-site.cert yes no yes
+check "curl is given no root the pair lacks" fails grep -q -- '--cacert' "${scratch}/closing"
+check "and still both curl lines" test "$(grep -c '^  curl -s ' "${scratch}/closing")" = 2
+
+# The lines that depend on the host's own paths (a unit enabled before A7, a first snapshot) do not print above, so
+# every printed command is also read from the script: a command begins two spaces in, and a comment or the second
+# line of a note further in. The first check lists what may begin a line, so a command added later is classed here
+# before the suite passes; the second covers a command inside a note.
 sed -n '/Installed\. Remaining steps/,$p' "${INSTALL}" | sed -n "s/^ *printf [\"']  \([^ ].*\)/\1/p" \
     > "${scratch}/printed"
 needs_root='semanage|systemctl|journalctl|ausearch'
