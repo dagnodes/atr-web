@@ -25,7 +25,7 @@ namespace ATR.WebUI.ServiceInterface.Access;
 /// A request that passes with a key or a session takes one request from that key's budget
 /// (<see cref="RequestQuota"/>), an unknown route included, and is a 429 <c>QuotaExceeded</c> when the budget holds
 /// none; that answer does not renew a session. A request without a credential, a refused key and the sign-out spend
-/// no budget.
+/// no budget. A key past its budget writes one log line a minute, not one for each refused request.
 /// A refusal is written as the endpoint's envelope. Log lines name a key by its prefix and never hold a key or
 /// a cookie.
 /// </summary>
@@ -150,15 +150,16 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     }
 
     /// <summary>Takes one request from the budget of <paramref name="key"/>. Returns null, or the 429 to write when
-    /// the budget holds none; a budget that ran out is logged once, not once for each refused request.</summary>
+    /// the budget holds none; a key past its budget is logged once a minute, not once for each refused
+    /// request.</summary>
     private EnvelopeErrorResult? Charge(ApiKeyEntry key)
     {
-        if (quota.TryTake(key.Id, out var wait, out var firstRefusal))
+        if (quota.TryTake(key.Id, out var wait, out var report))
         {
             return null;
         }
 
-        if (firstRefusal)
+        if (report)
         {
             Log.QuotaReached(logger, key.Name, key.Prefix, quota.Limit);
         }
@@ -263,8 +264,9 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
             Message = "API keys are not checked: {Limit} keys were refused within a minute")]
         public static partial void KeyNotChecked(ILogger logger, int limit);
 
-        [LoggerMessage(Level = LogLevel.Warning, Message = "API key {Name}, prefix {Prefix}, has used its {Limit} "
-            + "requests a minute; its requests are refused until its budget holds one")]
+        [LoggerMessage(Level = LogLevel.Warning, Message = "API key {Name}, prefix {Prefix}, is past its budget of "
+            + "{Limit} requests a minute; a request is refused until one is back, and this line is written once a "
+            + "minute while that goes on")]
         public static partial void QuotaReached(ILogger logger, string name, string prefix, int limit);
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Session refused: {Reason}; key prefix {Prefix}")]

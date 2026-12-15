@@ -79,14 +79,16 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
 
     /// <summary>429 <c>QuotaExceeded</c> with <c>Retry-After</c> in whole seconds, rounded up: the API key is
     /// accepted and its budget of requests holds none until then. The code tells a client this answer from
-    /// <see cref="TooManyRequests"/>, which is about refused keys.</summary>
+    /// <see cref="TooManyRequests"/>, which is about refused keys. The writer's line for it is at Debug: a script
+    /// that runs past its budget would otherwise write a warning for each request, and the gate writes one
+    /// a minute for the key.</summary>
     public static EnvelopeErrorResult QuotaExceeded(TimeSpan retryAfter) => new(
         StatusCodes.Status429TooManyRequests,
         new ResponseStatus
         {
             ErrorCode = "QuotaExceeded",
-            Message = "This API key has used its requests of the minute; the time in Retry-After is until its next one.",
-        }, RetryAfter(retryAfter));
+            Message = "This API key's budget of requests holds none; the time in Retry-After is until its next one.",
+        }, RetryAfter(retryAfter), LogLevel.Debug);
 
     private static (string Name, string Value) RetryAfter(TimeSpan wait) =>
         ("Retry-After", Math.Max(1, (long)Math.Ceiling(wait.TotalSeconds))

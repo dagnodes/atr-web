@@ -100,30 +100,76 @@ public sealed class RequestQuotaTests
         }
     }
 
-    /// <summary>The caller logs a budget that ran out when it is told so: once, and again only after a request of
-    /// that key was accepted in between.</summary>
+    /// <summary>The caller logs a key past its budget when it is told to: for one refusal in a minute, however
+    /// refusals and the requests that come back alternate. A key that overruns steadily has a request accepted
+    /// every interval; a report for each of those would be a line for each.</summary>
     [Test]
-    public void TheFirstRefusalOfARunIsMarked()
+    public void ARefusedKeyIsReportedOnceAMinute()
     {
         var time = new FakeTimeProvider(Start);
         var quota = Quota(time, 10);
         Taken(quota, 10);
-        var marks = new List<bool>();
-        for (var request = 0; request < 3; request++)
+        var reports = new List<bool>();
+        void Refuse()
         {
-            quota.TryTake("a", out _, out var first);
-            marks.Add(first);
+            Assert.That(quota.TryTake("a", out _, out var report), Is.False);
+            reports.Add(report);
         }
 
+        Refuse();
+        Refuse();
+        // A request comes back, is taken, and the key is refused again: still the same minute.
         time.Advance(TimeSpan.FromSeconds(6));
-        var accepted = Takes(quota);
-        quota.TryTake("a", out _, out var again);
+        Assert.That(Takes(quota), Is.True);
+        Refuse();
+        time.Advance(TimeSpan.FromSeconds(54) - TimeSpan.FromTicks(1));
+        Taken(quota, 20);
+        Refuse();
+        time.Advance(TimeSpan.FromTicks(1));
+        Assert.That(Takes(quota), Is.True, "the request that came back at the minute");
+        Refuse();
+        Refuse();
+        Assert.That(Taken(quota, 10, "b"), Is.EqualTo(10));
+        Assert.That(quota.TryTake("b", out _, out var other), Is.False);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(marks, Is.EqualTo(new[] { true, false, false }));
-            Assert.That(accepted, Is.True);
-            Assert.That(again, Is.True);
+            Assert.That(reports, Is.EqualTo(new[] { true, false, false, false, true, false }));
+            Assert.That(other, Is.True, "each key has its own minute");
         }
+    }
+
+    /// <summary>The budget counts on the monotonic clock: a host whose time is set forward gains no request, and
+    /// one whose time is set back waits no longer.</summary>
+    [Test]
+    public void SettingTheHostsTimeNeitherFillsABudgetNorHoldsIt()
+    {
+        var clock = new SteppedClock();
+        var quota = new RequestQuota(Options.Create(new RequestQuotaOptions()), clock);
+        Taken(quota, 120);
+        clock.Wall = clock.Wall.AddDays(1);
+        var afterTheStepForward = Takes(quota);
+        clock.Wall = clock.Wall.AddDays(-30);
+        clock.Timestamp += TimeSpan.FromMilliseconds(500).Ticks;
+        var afterHalfASecond = Taken(quota, 2);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(afterTheStepForward, Is.False);
+            Assert.That(afterHalfASecond, Is.EqualTo(1));
+        }
+    }
+
+    /// <summary>A clock whose wall time and monotonic time a test moves apart.</summary>
+    private sealed class SteppedClock : TimeProvider
+    {
+        public DateTimeOffset Wall { get; set; } = Start;
+
+        public long Timestamp { get; set; }
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override DateTimeOffset GetUtcNow() => Wall;
+
+        public override long GetTimestamp() => Timestamp;
     }
 
     /// <summary>Requests that arrive together stay within the limit between them.</summary>
@@ -447,25 +493,35 @@ public sealed class RequestQuotaAccessTests
         }
     }
 
-    /// <summary>A key that runs past its budget writes one line, by name and prefix, and one more after its
-    /// requests were answered again in between; not one for each refused request.</summary>
+    /// <summary>A key past its budget writes one line a minute, by name and prefix: not one for each refused
+    /// request, and not one for each request that came back and was taken in between, which a steady overrun
+    /// does every interval.</summary>
     [Test]
-    public async Task ASpentBudgetIsLoggedOnceEachTimeItRunsOut()
+    public async Task AKeyPastItsBudgetIsLoggedOnceAMinute()
     {
         await SpendAsync(Limit + 20, TestCredentials.ApiKey).ConfigureAwait(false);
-        var first = Lines().Count;
-        _time.Advance(TimeSpan.FromSeconds(6));
-        await SpendAsync(20, TestCredentials.ApiKey).ConfigureAwait(false);
+        var afterTheBurst = Lines().Count;
+        // A steady overrun: three requests a second, of which one every six seconds is answered.
+        for (var second = 1; second < 60; second++)
+        {
+            _time.Advance(TimeSpan.FromSeconds(1));
+            await SpendAsync(3, TestCredentials.ApiKey).ConfigureAwait(false);
+        }
+
+        var insideTheMinute = Lines().Count;
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await SpendAsync(3, TestCredentials.ApiKey).ConfigureAwait(false);
         var lines = Lines();
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(first, Is.EqualTo(1));
+            Assert.That(afterTheBurst, Is.EqualTo(1));
+            Assert.That(insideTheMinute, Is.EqualTo(1));
             Assert.That(lines, Has.Count.EqualTo(2));
             Assert.That(lines[0], Does.Contain("API key tests, prefix " + TestCredentials.PrefixOf(TestCredentials.ApiKey)));
             Assert.That(_log.Lines.Select(line => line.Text), Has.None.Contains(TestCredentials.ApiKey[13..]));
         }
 
         List<string> Lines() => [.. _log.Lines.Select(line => line.Text)
-            .Where(text => text.Contains("has used its 10 requests a minute", StringComparison.Ordinal))];
+            .Where(text => text.Contains("is past its budget of 10 requests a minute", StringComparison.Ordinal))];
     }
 }
