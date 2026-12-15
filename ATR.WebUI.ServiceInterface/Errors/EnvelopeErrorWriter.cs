@@ -15,13 +15,15 @@ namespace ATR.WebUI.ServiceInterface.Errors;
 /// <summary>
 /// The one writer of an error response. It instantiates the envelope the endpoint declared through
 /// <see cref="EndpointConventions.ProducesEnvelope{TEnvelope}"/>, or <see cref="ErrorResponse"/> for a request that
-/// matched no endpoint, sets <c>Meta.traceId</c>, logs at Warning for 4xx and Error for 5xx, and writes JSON. The
+/// matched no endpoint, sets <c>Meta.traceId</c>, logs at Warning for 4xx and Error for 5xx unless the caller
+/// names another level, and writes JSON. The
 /// security-header middleware in <c>ATR.WebUI</c> sets <c>Cache-Control: no-store</c> on it, as on every <c>/api</c>
 /// response.
 /// </summary>
 public static partial class EnvelopeErrorWriter
 {
-    public static async Task WriteAsync(HttpContext context, int statusCode, ResponseStatus status, Exception? exception)
+    public static async Task WriteAsync(HttpContext context, int statusCode, ResponseStatus status, Exception? exception,
+        LogLevel? logLevel = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(status);
@@ -43,7 +45,8 @@ public static partial class EnvelopeErrorWriter
         envelope.ResponseStatus = status;
 
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(EnvelopeErrorWriter));
-        var level = statusCode >= StatusCodes.Status500InternalServerError ? LogLevel.Error : LogLevel.Warning;
+        var level = logLevel
+            ?? (statusCode >= StatusCodes.Status500InternalServerError ? LogLevel.Error : LogLevel.Warning);
         Log.ErrorResponse(logger, level, exception, context.Request.Method, context.Request.Path, statusCode,
             status.ErrorCode, traceId);
 

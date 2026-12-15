@@ -1,7 +1,13 @@
 using System.Net;
 using System.Text.Json;
+using ATR.WebUI.ServiceInterface.Access;
+using ATR.WebUI.ServiceInterface.Errors;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 
 namespace ATR.WebUI.Tests;
 
@@ -166,6 +172,98 @@ public sealed class HostCheckTests
     {
         var filters = _host.Server.Services.GetServices<IStartupFilter>().Select(filter => filter.GetType().Name).ToList();
         Assert.That(filters, Has.None.Contains("HostFiltering"), string.Join(", ", filters));
+    }
+
+    /// <summary>A refusal needs no credential, and no quota counts it: a client that sends requests under another
+    /// name as fast as it can writes one line, and one more for each minute it goes on, which carries the number
+    /// refused in between.</summary>
+    [Test]
+    public async Task ABurstOfRefusalsWritesOneLineAMinute()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 15, 10, 0, 0, TimeSpan.Zero));
+        var logger = new CapturingLogger<HostCheck>();
+        await using var app = await TestHost.StartAsync("Production", configure: builder =>
+        {
+            builder.Services.AddSingleton<TimeProvider>(time);
+            builder.Services.AddSingleton<ILogger<HostCheck>>(logger);
+        }).ConfigureAwait(false);
+        async Task RefuseAsync(int requests)
+        {
+            for (var request = 0; request < requests; request++)
+            {
+                using var message = new HttpRequestMessage(HttpMethod.Get, new Uri("/up", UriKind.Relative));
+                message.Headers.Host = "attacker.example";
+                using var response = await app.Anonymous.SendAsync(message).ConfigureAwait(false);
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            }
+        }
+
+        await RefuseAsync(300).ConfigureAwait(false);
+        var afterTheBurst = logger.Lines.Count;
+        time.Advance(HostCheck.LogInterval - TimeSpan.FromSeconds(1));
+        await RefuseAsync(1).ConfigureAwait(false);
+        var insideTheMinute = logger.Lines.Count;
+        time.Advance(TimeSpan.FromSeconds(1));
+        await RefuseAsync(2).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(afterTheBurst, Is.EqualTo(1));
+            Assert.That(insideTheMinute, Is.EqualTo(1));
+            Assert.That(logger.Lines, Has.Count.EqualTo(2));
+            Assert.That(logger.Lines[0].Text, Does.Contain("its Host is attacker.example").And.Contain("; 0 more such requests"));
+            Assert.That(logger.Lines[1].Text, Does.Contain("; 300 more such requests"));
+            Assert.That(logger.Lines.Select(line => line.Level), Has.All.EqualTo(LogLevel.Warning));
+        }
+    }
+
+    /// <summary>The error writer logs a refusal at Warning, one line for each; the host check's refusal is the
+    /// exception, at Debug, since the check bounds its own lines. The control is another 400.</summary>
+    [Test]
+    public async Task TheWriterLogsTheHostChecksRefusalAtDebug()
+    {
+        var provider = new CapturingProvider();
+        await using var services = new ServiceCollection()
+            .AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(provider))
+            .AddSingleton<IHostEnvironment>(new Microsoft.Extensions.Hosting.Internal.HostingEnvironment
+            {
+                EnvironmentName = "Production",
+            })
+            .AddOptions()
+            .BuildServiceProvider();
+        async Task<LogLevel> LevelOfAsync(EnvelopeErrorResult result)
+        {
+            provider.Levels.Clear();
+            var context = new DefaultHttpContext { RequestServices = services };
+            context.Response.Body = new MemoryStream();
+            await result.ExecuteAsync(context).ConfigureAwait(false);
+            Assert.That(context.Response.StatusCode, Is.EqualTo(400));
+            return provider.Levels.Single();
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await LevelOfAsync(EnvelopeErrorResult.InvalidHost()).ConfigureAwait(false), Is.EqualTo(LogLevel.Debug));
+            Assert.That(await LevelOfAsync(EnvelopeErrorResult.Validation([])).ConfigureAwait(false), Is.EqualTo(LogLevel.Warning));
+        }
+    }
+
+    private sealed class CapturingProvider : ILoggerProvider, ILogger
+    {
+        public List<LogLevel> Levels { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Levels.Add(logLevel);
+
+        public void Dispose()
+        {
+        }
     }
 
     /// <summary>A second allowed name is served, an IPv6 address in its brackets: the names the start compared with

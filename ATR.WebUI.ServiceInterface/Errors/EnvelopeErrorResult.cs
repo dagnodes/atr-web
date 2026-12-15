@@ -1,6 +1,7 @@
 using ATR.WebUI.ServiceModel.Types;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.Extensions.Logging;
 
 namespace ATR.WebUI.ServiceInterface.Errors;
 
@@ -13,12 +14,15 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
 {
     private readonly ResponseStatus _status;
     private readonly (string Name, string Value)? _header;
+    private readonly LogLevel? _logLevel;
 
-    private EnvelopeErrorResult(int statusCode, ResponseStatus status, (string Name, string Value)? header = null)
+    private EnvelopeErrorResult(int statusCode, ResponseStatus status, (string Name, string Value)? header = null,
+        LogLevel? logLevel = null)
     {
         StatusCode = statusCode;
         _status = status;
         _header = header;
+        _logLevel = logLevel;
     }
 
     public int StatusCode { get; }
@@ -35,9 +39,11 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
         });
 
     /// <summary>400 <c>InvalidHost</c>: a request whose <c>Host</c> is not a name the service answers under. The
-    /// body does not list those names.</summary>
+    /// body does not list those names. The writer's line for it is at Debug: the host check, which refuses
+    /// without a credential, writes its own lines and bounds their number.</summary>
     public static EnvelopeErrorResult InvalidHost() => new(StatusCodes.Status400BadRequest,
-        new ResponseStatus { ErrorCode = "InvalidHost", Message = "The Host header does not name this service." });
+        new ResponseStatus { ErrorCode = "InvalidHost", Message = "The Host header does not name this service." },
+        logLevel: LogLevel.Debug);
 
     /// <summary>404 <c>NotFound</c>.</summary>
     public static EnvelopeErrorResult NotFound(string message) => new(StatusCodes.Status404NotFound,
@@ -94,6 +100,6 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
             httpContext.Response.Headers[name] = value;
         }
 
-        return EnvelopeErrorWriter.WriteAsync(httpContext, StatusCode, _status, null);
+        return EnvelopeErrorWriter.WriteAsync(httpContext, StatusCode, _status, null, _logLevel);
     }
 }
