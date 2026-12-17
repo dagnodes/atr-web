@@ -77,11 +77,11 @@ into_out() { "$@" > "${scratch}/out" 2>&1; }
 
 publish="${scratch}/publish"
 mkdir -p "${publish}/wwwroot/media"
-printf 'dll' > "${publish}/ATR.WebUI.dll"
+printf 'dll' > "${publish}/ATR.Web.Eye.dll"
 printf '<html></html>' > "${publish}/wwwroot/index.html"
 printf 'png' > "${publish}/wwwroot/media/logo.png"
 chmod 0700 "${publish}/wwwroot/media"
-chmod 0600 "${publish}/ATR.WebUI.dll"
+chmod 0600 "${publish}/ATR.Web.Eye.dll"
 
 # A scratch install names its key after the account that ran sudo, as a host install does; the test fixes the name.
 export SUDO_USER=operator
@@ -93,7 +93,7 @@ app="${root}/usr/local/lib/atr-webui"
 libexec="${root}/usr/local/libexec/atr-webui"
 check "the application directory is 0755" mode_is 755 "${app}"
 check "the collector's directory is 0755" mode_is 755 "${libexec}"
-check "the backend is in place, 0644" mode_is 644 "${app}/ATR.WebUI.dll"
+check "the backend is in place, 0644" mode_is 644 "${app}/ATR.Web.Eye.dll"
 check "the client is in place, 0644" mode_is 644 "${app}/wwwroot/media/logo.png"
 check "a published directory is 0755" mode_is 755 "${app}/wwwroot/media"
 check "the collector is 0755" mode_is 755 "${root}/usr/local/libexec/atr-webui/atr-webui-snapshot.sh"
@@ -136,6 +136,8 @@ cp -- "${operator_key}" "${scratch}/api-key.first"
 cp -- "${etc}/ws-certs.d/0-self-signed.cert" "${scratch}/leaf.first"
 
 printf 'old' > "${app}/Retired.dll"
+# A build from before the projects were renamed shipped its backend as ATR.WebUI.dll.
+printf 'old' > "${app}/ATR.WebUI.dll"
 check "a second run exits 0 under a umask of 000" install_under 000 --root "${root}" --publish "${publish}"
 check "a second run keeps the session key" cmp -s "${etc}/session-key" "${scratch}/session-key.first"
 check "a second run keeps the key file" cmp -s "${etc}/api-keys" "${scratch}/api-keys.first"
@@ -147,6 +149,7 @@ check "every application file is 0644 after both runs" only_mode 0644 f "${app}"
 check "the units and the configuration files are 0644 after both runs" only_mode 0644 f \
     "${root}/etc/systemd/system" "${root}/etc/sysusers.d" "${root}/etc/tmpfiles.d"
 check "a second run removes a file the build no longer ships" absent "${app}/Retired.dll"
+check "a second run removes the backend of a build from before the rename" absent "${app}/ATR.WebUI.dll"
 check "a second run leaves no staging directory" \
     test -z "$(find "${root}/usr/local/lib" -maxdepth 1 -name '.atr-webui.*' -print -quit)"
 

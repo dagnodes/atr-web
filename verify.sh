@@ -6,8 +6,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 NG_CLI_ANALYTICS=false
 
-readonly SOLUTION=ATR.WebUI.slnx
-readonly CLIENT=ATR.WebUI.Client
+readonly SOLUTION=ATR.Web.slnx
+readonly CLIENT=src/ATR.Web.Client
 
 install_client() {
     [[ -d "${CLIENT}/node_modules" ]] || npm ci --prefix "${CLIENT}" --no-audit --no-fund

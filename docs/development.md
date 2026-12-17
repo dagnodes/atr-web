@@ -5,8 +5,8 @@ domain runs a program or loads a native library from a file labelled `ai_tools_p
 `buildexec` group is loaded, and from no other project file. These commands build this repository in that domain:
 
 ```bash
-npm ci --prefix ATR.WebUI.Client --no-audit --no-fund
-sudo chcon -R -t ai_tools_project_build_t ATR.WebUI.Client/node_modules
+npm ci --prefix src/ATR.Web.Client --no-audit --no-fund
+sudo chcon -R -t ai_tools_project_build_t src/ATR.Web.Client/node_modules
 bash verify.sh build
 ```
 
@@ -35,12 +35,12 @@ ShellCheck and `systemd-analyze security --offline=yes packaging/<unit>` run in 
 
 ## Development port and name
 
-`dotnet run --project ATR.WebUI` listens on `https://127.0.0.1:38610` and answers to the name `atr-dev.localhost`,
-which `ATR.WebUI/Properties/launchSettings.json` sets with `Listen__Url`, `AllowedHosts` and `Session__Host`.
+`dotnet run --project src/ATR.Web.Eye` listens on `https://127.0.0.1:38610` and answers to the name `atr-dev.localhost`,
+which `src/ATR.Web.Eye/Properties/launchSettings.json` sets with `Listen__Url`, `AllowedHosts` and `Session__Host`.
 Development has a name of its own because a cookie and an HSTS policy belong to a host name on every port: a
 development session under `atr.localhost` would receive the installed service's cookie. `ng serve` serves
 `https://atr-dev.localhost:4200` and forwards `/api` and `/up` to the backend with the page's `Host`
-(`ATR.WebUI.Client/proxy.conf.json`, `secure: false` for a loopback target under disposable keys), so the page's
+(`src/ATR.Web.Client/proxy.conf.json`, `secure: false` for a loopback target under disposable keys), so the page's
 `Origin` is the scheme and `Host` the backend compares it with, and the `Secure` cookie is kept.
 
 `ai_tools_t` binds ephemeral ports alone, from 32768: a bind to an unlabeled port under 32768, such as 4200 or 28611,
@@ -65,7 +65,7 @@ dir="$PWD/.scratch/credentials"
 )
 bash packaging/atr-webui-certificate.sh generate --credentials "$dir" \
     --tls-org Dev --tls-unit DEV --tls-host atr-dev.localhost
-CREDENTIALS_DIRECTORY="$dir" dotnet run --project ATR.WebUI
+CREDENTIALS_DIRECTORY="$dir" dotnet run --project src/ATR.Web.Eye
 ```
 
 ```bash
@@ -78,7 +78,7 @@ curl -s --cacert .scratch/credentials/tls_0-self-signed-ca.pem \
 - The certificate script writes `tls_0-self-signed.cert`, `tls_0-self-signed.key` and `tls_0-self-signed-ca.pem`,
   the names systemd gives the files of `LoadCredential=tls:`, owned by the caller and under a lock on the directory;
   it touches no installed path. The backend and `ng serve` (`ssl`, `sslCert` and `sslKey` in
-  `ATR.WebUI.Client/angular.json`) present the same pair, so one root is trusted for both ports: import
+  `src/ATR.Web.Client/angular.json`) present the same pair, so one root is trusted for both ports: import
   `tls_0-self-signed-ca.pem` as an authority in the browser used for development. The keys are disposable and are
   not committed.
 - Without any `tls_` file, `dotnet run` in Development presents a certificate drawn at start, which no client can
@@ -117,12 +117,12 @@ curl -s --cacert .scratch/credentials/tls_0-self-signed-ca.pem \
 ## A claim locks `appsettings.Development.json`
 
 ATR's shipped secret patterns match a file name with an environment segment (`*.Development.*`, compared without
-case), so a claim of the checkout makes `ATR.WebUI/appsettings.Development.json` readable by its owner alone. The
+case), so a claim of the checkout makes `src/ATR.Web.Eye/appsettings.Development.json` readable by its owner alone. The
 backend reads the file from its content root when it starts in Development, and in an agent session that start
 stops:
 
 ```
-System.UnauthorizedAccessException: Access to the path '…/ATR.WebUI/appsettings.Development.json' is denied.
+System.UnauthorizedAccessException: Access to the path '…/src/ATR.Web.Eye/appsettings.Development.json' is denied.
 ```
 
 - `dotnet run` ends with that exception, and `SmokeTests.UpReturnsPlainTextUp` fails with `The entry point exited
@@ -148,12 +148,12 @@ once, and what an operator's own list does to the shipped patterns.
 `buildexec` group is disabled, and rolls the install back. The group allows `ai_tools_t` to execute and memory-map
 files labelled `ai_tools_project_build_t`.
 
-With the group loaded, `npm ci` succeeds, but `npm run --prefix ATR.WebUI.Client build` fails with
+With the group loaded, `npm ci` succeeds, but `npm run --prefix src/ATR.Web.Client build` fails with
 `Cannot find module '../lightningcss.linux-x64-gnu.node'`, raised from `@tailwindcss/node`. The file is present;
 lightningcss reports a failed native load as a missing module. Loading the addon directly shows the real error:
 
 ```bash
-node -e "require('./ATR.WebUI.Client/node_modules/lightningcss-linux-x64-gnu/lightningcss.linux-x64-gnu.node')"
+node -e "require('./src/ATR.Web.Client/node_modules/lightningcss-linux-x64-gnu/lightningcss.linux-x64-gnu.node')"
 ```
 
 ```
@@ -169,7 +169,7 @@ do not lie under a `bin` directory, so `ai_tools_t` cannot map them for executio
 **Workaround:** the operator relabels the installed tree:
 
 ```bash
-sudo chcon -R -t ai_tools_project_build_t ATR.WebUI.Client/node_modules
+sudo chcon -R -t ai_tools_project_build_t src/ATR.Web.Client/node_modules
 ```
 
 `chcon` labels the files under that one path and does not add a file-context rule, so no other path on the host
@@ -191,7 +191,7 @@ With the label in place, `ng build` and `ng test` pass.
 Both accounts write the same `bin/` and `obj/`, and a build by one fails on the files the other left:
 
 ```
-error MSB3374: The last access/last write time on file "obj/Debug/net10.0/ATR.WebUI.MvcApplicationPartsAssemblyInfo.cache" cannot be set. Access to the path '…' is denied.
+error MSB3374: The last access/last write time on file "obj/Debug/net10.0/ATR.Web.Eye.MvcApplicationPartsAssemblyInfo.cache" cannot be set. Access to the path '…' is denied.
 ```
 
 The file is group-writable, and POSIX still lets only a file's owner set an arbitrary timestamp, which MSBuild's
@@ -202,7 +202,7 @@ the files of another account from the project's `obj/<configuration>/<framework>
 and MSBuild writes them again, owned by the account that builds. It prints one line per project when it deletes:
 
 ```
-ATR.WebUI: deleting 59 files another account left in bin/ and obj/, so the operator owns what this build writes.
+ATR.Web.Eye: deleting 59 files another account left in bin/ and obj/, so the operator owns what this build writes.
 ```
 
 - A build after the same account's build deletes nothing and stays incremental.
@@ -221,12 +221,12 @@ By hand, for another symptom of a shared tree (`CS0006`, `NETSDK1064`, `MSB3021`
 `.claude/rules/shared-tree.rule.md` lists them):
 
 ```bash
-find ATR.WebUI*/bin ATR.WebUI*/obj -type f -delete
-dotnet restore ATR.WebUI.slnx
+find src/*/bin src/*/obj tests/*/bin tests/*/obj -type f -delete
+dotnet restore ATR.Web.slnx
 ```
 
-`ng build` writes `ATR.WebUI/wwwroot`, which `dotnet publish` copies, so a client build by either account serves the
-other's publish.
+`ng build` writes `src/ATR.Web.Eye/wwwroot`, which `dotnet publish` copies, so a client build by either account
+serves the other's publish.
 
 ## `ng build` ends in a segmentation fault in a terminal
 
@@ -254,7 +254,7 @@ command of this project draws the spinner. Checked on a pseudo-terminal: `ng bui
 
 ## Compiler error CS1504 on an `.editorconfig` in a parent directory
 
-Without the setting in `Directory.Build.props`, `dotnet build ATR.WebUI.slnx` fails in every project with:
+Without the setting in `Directory.Build.props`, `dotnet build ATR.Web.slnx` fails in every project with:
 
 ```
 CSC : error CS1504: Source file '/home/operator/src/.editorconfig' could not be opened -- Access to the path '/home/operator/src/.editorconfig' is denied.
@@ -267,7 +267,7 @@ the files in its parent directories but does not stop MSBuild passing them. The 
 
 `Directory.Build.props` sets `DiscoverEditorConfigFiles` to `false` and passes the repository's `.editorconfig` as the
 one `EditorConfigFiles` item, so the build reads its analyzer settings from the repository alone. The property without
-the item drops the repository's file too, and `ATR.WebUI.Tests` then fails on CA1861, which that file sets to `none`
+the item drops the repository's file too, and `ATR.Web.Tests` then fails on CA1861, which that file sets to `none`
 for tests.
 
 ## NUnit run stops on a parent directory

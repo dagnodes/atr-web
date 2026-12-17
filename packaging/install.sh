@@ -107,7 +107,8 @@ if [[ -z "${root}" ]]; then
         command -v "${tool}" > /dev/null || die "${tool} not found; nothing was changed"
     done
 fi
-[[ -f "${publish}/ATR.WebUI.dll" ]] || die "${publish}/ATR.WebUI.dll not found; run dotnet publish first (README.md)"
+[[ -f "${publish}/ATR.Web.Eye.dll" ]] \
+    || die "${publish}/ATR.Web.Eye.dll not found; run dotnet publish first (README.md)"
 [[ -f "${publish}/wwwroot/index.html" ]] \
     || die "${publish}/wwwroot/index.html not found; build the client before dotnet publish (README.md)"
 [[ -f "${CERT_SCRIPT}" ]] || die "${CERT_SCRIPT} not found; nothing was changed"
