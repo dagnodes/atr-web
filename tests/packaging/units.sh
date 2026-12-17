@@ -72,6 +72,16 @@ sysusers_creates() {
 # settings <file>: the file without its comments and empty lines.
 settings() { grep -v -e '^#' -e '^$' -- "$1"; }
 
+# assigned <unit> <section> <key>: the lines of the unit file that assign the key in that section, whole and in the
+# file's order. A check compares the output with one line, so a second assignment fails it: an empty
+# `SupplementaryGroups=` after the group's line resets the list, and the line that names the group would still be
+# there to find. The lines are printed whole because a command substitution drops an empty last line.
+assigned() {
+    awk -v section="[$2]" -v key="$3=" '
+        /^\[/ { inside = ($0 == section); next }
+        inside && index($0, key) == 1' "${PACKAGING}/$1"
+}
+
 printf '[Service]\nType=oneshot\nExecStart=/usr/local/bin/absent\nProtectSystem=sometimes\n' \
     > "${root}/etc/systemd/system/broken.service"
 if verify_clean broken.service 2> /dev/null; then
@@ -113,12 +123,20 @@ check "sysusers.d holds the account's line and the group's line, and no m line" 
 # unit that reads them. No other setting of a unit or a socket does (Group=, SocketGroup=, a path's group), and the
 # reading unit keeps the account's own group as its primary one.
 for unit in "${READERS[@]}"; do
-    check "${unit} holds ${SNAPSHOT_GROUP} through SupplementaryGroups=" \
-        grep -qx "SupplementaryGroups=${SNAPSHOT_GROUP}" "${PACKAGING}/${unit}"
+    check "${unit} assigns SupplementaryGroups= once, to ${SNAPSHOT_GROUP}" \
+        test "$(assigned "${unit}" Service SupplementaryGroups)" = "SupplementaryGroups=${SNAPSHOT_GROUP}"
     check "${unit} names the group in that setting alone" \
         test "$(settings "${PACKAGING}/${unit}" | grep -c -- "${SNAPSHOT_GROUP}")" = 1
-    check "${unit} runs under the account's own group" grep -qx "Group=${unit%.service}" "${PACKAGING}/${unit}"
+    check "${unit} assigns User= once, to the app's account" \
+        test "$(assigned "${unit}" Service User)" = "User=${unit%.service}"
+    check "${unit} assigns Group= once, to the account's own group" \
+        test "$(assigned "${unit}" Service Group)" = "Group=${unit%.service}"
 done
+# The checks of this file read the units UNITS lists, so a unit file added to packaging/ and not to the list would
+# go unread, the check that it does not name the group among them.
+check "UNITS lists every unit file of packaging/" test "$(find "${PACKAGING}" -maxdepth 1 -type f \( -name '*.service' \
+    -o -name '*.socket' -o -name '*.timer' -o -name '*.path' -o -name '*.mount' -o -name '*.target' \) -printf '%f\n' \
+    | LC_ALL=C sort | tr '\n' ' ')" = "$(printf '%s\n' "${UNITS[@]}" | LC_ALL=C sort | tr '\n' ' ')"
 for unit in "${UNITS[@]}"; do
     [[ " ${READERS[*]} " != *" ${unit} "* ]] || continue
     check "${unit} names the group in no setting" \

@@ -73,7 +73,13 @@ The group's one use is that read: a socket, a log directory or a credential does
 and no account does. `atr-web-eye.service` states `SupplementaryGroups=atr-web-snapshots` and runs under the
 account's own group, `atr-web-eye`, which does not own a file. `sysusers.d` creates the group with a `g` line and
 has no `m` line, so a process started as `atr-web-eye` outside its unit (`sudo -u`, `runuser`) does not read the
-snapshots.
+snapshots. On EL9 and EL10 a unit keeps the read under `PrivateUsers=yes`, where the group shows as 65534 inside
+the unit; `atr-web-eye.service` does not set `PrivateUsers=`.
+
+`sysusers.d` leaves a group that already exists as it is, with its members. `install.sh` therefore stops before
+its first change where `atr-web-snapshots` exists and an account holds it, as a member or as its primary group,
+and names the accounts. It reads the accounts `getent passwd` lists: where a directory service does not list its
+accounts, check there that no account has the group as its primary one.
 
 ## The port's SELinux type
 

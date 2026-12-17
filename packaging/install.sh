@@ -12,7 +12,9 @@
 #   - replaces /usr/local/lib/atr-web/eye with publish/ in one atomic swap, so a file a previous build shipped and this
 #     one does not is gone, and the path never lacks a build
 #   - installs the collector, the units, and the sysusers.d and tmpfiles.d files, then creates the atr-web-eye
-#     account, the group atr-web-snapshots and the snapshot directory from them
+#     account, the group atr-web-snapshots and the snapshot directory from them. A host where that group exists and
+#     an account holds it, as a member or as its primary group, stops the run before the first change: a unit holds
+#     the group, and no account does
 #   - gives TCP port 28626, the socket unit's ListenStream, the SELinux type nginx_upstream_port_t: nginx may connect
 #     to that type and an ATR agent session may not, where an unlabeled port in that range is unreserved_port_t,
 #     which ATR's localipc group opens to agent sessions. No Red Hat package defines the type, so the script first
@@ -215,9 +217,13 @@ port_type() {
         $2 == "tcp" { for (i = 3; i <= NF; i++) { item = $i; sub(",", "", item); if (item == port) print $1 } }'
 }
 
-# ETC_SHARED holds one directory per app; ETC is ATR Eye's.
+# ETC_SHARED holds one directory per app; ETC is ATR Eye's. APP_SHARED holds one build per app; APP is ATR Eye's.
 readonly ETC_SHARED="${root}/etc/atr-web"
 readonly ETC="${ETC_SHARED}/eye"
+readonly APP_SHARED="${root}/usr/local/lib/atr-web"
+readonly APP="${APP_SHARED}/eye"
+readonly LIBEXEC="${root}/usr/local/libexec/atr-web"
+readonly SNAPSHOT_GROUP=atr-web-snapshots
 readonly CERT_DIR="${ETC}/ws-certs.d" INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-web/atr-web-certificate.sh
 
 # cert <command> [argument...]: the checkout's atr-web-certificate.sh on this install's tree. It takes over the lock
@@ -257,18 +263,28 @@ private_by_its_mode() {
         && owner_alone_opens "$1"
 }
 
-# public_certificate_file <file>: a .cert or a -ca.pem that holds no private key, which others may read on purpose.
-# A file the script cannot read is not counted as one.
+# public_certificate_file <file>: a .cert or a -ca.pem that holds PEM blocks labelled CERTIFICATE, at least one, and
+# blank lines, which others may read on purpose. It is the form pem_labels of atr-web-certificate.sh accepts, held to
+# that one label: a private key, a note or a certificate with text after it is not public by its suffix, and the
+# certificate script's check, which runs after the directory opens, would be too late to say so. A file the script
+# cannot read is not counted as one.
 public_certificate_file() {
     [[ -f "$1" && ! -L "$1" && ("$1" == *.cert || "$1" == *-ca.pem) ]] || return 1
-    local status=0
-    grep -q 'PRIVATE KEY' -- "$1" 2> /dev/null || status=$?
-    ((status == 1))
+    LC_ALL=C awk '
+        { sub(/\r$/, "") }
+        !inside && $0 == "-----BEGIN CERTIFICATE-----" { inside = 1; next }
+        !inside && /^[ \t]*$/ { next }
+        !inside { bad = 1; exit }
+        $0 == "-----END CERTIFICATE-----" { blocks++; inside = 0; next }
+        /^[A-Za-z0-9+\/= \t]+$/ { next }
+        { bad = 1; exit }
+        END { if (bad || inside || blocks == 0) exit 1 }
+    ' "$1" 2> /dev/null
 }
 
 # exposed_by_the_move: the entries of /etc/atr-web/eye that are private through a directory's mode alone, its own or
 # that of /etc/atr-web above it, one per line. An entry stays private in a 0755 directory when it is private by its
-# own mode; in ws-certs.d, whose files the move opens with it, a .cert or a -ca.pem that holds no private key is
+# own mode; in ws-certs.d, whose files the move opens with it, a .cert or a -ca.pem that holds certificates alone is
 # public on purpose, and every other entry, a subdirectory included, is listed: systemd loads a subdirectory's files
 # as credentials too. ws-certs.new and ws-certs.previous are the certificate script's 0700 directories. The script
 # does not correct a file it did not create.
@@ -294,7 +310,18 @@ exposed_by_the_move() {
     done
 }
 
-# Before the first change: /etc/atr-web and /etc/atr-web/eye become 0755 below, the first as the path to each app's
+# Before the first change: a directory of this install that the host already has is a directory and not a symbolic
+# link, a dangling one included. The mode checks below read /etc/atr-web/eye as a directory, so a file or a link of
+# that name would pass them unread and stop the run only after /etc/atr-web was opened; and a link would send the
+# modes, the owners and the exchange of the build to the path it names.
+for dir in "${ETC_SHARED}" "${ETC}" "${APP_SHARED}" "${APP}" "${LIBEXEC}"; do
+    if [[ -L "${dir}" ]] || [[ -e "${dir}" && ! -d "${dir}" ]]; then
+        die "${dir} is not a directory, or is a symbolic link; install.sh makes it a directory of its own, so move
+  what is there out of the way. Nothing was changed"
+    fi
+done
+
+# Before the first change too: /etc/atr-web and /etc/atr-web/eye become 0755 below, the first as the path to each app's
 # directory, the second so that clients read the certificates in place. What either holds while it has another mode
 # may be private through that mode alone, so it is checked first: beside ATR Eye's directory an entry stays private
 # only by a mode of its own, a file's 0600 or a directory's 0700, and ATR Eye's directory is read entry by entry,
@@ -321,6 +348,30 @@ if [[ -d "${ETC}" && "${etc_opens}" == yes ]]; then
     ((${#exposed[@]} == 0)) || die "${ETC} becomes 0755 so that clients read the certificates in place, and these
   entries are private through its mode alone: ${exposed[*]}. An entry stays when it is a regular file of mode 0600,
   owned by root, that no ACL entry opens; move the others out of ${ETC} or make them so. Nothing was changed"
+fi
+
+# snapshot_group_holders: the accounts that hold the group of the snapshots outside a unit, on one line: the members
+# the group database lists, and each account whose primary group it is. Empty where the host does not have the
+# group. An account of a directory service that the host does not enumerate (getent passwd) is not seen as a primary
+# holder, which docs/install.md states.
+snapshot_group_holders() {
+    local entry
+    entry="$(getent group "${SNAPSHOT_GROUP}")" || return 0
+    {
+        cut -d: -f4 <<< "${entry}" | tr ',' '\n'
+        getent passwd | awk -F: -v gid="$(cut -d: -f3 <<< "${entry}")" '$4 == gid { print $1 }'
+    } | awk 'NF { printf "%s%s", separator, $1; separator = " " }'
+}
+
+# Before the first change too, on a host: sysusers.d creates the group where it is missing and leaves one that is
+# there as it is, with its members. The units hold the group through SupplementaryGroups= and no account does, so
+# an account that already holds it would read every snapshot outside a unit.
+if [[ -z "${root}" ]]; then
+    holders="$(snapshot_group_holders)" || die "the group ${SNAPSHOT_GROUP} could not be read; nothing was changed"
+    [[ -z "${holders}" ]] || die "the group ${SNAPSHOT_GROUP} exists on this host and these accounts hold it:
+  ${holders}. Its one use is the read of the snapshots by a unit that names it in SupplementaryGroups=, and no
+  account is a member. Take the accounts out of the group (gpasswd -d ACCOUNT ${SNAPSHOT_GROUP}, or another primary
+  group), then run install.sh again. Nothing was changed"
 fi
 
 # Before the first change too: the certificate step, decided by what the certificate directory holds once a stopped
@@ -392,10 +443,6 @@ if [[ -z "${root}" && "${label_port}" == yes ]]; then
     esac
 fi
 
-# APP_SHARED holds one build per app; APP is ATR Eye's.
-readonly APP_SHARED="${root}/usr/local/lib/atr-web"
-readonly APP="${APP_SHARED}/eye"
-readonly LIBEXEC="${root}/usr/local/libexec/atr-web"
 readonly UNIT_DIR="${root}/etc/systemd/system"
 
 # Every mode and owner below is set, not inherited: the host's umask, a setgid parent directory, a default ACL or the
@@ -631,8 +678,11 @@ regroup_captures /var/lib/atr-web atr-web-snapshots \
     || die "the captures under /var/lib/atr-web could not be given the group atr-web-snapshots, which
   atr-web-eye.service reads them through; the files, the units and the secrets are installed. Run install.sh again"
 
-restorecon -RF -- "${APP_SHARED}" "${LIBEXEC}" "${ETC_SHARED}" /etc/sysusers.d/atr-web.conf \
-    /etc/tmpfiles.d/atr-web.conf /var/lib/atr-web
+# The directories the apps share take their own label alone, and the label goes down only into the paths this run
+# installs: what another app keeps beside ATR Eye's directory is not this run's to relabel.
+restorecon -F -- "${APP_SHARED}" "${ETC_SHARED}" /var/lib/atr-web
+restorecon -RF -- "${APP}" "${LIBEXEC}" "${ETC}" /etc/sysusers.d/atr-web.conf /etc/tmpfiles.d/atr-web.conf \
+    /var/lib/atr-web/snapshots
 for unit in "${UNITS[@]}"; do
     restorecon -F -- "${UNIT_DIR}/${unit}"
 done

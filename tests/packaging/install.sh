@@ -10,7 +10,8 @@
 # needs --tls-org and --tls-unit, a run with a pair keeps it, an operator's pair is checked and never replaced, an
 # emptied directory or leftover files stop the run, a pair that fails its check stops it before the build is
 # exchanged, a stopped publication is finished or undone, /etc/atr-web and /etc/atr-web/eye open to 0755 only after
-# their entries are private by their own modes, and a socket drop-in outlasts an install. The host steps (sysusers, tmpfiles,
+# their entries are private by their own modes or certificates by their content, a file or a link at a path of this
+# install stops the run, and a socket drop-in outlasts an install. The host steps (sysusers, tmpfiles,
 # semanage, restorecon, systemctl) are skipped under --root and are the operator's acceptance run, as is the key file
 # written through runuser. What install.sh prints after those steps is checked twice: remaining_steps is called with
 # the host's answers stubbed, and every printed command is read from the script, where each one that needs root
@@ -305,6 +306,118 @@ for case in readable-key key-copy open-staging; do
     check "the ${case} tree keeps /etc/atr-web/eye private" mode_is "${tree_mode}" "${tree}/etc/atr-web/eye"
     check "the ${case} run installed nothing" absent "${tree}/usr"
 done
+
+# A path of this install that the host already has as a file or a symbolic link stops the run before the first
+# change. A file or a link named eye is the case the mode checks would pass unread: they visit ATR Eye's path as
+# a directory, so the run would open a private /etc/atr-web and stop only then. The tree and what a link names are
+# listed before and after the run.
+mkdir "${scratch}/elsewhere"
+printf 'kept\n' > "${scratch}/elsewhere/kept.txt"
+for case in file link dangling-link shared-link build-link; do
+    tree="${scratch}/taken-${case}"
+    mkdir -p "${tree}/etc" "${tree}/usr/local/lib"
+    mkdir -m 0700 "${tree}/etc/atr-web"
+    case "${case}" in
+        file)
+            printf 'notes\n' > "${tree}/etc/atr-web/eye"
+            chmod 0644 "${tree}/etc/atr-web/eye"
+            ;;
+        link) ln -s "${scratch}/elsewhere" "${tree}/etc/atr-web/eye" ;;
+        dangling-link) ln -s "${scratch}/nowhere" "${tree}/etc/atr-web/eye" ;;
+        shared-link)
+            rmdir "${tree}/etc/atr-web"
+            ln -s "${scratch}/elsewhere" "${tree}/etc/atr-web"
+            ;;
+        build-link) ln -s "${scratch}/elsewhere" "${tree}/usr/local/lib/atr-web" ;;
+    esac
+    find "${tree}" "${scratch}/elsewhere" -printf '%p %y %m %l\n' | LC_ALL=C sort > "${scratch}/taken.before"
+    install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1 && status=0 || status=$?
+    find "${tree}" "${scratch}/elsewhere" -printf '%p %y %m %l\n' | LC_ALL=C sort > "${scratch}/taken.after"
+    check "a ${case} at a path of this install stops the run" test "${status}" != 0
+    check "the ${case} refusal names the path" grep -q 'is not a directory, or is a symbolic link' "${scratch}/out"
+    check "the ${case} run changed no entry and no mode, /etc/atr-web's included" \
+        cmp -s "${scratch}/taken.before" "${scratch}/taken.after"
+done
+
+# A file of ws-certs.d is public by its content, not by its suffix: under a private /etc/atr-web, with both
+# directories below it 0755 already, text named -ca.pem, a certificate with a line after it and a file without
+# a certificate stop the run before the directory opens. The certificate script's own check comes after that change, so it is not what refuses them.
+# A file of certificate blocks alone is not listed.
+for case in text trailing-text empty blocks; do
+    tree="${scratch}/content-${case}"
+    mkdir -p "${tree}/etc"
+    mkdir -m 0700 "${tree}/etc/atr-web"
+    mkdir "${tree}/etc/atr-web/eye" "${tree}/etc/atr-web/eye/ws-certs.d"
+    chmod 00755 "${tree}/etc/atr-web/eye" "${tree}/etc/atr-web/eye/ws-certs.d"
+    for suffix in .cert .key -ca.pem; do
+        cp -- "${donor}/${GEN}${suffix}" "${tree}/etc/atr-web/eye/ws-certs.d/50-op${suffix}"
+    done
+    chmod 0644 "${tree}/etc/atr-web/eye/ws-certs.d/50-op.cert" "${tree}/etc/atr-web/eye/ws-certs.d/50-op-ca.pem"
+    chmod 0600 "${tree}/etc/atr-web/eye/ws-certs.d/50-op.key"
+    added="${tree}/etc/atr-web/eye/ws-certs.d/60-site-ca.pem"
+    case "${case}" in
+        text) printf 'a note, not a certificate\n' > "${added}" ;;
+        empty) : > "${added}" ;;
+        trailing-text) { cat -- "${donor}/${GEN}-ca.pem" && printf 'a note after the certificate\n'; } > "${added}" ;;
+        blocks) { cat -- "${donor}/${GEN}-ca.pem" && printf '\n' && cat -- "${donor}/${GEN}-ca.pem"; } > "${added}" ;;
+    esac
+    chmod 0644 "${added}"
+    tree_mode="$(stat -c '%a' "${tree}/etc/atr-web")"
+    install_under 022 --root "${tree}" --publish "${publish}" > "${scratch}/out" 2>&1 && status=0 || status=$?
+    if [[ "${case}" == blocks ]]; then
+        check "a -ca.pem of certificate blocks alone is public on purpose" \
+            fails grep -q 'private through its mode alone' "${scratch}/out"
+    else
+        check "a -ca.pem of ${case} stops the run" test "${status}" != 0
+        check "the ${case} refusal lists it" \
+            grep -q -- 'private through its mode alone: .*ws-certs.d/60-site-ca.pem' "${scratch}/out"
+        check "the ${case} tree keeps /etc/atr-web private" mode_is "${tree_mode}" "${tree}/etc/atr-web"
+        check "the ${case} run installed no file" absent "${tree}/usr"
+    fi
+done
+
+# sysusers.d leaves a group that exists as it is, members included, so a host run reads who holds atr-web-snapshots
+# before its first change. snapshot_group_holders is taken from the script and called with the group and account
+# databases stubbed.
+# holders <group entry, or empty for none> <passwd entries>
+holders() {
+    # The function the eval defines reads the variables and calls the stub, which ShellCheck does not see.
+    # shellcheck disable=SC2034,SC2317
+    (
+        eval "$(sed -n '/^snapshot_group_holders() {$/,/^}$/p' "${INSTALL}")"
+        eval "$(grep '^readonly SNAPSHOT_GROUP=' "${INSTALL}")"
+        group_entry="$1" passwd_entries="$2"
+        getent() {
+            case "$1" in
+                group) [[ "$2" == atr-web-snapshots && -n "${group_entry}" ]] && printf '%s\n' "${group_entry}" ;;
+                passwd) printf '%s' "${passwd_entries}" ;;
+            esac
+        }
+        snapshot_group_holders
+    )
+}
+readonly ACCOUNTS=$'root:x:0:0:root:/root:/bin/bash\natr-web-eye:x:989:989:ATR Eye:/:/usr/sbin/nologin\n'
+check "a host without the group has no holder" test -z "$(holders '' "${ACCOUNTS}")"
+check "the group as sysusers.d makes it has no holder" test -z "$(holders 'atr-web-snapshots:x:990:' "${ACCOUNTS}")"
+check "a member of the group is a holder" \
+    test "$(holders 'atr-web-snapshots:x:990:alice,bob' "${ACCOUNTS}")" = "alice bob"
+check "an account whose primary group it is is a holder" \
+    test "$(holders 'atr-web-snapshots:x:990:' "${ACCOUNTS}"$'carol:x:1001:990::/home/carol:/bin/bash\n')" = carol
+check "members and primary holders are listed together" \
+    test "$(holders 'atr-web-snapshots:x:990:alice' "${ACCOUNTS}"$'carol:x:1001:990::/home/carol:/bin/bash\n')" = "alice carol"
+# line_of <pattern>: the number of the one line of install.sh the pattern matches, or nothing.
+line_of() { grep -n -E -- "$1" "${INSTALL}" | cut -d: -f1; }
+check "a host run refuses a held group before its first change" test "$(line_of '^    holders="\$\(snapshot_group_holders\)"')" -lt \
+    "$(line_of '^own_dir "\$\{ETC_SHARED\}" 0755$')" -a "$(line_of '^    holders="\$\(snapshot_group_holders\)"')" -lt \
+    "$(line_of '^        semodule -i ')"
+
+# The SELinux labels go down into the paths this run installs. A directory the apps share takes its own label alone,
+# so what another app keeps there is not relabelled.
+# The pattern is the script's own text, variable names included.
+# shellcheck disable=SC2016
+check "restorecon descends into no directory the apps share" test "$(grep -c \
+    '^restorecon -F -- "${APP_SHARED}" "${ETC_SHARED}" /var/lib/atr-web$' "${INSTALL}")" = 1 -a -z "$(sed -n \
+    '/^restorecon -RF /,/[^\\]$/p' "${INSTALL}" | grep -E 'SHARED|/var/lib/atr-web( |$)')"
 
 # After the move, check stops an install over a readable copy of a key or a subdirectory, whose files systemd would pass.
 for case in readable-copy subdirectory; do

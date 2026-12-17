@@ -23,8 +23,8 @@ After=atr-web-eye.socket
 Type=exec
 User=atr-web-eye
 Group=atr-web-eye
-# The one grant of atr-web-snapshots is to read the captures, which are root:atr-web-snapshots 0750 and 0640
-# (tmpfiles.d/atr-web.conf). The unit holds the group here and the account is no member of it (sysusers.d/atr-web.conf),
+# The one grant of atr-web-snapshots is to read the captures, which are root:atr-web-snapshots, their directories
+# 2750 and their files 0640 (tmpfiles.d/atr-web.conf). The unit holds the group here and the account is no member of it (sysusers.d/atr-web.conf),
 # so a process of the account outside this unit does not read them. PrivateUsers=yes keeps that access on EL9 and
 # EL10, where the group shows as 65534 inside the unit; PrivateUsers=identity does not belong in this unit, since
 # systemd 252 (EL9) ignores the value.
