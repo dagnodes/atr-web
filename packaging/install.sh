@@ -10,7 +10,8 @@
 #   - sets the mode of every path it installs, and as root its owner, so the host's umask, a setgid parent or
 #     a default ACL does not decide them
 #   - replaces /usr/local/lib/atr-web/eye with publish/ in one atomic swap, so a file a previous build shipped and this
-#     one does not is gone, and the path never lacks a build
+#     one does not is gone, and the path never lacks a build. The swap is `mv --exchange` where mv has it (coreutils
+#     9.5, EL10) and the same system call through python3 where it does not (EL9)
 #   - installs the collector, the units, and the sysusers.d and tmpfiles.d files, then creates the atr-web-eye
 #     account, the group atr-web-snapshots and the snapshot directory from them. A host where that group exists and
 #     an account holds it, as a member or as its primary group, stops the run before the first change: a unit holds
@@ -327,6 +328,46 @@ for dir in "${ETC_SHARED}" "${ETC}" "${APP_SHARED}" "${APP}" "${LIBEXEC}"; do
     fi
 done
 
+# exchange_directories <a> <b>: the two directories exchange their names in one step, renameat2(2) with
+# RENAME_EXCHANGE, so neither name is without a directory at any moment. mv makes the call as --exchange from
+# coreutils 9.5, which EL10 ships; EL9 ships an earlier mv, and there python3 makes the same call through the
+# C library, whose renameat2 EL9's glibc has. -I keeps the environment and the working directory out of what
+# python3 imports. EXCHANGE_WITH is decided below, before the first change.
+exchange_directories() {
+    case "${EXCHANGE_WITH}" in
+        mv) mv --exchange -T -- "$1" "$2" ;;
+        python3)
+            python3 -I -c '
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+libc.renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+AT_FDCWD, RENAME_EXCHANGE = -100, 2
+if libc.renameat2(AT_FDCWD, os.fsencode(sys.argv[1]), AT_FDCWD, os.fsencode(sys.argv[2]), RENAME_EXCHANGE) != 0:
+    sys.exit("install.sh: renameat2: " + os.strerror(ctypes.get_errno()))
+' "$1" "$2"
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# Before the first change too: how an installed build is exchanged for the new one. A first install renames its
+# build into place and needs neither way. A scratch install takes the way from ATR_WEB_INSTALL_EXCHANGE_WITH (mv,
+# python3, or none for a host with neither), so tests/packaging/install.sh runs the one this host would not choose.
+exchange_with=""
+if [[ -n "${root}" && -n "${ATR_WEB_INSTALL_EXCHANGE_WITH:-}" ]]; then
+    exchange_with="${ATR_WEB_INSTALL_EXCHANGE_WITH}"
+elif mv --help 2> /dev/null | grep -q -- '--exchange'; then
+    exchange_with="mv"
+elif python3 -I -c 'import ctypes; ctypes.CDLL(None).renameat2' 2> /dev/null; then
+    exchange_with="python3"
+fi
+readonly EXCHANGE_WITH="${exchange_with}"
+if [[ -d "${APP}" && "${EXCHANGE_WITH}" != mv && "${EXCHANGE_WITH}" != python3 ]]; then
+    die "${APP} holds a build, which is exchanged for the new one in one step so that the path never lacks
+  a build. That needs mv --exchange (coreutils 9.5) or python3 with ctypes, and this host has neither. Nothing was
+  changed"
+fi
+
 # Before the first change too: /etc/atr-web and /etc/atr-web/eye become 0755 below, the first as the path to each app's
 # directory, the second so that clients read the certificates in place. What either holds while it has another mode
 # may be private through that mode alone, so it is checked first: beside ATR Eye's directory an entry stays private
@@ -516,8 +557,8 @@ cert check || die "the selected pair fails atr-web-certificate.sh check above, s
   in place; correct or replace the pair, then run install.sh again"
 
 # The application directory is rebuilt beside the installed one and swapped in, so a failed copy leaves the
-# previous build in place. `mv --exchange` swaps the two names in one rename (renameat2 RENAME_EXCHANGE), so the
-# path always holds a whole build: a running service that loads an assembly during the update finds the old build or
+# previous build in place. exchange_directories swaps the two names in one rename (renameat2 RENAME_EXCHANGE), so
+# the path always holds a whole build: a running service that loads an assembly during the update finds the old build or
 # the new one, never a missing directory. The staging name then holds the old build, which the trap removes. The
 # staging directory lies beside the build, in the directory of this install, so the exchange stays on one file system.
 host_dir "${root}/usr/local/lib"
@@ -531,7 +572,7 @@ if ((EUID == 0)); then
     chown -R root:root -- "${staging}"
 fi
 if [[ -d "${APP}" ]]; then
-    mv --exchange -T -- "${staging}" "${APP}"
+    exchange_directories "${staging}" "${APP}"
 else
     mv -T -- "${staging}" "${APP}"
 fi

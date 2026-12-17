@@ -11,6 +11,10 @@ npm ci --prefix src/ATR.Web.Client && npm run --prefix src/ATR.Web.Client build
 rm -rf publish && dotnet publish src/ATR.Web.Eye -c Release -o publish
 ```
 
+An update replaces the installed build in one step, so the service's path always holds a whole build:
+`install.sh` uses `mv --exchange` where `mv` has it (coreutils 9.5, EL10) and makes the same system call through
+`python3` where it does not (EL9). It stops before its first change on a host that has neither.
+
 `dotnet publish` adds to a directory and removes nothing from it, and `install.sh` installs all of `publish/`, so
 a directory that a build under another name filled (`ATR.WebUI.dll`) would carry its files onto the host.
 

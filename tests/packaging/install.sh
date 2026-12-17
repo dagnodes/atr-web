@@ -158,6 +158,39 @@ check "a second run leaves no staging directory" \
 check "the directory that holds each app's build is 0755 after both runs" mode_is 755 "${root}/usr/local/lib/atr-web"
 check "the directory that holds each app's configuration is 0755 after both runs" mode_is 755 "${root}/etc/atr-web"
 
+# An installed build is exchanged for the new one in one step. mv has that as --exchange from coreutils 9.5 (EL10);
+# where it does not (EL9), install.sh makes the same system call through python3. A scratch install takes the way
+# from ATR_WEB_INSTALL_EXCHANGE_WITH, so both run here whichever this host would choose, and a host with neither
+# is refused before the first change.
+for way in mv python3; do
+    if [[ "${way}" == mv ]] && ! mv --help 2> /dev/null | grep -q -- '--exchange'; then
+        printf 'skip  an update exchanged with mv --exchange: this mv does not have the option\n'
+        continue
+    fi
+    if [[ "${way}" == python3 ]] && ! python3 -I -c 'import ctypes; ctypes.CDLL(None).renameat2' 2> /dev/null; then
+        printf 'skip  an update exchanged through python3: python3 with ctypes is not on this host\n'
+        continue
+    fi
+    printf 'old' > "${app}/Retired.dll"
+    printf 'old' > "${app}/ATR.Web.Eye.dll"
+    check "an update exchanged with ${way} exits 0" \
+        env ATR_WEB_INSTALL_EXCHANGE_WITH="${way}" bash "${INSTALL}" --root "${root}" --publish "${publish}"
+    check "the build exchanged with ${way} is the published one" cmp -s "${app}/ATR.Web.Eye.dll" "${publish}/ATR.Web.Eye.dll"
+    check "the build exchanged with ${way} holds no file of the one before" absent "${app}/Retired.dll"
+    check "the exchange with ${way} leaves the build directory 0755 and no staging directory" \
+        test "$(stat -c '%a' "${app}")" = 755 -a -z "$(find "${root}/usr/local/lib/atr-web" -maxdepth 1 -name '.*' -print -quit)"
+done
+printf 'previous' > "${app}/Previous.dll"
+env ATR_WEB_INSTALL_EXCHANGE_WITH=none bash "${INSTALL}" --root "${root}" --publish "${publish}" \
+    > "${scratch}/out" 2>&1 && status=0 || status=$?
+check "an update on a host with no way to exchange the build is refused" test "${status}" != 0
+check "the refusal names both ways and that the host is unchanged" \
+    grep -q 'mv --exchange (coreutils 9.5) or python3 with ctypes.*Nothing was *changed' <(tr '\n' ' ' < "${scratch}/out")
+check "the refused update left the build in place" test -f "${app}/Previous.dll"
+rm -f -- "${app}/Previous.dll"
+check "a first install needs no exchange, and runs on such a host" env ATR_WEB_INSTALL_EXCHANGE_WITH=none \
+    bash "${INSTALL}" --root "${scratch}/first-without-exchange" --publish "${publish}" "${TLS[@]}"
+
 # --- The certificate directory ----------------------------------------------------------------------------------------
 stopped_before_the_build() { [[ -e "$1/usr/local/lib/atr-web/eye/Previous.dll" ]]; }
 certs="${etc}/ws-certs.d"
