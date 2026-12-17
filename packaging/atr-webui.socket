@@ -9,7 +9,7 @@
 # unreserved_port_t, which ATR's localipc group opens to agent sessions.
 [Unit]
 Description=ATR Web: listener for the read-only web view of ATR's reports
-Documentation=https://github.com/dagnodes/atr-webui
+Documentation=https://github.com/dagnodes/atr-web
 
 [Socket]
 ListenStream=127.0.0.1:28626

@@ -15,7 +15,7 @@
 # ProcSubset=pid is not set: the runtime reads /proc/meminfo for the GC's memory figures.
 [Unit]
 Description=ATR Web: read-only web view of ATR's reports
-Documentation=https://github.com/dagnodes/atr-webui
+Documentation=https://github.com/dagnodes/atr-web
 Requires=atr-webui.socket
 After=atr-webui.socket
 

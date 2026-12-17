@@ -18,7 +18,7 @@
 # the filter does.
 [Unit]
 Description=ATR Web: save a snapshot of ATR's reports
-Documentation=https://github.com/dagnodes/atr-webui
+Documentation=https://github.com/dagnodes/atr-web
 After=local-fs.target
 
 [Service]
