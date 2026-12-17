@@ -1,4 +1,14 @@
 <Solution>
+  <Folder Name="/ATR.Web.Client/">
+    <File Path="src/ATR.Web.Client/angular.json" />
+    <File Path="src/ATR.Web.Client/ng-openapi-gen.json" />
+    <File Path="src/ATR.Web.Client/openapi.json" />
+    <File Path="src/ATR.Web.Client/package.json" />
+    <File Path="src/ATR.Web.Client/proxy.conf.json" />
+    <File Path="src/ATR.Web.Client/tsconfig.json" />
+    <File Path="src/ATR.Web.Client/tsconfig.app.json" />
+    <File Path="src/ATR.Web.Client/tsconfig.spec.json" />
+  </Folder>
   <Project Path="src/ATR.Web.Eye/ATR.Web.Eye.csproj" />
   <Project Path="src/ATR.Web.ServiceInterface/ATR.Web.ServiceInterface.csproj" />
   <Project Path="src/ATR.Web.ServiceModel/ATR.Web.ServiceModel.csproj" />
