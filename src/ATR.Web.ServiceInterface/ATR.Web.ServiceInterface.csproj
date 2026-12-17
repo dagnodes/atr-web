@@ -11,6 +11,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ATR.Web.Platform\ATR.Web.Platform.csproj" />
     <ProjectReference Include="..\ATR.Web.PlatformModel\ATR.Web.PlatformModel.csproj" />
+    <ProjectReference Include="..\..\libs\atr-bindings\src\DagNodes.ATR.Contracts\DagNodes.ATR.Contracts.csproj" />
     <ProjectReference Include="..\ATR.Web.ServiceModel\ATR.Web.ServiceModel.csproj" />
   </ItemGroup>
 </Project>

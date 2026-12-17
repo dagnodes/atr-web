@@ -6,8 +6,6 @@ internal static class RepositoryPaths
 {
     public static string Root { get; } = FindRoot();
 
-    public static string Vectors => Path.Combine(Root, "tests", "vectors", "vectors.json");
-
     public static string Fixture(string name) => Path.Combine(Root, "tests", "fixtures", "snapshots", name);
 
     private static string FindRoot()

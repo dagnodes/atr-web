@@ -40,10 +40,11 @@ files.
 | `src/ATR.Web.Eye` | ATR Eye's host: `Program.cs`, which composes the platform and the reports feature, and the snapshot settings |
 | `src/ATR.Web.Platform` | what a host needs and no ATR report is part of: API keys, sessions and the access gate (`Access/`), the error pipeline (`Errors/`), the sign-in and sign-out endpoints, paging (`Paging/`), and `Configure/`, which sets up the listener with its limits, TLS, the check of `Host`, logging and the client's static files |
 | `src/ATR.Web.PlatformModel` | the API's envelope types and the session's request and payload types |
-| `src/ATR.Web.ServiceInterface` | the reports feature: its endpoints, the record parser and the snapshot reader (`Records/`) |
+| `src/ATR.Web.ServiceInterface` | the reports feature: its endpoints, and the snapshot reader and the verdicts (`Records/`) |
 | `src/ATR.Web.ServiceModel` | the reports' request, payload and envelope types |
 | `src/ATR.Web.Client` | the Angular client, which builds into `src/ATR.Web.Eye/wwwroot`; its `src/api/` is generated from `openapi.json` |
-| `tests/ATR.Web.Tests` | the backend's NUnit tests; `tests/fixtures/` and `tests/vectors/` are their inputs |
+| `tests/ATR.Web.Tests` | the backend's NUnit tests; `tests/fixtures/` holds the snapshots they read |
+| `libs/atr-bindings` | a library kept apart, which a package is meant to replace: `DagNodes.ATR.Contracts`, the strict decoder of `ai-tools-records(5)` with its severities and the exit fold, which references .NET alone, and its tests with the vectors they replay |
 | `packaging/` | the systemd units, the collector that saves the snapshots, the certificate script and `install.sh`; `tests/packaging/` holds their shell tests |
 | `selinux/policy/` | the SELinux module that declares the port's type, under `GPL-2.0-or-later` |
 

@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Adapted from the reference reader in tools-agent-tools-restricted, docs/system/record-streams.md. The rules are
-// those of ai-tools-records(5), FIELD ENCODING and ITEMS; tests/vectors/vectors.json holds the answers the page's own
-// Python decoder gives, and RecordStreamTests replays them.
+// those of ai-tools-records(5), FIELD ENCODING and ITEMS; tests/vectors/vectors.json of this library holds the answers
+// the page's own Python decoder gives, and RecordStreamTests replays them.
 using System.Text;
 
-namespace ATR.Web.ServiceInterface.Records;
+namespace DagNodes.ATR.Contracts.Records;
 
 /// <summary>The field encoding and item rules of <c>ai-tools-records(5)</c>. Each method throws
 /// <see cref="FormatException"/> on input the rules reject; the message names the rule, never the input.</summary>
-internal static class RecordStream
+#pragma warning disable CA1711 // "record stream" is the page's name for what this reads; the suffix claims no System.IO.Stream
+public static class RecordStream
+#pragma warning restore CA1711
 {
-    internal static readonly string[] CanonicalColumns =
+    /// <summary>The columns every stream's header holds, in the order a producer writes them.</summary>
+    public static IReadOnlyList<string> CanonicalColumns { get; } =
     [
         "observed-at", "occurred-at", "code", "record-id", "severity", "finding",
         "subject-type", "operator", "item", "subject", "detail",

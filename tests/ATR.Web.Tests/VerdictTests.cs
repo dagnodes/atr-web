@@ -1,15 +1,16 @@
 using ATR.Web.ServiceInterface.Records;
 using ATR.Web.ServiceModel.Types;
+using DagNodes.ATR.Contracts.Records;
 
 namespace ATR.Web.Tests;
 
 [TestFixture]
 public sealed class VerdictTests
 {
-    private const AtrSeverity Ok = AtrSeverity.Ok;
-    private const AtrSeverity Info = AtrSeverity.Info;
-    private const AtrSeverity Attention = AtrSeverity.Attention;
-    private const AtrSeverity Unreadable = AtrSeverity.Unreadable;
+    private const RecordSeverity Ok = RecordSeverity.Ok;
+    private const RecordSeverity Info = RecordSeverity.Info;
+    private const RecordSeverity Attention = RecordSeverity.Attention;
+    private const RecordSeverity Unreadable = RecordSeverity.Unreadable;
 
     [TestCase(0, AtrVerdict.Clean)]
     [TestCase(4, AtrVerdict.Attention)]
@@ -21,15 +22,6 @@ public sealed class VerdictTests
     public void TheExitStatusStatesTheVerdict(int exitCode, AtrVerdict expected)
     {
         Assert.That(Verdicts.FromExit(exitCode), Is.EqualTo(expected));
-    }
-
-    [TestCase(new AtrSeverity[0], 0)]
-    [TestCase(new[] { Ok, Info }, 0)]
-    [TestCase(new[] { Ok, Attention, Info }, 4)]
-    [TestCase(new[] { Attention, Unreadable, Attention }, 5)]
-    public void TheFoldIsThePageFold(AtrSeverity[] severities, int expected)
-    {
-        Assert.That(Verdicts.Fold(severities), Is.EqualTo(expected));
     }
 
     [TestCase(0, AtrVerdict.Clean)]
@@ -64,7 +56,7 @@ public sealed class VerdictTests
     [TestCase(4, new[] { Unreadable })]
     [TestCase(4, new[] { Ok, Info })]
     [TestCase(5, new[] { Attention })]
-    public void ARowStreamWhoseFoldDiffersFromTheExitIsMalformed(int exitCode, AtrSeverity[] severities)
+    public void ARowStreamWhoseFoldDiffersFromTheExitIsMalformed(int exitCode, RecordSeverity[] severities)
     {
         var outcome = Verdicts.ForRecords(exitCode, severities);
         Assert.That((outcome.Verdict, outcome.ErrorCode, outcome.Counts),

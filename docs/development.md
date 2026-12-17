@@ -221,7 +221,7 @@ By hand, for another symptom of a shared tree (`CS0006`, `NETSDK1064`, `MSB3021`
 `.claude/rules/shared-tree.rule.md` lists them):
 
 ```bash
-find src/*/bin src/*/obj tests/*/bin tests/*/obj -type f -delete
+find src/*/bin src/*/obj tests/*/bin tests/*/obj libs/*/*/*/bin libs/*/*/*/obj -type f -delete
 dotnet restore ATR.Web.slnx
 ```
 

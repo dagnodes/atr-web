@@ -1,9 +1,10 @@
 using System.Text.Json;
-using ATR.Web.ServiceInterface.Records;
+using DagNodes.ATR.Contracts.Records;
 
-namespace ATR.Web.Tests;
+namespace DagNodes.ATR.Contracts.Tests;
 
-/// <summary>Replays tests/vectors/vectors.json, the answers the reference decoder of ai-tools-records(5) gives.</summary>
+/// <summary>Replays tests/vectors/vectors.json, the answers the reference decoder of ai-tools-records(5) gives. The
+/// build copies the file beside the test assembly.</summary>
 [TestFixture]
 public sealed class RecordStreamTests
 {
@@ -23,7 +24,7 @@ public sealed class RecordStreamTests
 
     private static JsonElement LoadVectors()
     {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(RepositoryPaths.Vectors));
+        using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "vectors.json")));
         return document.RootElement.Clone();
     }
 
@@ -96,7 +97,7 @@ public sealed class RecordStreamTests
         {
             Assert.That(rows.Select(row => row.ToDictionary(p => p.Key, p => Convert.ToHexStringLower(p.Value))),
                 Is.EqualTo(expectedRows));
-            Assert.That(Verdicts.Fold(rows.Select(row => RecordMapping.ParseSeverity(row["severity"]).Severity)),
+            Assert.That(RecordExit.Fold(rows.Select(row => RecordSeverities.FromField(row["severity"]))),
                 Is.EqualTo(vector.GetProperty("exit").GetInt32()), "the fold of the rows' severities");
         }
     }

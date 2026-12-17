@@ -107,6 +107,7 @@
           "ATR.Web.Platform": "[1.0.0, )",
           "ATR.Web.PlatformModel": "[1.0.0, )",
           "ATR.Web.ServiceModel": "[1.0.0, )",
+          "DagNodes.ATR.Contracts": "[1.0.0, )",
           "Microsoft.AspNetCore.OpenApi": "[10.0.16, )"
         }
       },
@@ -115,6 +116,9 @@
         "dependencies": {
           "ATR.Web.PlatformModel": "[1.0.0, )"
         }
+      },
+      "dagnodes.atr.contracts": {
+        "type": "Project"
       },
       "Microsoft.AspNetCore.OpenApi": {
         "type": "CentralTransitive",

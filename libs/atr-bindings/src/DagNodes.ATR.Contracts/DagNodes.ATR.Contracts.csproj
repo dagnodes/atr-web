@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The strict decoder of ai-tools-records(5), its severities and the exit fold. References no project, no package
+       and no framework beside .NET's own, and starts no process, so a web host and a program that is not one read
+       a record with the same code. -->
+</Project>

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using ATR.Web.Platform.Paging;
 using ATR.Web.ServiceModel.Types;
+using DagNodes.ATR.Contracts.Records;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -207,10 +208,12 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
             return Reading(Verdicts.ForRecords(exitCode.Value, []), exitCode, null, null);
         }
 
+        List<Dictionary<string, byte[]>> rows;
         List<AtrRecordInfo> records;
         try
         {
-            records = RecordStream.Read(stdout).Select(RecordMapping.ToInfo).ToList();
+            rows = RecordStream.Read(stdout);
+            records = rows.Select(RecordMapping.ToInfo).ToList();
         }
         catch (FormatException exception)
         {
@@ -218,7 +221,8 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
             return Reading(Verdicts.Malformed(ReportErrorCodes.StreamMalformed), exitCode, null, null);
         }
 
-        var outcome = Verdicts.ForRecords(exitCode.Value, records.Select(record => record.Severity).ToList());
+        var outcome = Verdicts.ForRecords(exitCode.Value,
+            rows.Select(row => RecordSeverities.FromField(row["severity"])).ToList());
         if (outcome.Verdict == AtrVerdict.Malformed)
         {
             Log.ReportMalformed(logger, report.Name, runId, outcome.ErrorCode!, "the exit status differs from the fold");
