@@ -108,13 +108,13 @@ done
 readonly root publish label_port new_api_key tls_args
 
 # --- Transition from the atr-webui names ------------------------------------------------------------------------------
-# Temporary. This block, the three lines below that call it (each marked "Transition"), their checks in
+# Temporary. This block, the lines below that call it (each marked "Transition"), their checks in
 # tests/packaging/install.sh and docs/transition-from-atr-webui.md go before the first tagged release.
 #
 # The script neither reads nor changes an install under the atr-webui names: its units, directories, account and
 # group. It says that such an install is there, names the units to disable, since atr-webui.socket holds the port
-# atr-web-eye.socket binds, and gives the captures of a tree the operator moved to /var/lib/atr-web the group the
-# units read them through.
+# atr-web-eye.socket binds, gives the captures of a tree the operator moved to /var/lib/atr-web the group the
+# units read them through, and refuses a publish directory that was built before the names.
 readonly EARLIER_UNITS=(atr-webui.socket atr-webui.service atr-webui-snapshot.timer atr-webui-snapshot.service)
 readonly TRANSITION_DOC=docs/transition-from-atr-webui.md
 
@@ -160,6 +160,15 @@ regroup_captures() {
         "${tree}" "${other}" "$(stat -c '%G' -- "${other}")" "${group}"
     chgrp -hR -- "${group}" "${tree}"
 }
+
+# Transition: a publish directory that was built before the present names. install.sh installs the directory as it
+# is, and such a build reads its snapshots from /var/lib/atr-webui, which the move emptied and atr-web-eye.service
+# does not open: the service would start and answer every report with a 503.
+if grep -q 'atr-webui' -- "${publish}/appsettings.json" 2> /dev/null; then
+    die "${publish} holds a build from before the present names: its appsettings.json names an atr-webui path,
+  which atr-web-eye.service does not read. Build again (rm -rf publish, then the client build and dotnet publish of
+  docs/install.md). Nothing was changed"
+fi
 
 # Transition: said before the first refusal, which on such a host is commonly that of a first install without
 # --tls-org and --tls-unit.

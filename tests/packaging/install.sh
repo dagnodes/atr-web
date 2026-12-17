@@ -896,6 +896,17 @@ earlier_publish="${scratch}/earlier-publish"
 mkdir -p "${earlier_publish}/wwwroot"
 printf 'dll' > "${earlier_publish}/ATR.Web.Eye.dll"
 printf '<html></html>' > "${earlier_publish}/wwwroot/index.html"
+printf '{ "Snapshots": { "Root": "/var/lib/atr-web/snapshots" } }\n' > "${earlier_publish}/appsettings.json"
+# A publish directory that was built before the present names reads its snapshots from the earlier path, which the
+# move emptied: it is refused before the first change, and the one built since, above, is what the block installs.
+stale_publish="${scratch}/stale-publish"
+cp -R -- "${earlier_publish}" "${stale_publish}"
+printf '{ "Snapshots": { "Root": "/var/lib/atr-webui/snapshots" } }\n' > "${stale_publish}/appsettings.json"
+install_under 022 --root "${scratch}/stale" --publish "${stale_publish}" "${TLS[@]}" > "${scratch}/out" 2>&1 \
+    && status=0 || status=$?
+check "a publish directory built before the present names is refused" test "${status}" != 0
+check "the refusal says to build again" grep -q 'holds a build from before the present names' "${scratch}/out"
+check "the refused run wrote no file" absent "${scratch}/stale"
 earlier_state > "${scratch}/earlier.before"
 check "a run without --tls-org beside an install under the atr-webui names is refused, as a first install is" \
     fails install_under 022 --root "${earlier}" --publish "${earlier_publish}"

@@ -38,13 +38,16 @@ files is already there, the line fails and does not put the earlier directory in
 a first install under the present names ran beside the earlier one. The two installs then have keys and roots of
 their own, and these lines do not merge them: keep one, and move the other's directories out of the way first.
 
-A unit's drop-in directory moves to the present unit's name, for each unit the host has one for:
+A unit's drop-in directory moves to the present unit's name. Each line moves the directory of one unit and does
+not change a file for a unit without one:
 
 ```bash
-sudo mv -T /etc/systemd/system/atr-webui.socket.d /etc/systemd/system/atr-web-eye.socket.d
-sudo mv -T /etc/systemd/system/atr-webui.service.d /etc/systemd/system/atr-web-eye.service.d
-sudo mv -T /etc/systemd/system/atr-webui-snapshot.service.d /etc/systemd/system/atr-web-collector.service.d
-sudo mv -T /etc/systemd/system/atr-webui-snapshot.timer.d /etc/systemd/system/atr-web-collector.timer.d
+cd /etc/systemd/system
+[ ! -d atr-webui.socket.d ] || sudo mv -T atr-webui.socket.d atr-web-eye.socket.d
+[ ! -d atr-webui.service.d ] || sudo mv -T atr-webui.service.d atr-web-eye.service.d
+[ ! -d atr-webui-snapshot.service.d ] || sudo mv -T atr-webui-snapshot.service.d atr-web-collector.service.d
+[ ! -d atr-webui-snapshot.timer.d ] || sudo mv -T atr-webui-snapshot.timer.d atr-web-collector.timer.d
+cd -
 ```
 
 The drop-ins hold the listener's addresses and the names the service answers to
@@ -52,12 +55,17 @@ The drop-ins hold the listener's addresses and the names the service answers to
 units start. A drop-in that names an earlier unit or path, such as `Snapshots__Root=/var/lib/atr-webui/snapshots`,
 takes the present name by hand.
 
-## 3. Install and start the listener
+## 3. Build, install and start the listener
 
 ```bash
+npm ci --prefix src/ATR.Web.Client && npm run --prefix src/ATR.Web.Client build
+rm -rf publish && dotnet publish src/ATR.Web.Eye -c Release -o publish
 sudo bash packaging/install.sh
 sudo systemctl start atr-web-eye.socket
 ```
+
+`install.sh` installs `publish/` as it is, so the build is of this checkout: a `publish/` from before the present
+names reads its snapshots from `/var/lib/atr-webui`, and `install.sh` refuses it.
 
 `install.sh` finds the certificate pair, the key file and the session key in place: it checks the pair and keeps the
 secrets, so the root that clients trust and each browser session stay valid. It gives the entries of
@@ -77,7 +85,8 @@ The line prints `"snapshotId":"<id>"` with the id block 1 printed: the service r
 the key that moved. It does not print a line, and fails, where the service refused the key or answered with an error, since
 `-f` makes `curl` fail on such an answer, and where the service found no snapshot, since the overview then has no
 `snapshotId`. The name, the port and the root in the line are those of an install without drop-ins; a host with
-another name or port, or with an operator's certificate, uses its own.
+another name or port, or with an operator's certificate, uses its own. After a line that printed no id,
+`sudo journalctl -u atr-web-eye.service -n 20` has the reason the service logged.
 
 ```bash
 sudo systemctl enable --now atr-web-eye.socket atr-web-collector.timer
@@ -124,15 +133,16 @@ does not replace. `rmdir` removes the two only while they are empty. The `chgrp`
 the group `atr-webui.service` reads it through. Each operator who moved an API key runs the last line.
 
 ```bash
-sudo mv -T /etc/systemd/system/atr-web-eye.socket.d /etc/systemd/system/atr-webui.socket.d
-sudo mv -T /etc/systemd/system/atr-web-eye.service.d /etc/systemd/system/atr-webui.service.d
-sudo mv -T /etc/systemd/system/atr-web-collector.service.d /etc/systemd/system/atr-webui-snapshot.service.d
-sudo mv -T /etc/systemd/system/atr-web-collector.timer.d /etc/systemd/system/atr-webui-snapshot.timer.d
+cd /etc/systemd/system
+[ ! -d atr-web-eye.socket.d ] || sudo mv -T atr-web-eye.socket.d atr-webui.socket.d
+[ ! -d atr-web-eye.service.d ] || sudo mv -T atr-web-eye.service.d atr-webui.service.d
+[ ! -d atr-web-collector.service.d ] || sudo mv -T atr-web-collector.service.d atr-webui-snapshot.service.d
+[ ! -d atr-web-collector.timer.d ] || sudo mv -T atr-web-collector.timer.d atr-webui-snapshot.timer.d
+cd -
 sudo systemctl daemon-reload
 ```
 
-Run the line of each drop-in directory that block 2 moved, and take back each edit made there by hand, before the
-reload. The earlier units then start with the addresses and names they had:
+Take back each edit made in a drop-in by hand before the reload. The earlier units then start with the addresses and names they had:
 
 ```bash
 sudo systemctl start atr-webui.socket
