@@ -9,7 +9,7 @@ a crypto-policy subpolicy of the host (`update-crypto-policies`), not a setting 
 
 ## The certificate directory
 
-`/etc/atr-webui/ws-certs.d` holds the certificates the service may present, in the form Cockpit uses, per base name:
+`/etc/atr-web/eye/ws-certs.d` holds the certificates the service may present, in the form Cockpit uses, per base name:
 
 | File | Mode | Holds |
 |---|---|---|
@@ -21,10 +21,10 @@ A file counts when it is a regular file named `<base>.cert`, `<base>.key` or `<b
 `[A-Za-z0-9][A-Za-z0-9.-]{0,63}`; a name with `_` never counts, since systemd names a file in a subdirectory after its
 path with `_`. The service presents the `.cert` whose complete file name is last in byte order,
 with the `.key` of the same base name, as `cockpit-tls` does, and does not start when that pair fails a check: it
-does not fall back to an earlier pair. `/etc/atr-webui` is `root:root 0755`, so a client reads the public files in
+does not fall back to an earlier pair. `/etc/atr-web/eye` is `root:root 0755`, so a client reads the public files in
 place; `api-keys`, `session-key` and every `.key` stay 0600.
 
-`atr-webui.service` loads the directory with `LoadCredential=tls:/etc/atr-webui/ws-certs.d`, which copies each file
+`atr-web-eye.service` loads the directory with `LoadCredential=tls:/etc/atr-web/eye/ws-certs.d`, which copies each file
 when the service starts: a replaced file reaches the service at its next restart. The service receives every key of
 the directory, so a backup or a replaced set is kept outside it. systemd holds all of the unit's credentials to 1 MB
 together, and the service reads a `.cert`, a `.key` or a `-ca.pem` of 256 KiB (262144 bytes) at most; `check` fails
@@ -40,7 +40,7 @@ an error from its end on; it goes on presenting that chain, which clients then r
 on a request, so a host nobody reads logs nothing: `check` reports the files' days left at any time.
 
 ```bash
-sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh check
+sudo /usr/local/libexec/atr-web/atr-web-certificate.sh check
 ```
 
 `check` runs the same file checks on the selected pair, prints what a client sees, and prints an `openssl s_client`
@@ -57,13 +57,13 @@ memory, signs the leaf, and drops the key: nothing signs under that root again, 
 root, which every client imports again.
 
 ```bash
-sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh generate --replace
-sudo systemctl restart atr-webui.service
+sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace
+sudo systemctl restart atr-web-eye.service
 ```
 
 `generate --replace` draws a new set and keeps the organisation, the unit, the node, the names and the algorithm of
 the one it replaces; `--tls-host`, `--tls-ip`, `--tls-no-ip`, `--tls-node` and `--tls-algorithm` (`ecdsa-p384`,
-`ml-dsa-65`, `ml-dsa-87`) change them. The replaced set moves to `/etc/atr-webui/ws-certs.previous`, and `restore`
+`ml-dsa-65`, `ml-dsa-87`) change them. The replaced set moves to `/etc/atr-web/eye/ws-certs.previous`, and `restore`
 returns to it while a client still trusts the old root. A run that was stopped in the middle is finished or undone
 by the next run of the script or of `install.sh`.
 
@@ -71,9 +71,9 @@ The yearly replacement, in this order:
 
 1. `generate --replace`, and compare the root's SHA-256 fingerprint it prints with the new `0-self-signed-ca.pem`;
 2. import the new root on every client, keeping the old one, which the running service's leaf still needs;
-3. `systemctl restart atr-webui.service`, which presents the new leaf from then on;
+3. `systemctl restart atr-web-eye.service`, which presents the new leaf from then on;
 4. verify the service under the new root alone, with the `openssl s_client` line that `check` prints or
-   `curl --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem https://atr.localhost:28626/up`;
+   `curl --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr.localhost:28626/up`;
 5. remove the old root from the clients.
 
 A `restore` takes effect the same way, at the service's next restart. An expired certificate is replaced the same
@@ -86,13 +86,13 @@ that reaches the socket while the service is stopped, or a restart, can receive 
 set beside a file of the other. The service checks what it received and does not start, so nothing is presented
 from a mixed set; the unit's `Restart=on-failure` starts it again, and that start reads the finished set. Where
 the journal shows a failed start from that moment and the service has not come back,
-`sudo systemctl restart atr-webui.service`. To rule the moment out, at the price of a service that is down while
+`sudo systemctl restart atr-web-eye.service`. To rule the moment out, at the price of a service that is down while
 the script runs, stop both units around it:
 
 ```bash
-sudo systemctl stop atr-webui.socket atr-webui.service
-sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh generate --replace
-sudo systemctl start atr-webui.socket
+sudo systemctl stop atr-web-eye.socket atr-web-eye.service
+sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace
+sudo systemctl start atr-web-eye.socket
 ```
 
 The order matters more in a browser. A response under `atr.localhost` carries
@@ -110,13 +110,13 @@ Where importing a root on every client at each renewal costs more than keeping a
 root's key and signs later leaves under the same root:
 
 ```bash
-sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh generate --replace --tls-keep-root /run/media/admin/vault
-sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh generate --replace \
-    --tls-root-key /run/media/admin/vault/atr-webui-root_node-a_20261213T150207Z.key
+sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace --tls-keep-root /run/media/admin/vault
+sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace \
+    --tls-root-key /run/media/admin/vault/atr-web-eye-root_node-a_20261213T150207Z.key
 ```
 
 The first command writes the new root's key and certificate into the named directory, which must exist and lie outside
-`/etc/atr-webui`: an external encrypted drive, mounted for the run, is the place for it. The key is encrypted
+`/etc/atr-web/eye`: an external encrypted drive, mounted for the run, is the place for it. The key is encrypted
 (PKCS #8, AES-256, PBKDF2-SHA256 with 600000 iterations) under a passphrase of 12 characters or more that the script
 reads from the terminal, never from an argument, the environment or a file. A kept root lasts five years
 (`--tls-root-days` changes it); each leaf lasts 397 days, and ends with the root at the latest. The second command
@@ -131,11 +131,11 @@ addresses, until the root ends. `install.sh` never keeps a root.
 An operator's pair from the organisation's own CA, copied as root, the key first:
 
 ```bash
-sudo install -m 0600 -o root -g root site.key /etc/atr-webui/ws-certs.d/50-site.key
-sudo install -m 0644 -o root -g root site-chain.pem /etc/atr-webui/ws-certs.d/50-site.cert
-sudo install -m 0644 -o root -g root site-root.pem /etc/atr-webui/ws-certs.d/50-site-ca.pem
-sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh check
-sudo systemctl restart atr-webui.service
+sudo install -m 0600 -o root -g root site.key /etc/atr-web/eye/ws-certs.d/50-site.key
+sudo install -m 0644 -o root -g root site-chain.pem /etc/atr-web/eye/ws-certs.d/50-site.cert
+sudo install -m 0644 -o root -g root site-root.pem /etc/atr-web/eye/ws-certs.d/50-site-ca.pem
+sudo /usr/local/libexec/atr-web/atr-web-certificate.sh check
+sudo systemctl restart atr-web-eye.service
 ```
 
 Any name that sorts after `0-self-signed` is selected. The `-ca.pem` is optional: without it the chain is not checked
@@ -147,7 +147,7 @@ which. The scripts of this project never write, replace or remove a file whose n
 ## Trust
 
 ```bash
-curl --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem https://atr.localhost:28626/up
+curl --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr.localhost:28626/up
 ```
 
 A browser imports the selected pair's `-ca.pem` as a certificate authority, after the operator compares its SHA-256
@@ -157,7 +157,7 @@ holds the browser's own client certificates and their keys. In Firefox:
 1. Where an exception was accepted for the address before, remove it: Settings, Privacy & Security, Certificates,
    View Certificates, **Servers**, the entry for `atr.localhost:28626`, Delete. An exception hides whether the root
    works.
-2. **Authorities**, Import, and the file `/etc/atr-webui/ws-certs.d/0-self-signed-ca.pem`; in the file dialog,
+2. **Authorities**, Import, and the file `/etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem`; in the file dialog,
    Ctrl+L takes a typed path. Tick **Trust this CA to identify websites** alone.
 3. View the imported authority and compare its SHA-256 fingerprint with the root's that `generate` and `check`
    print.
@@ -168,15 +168,15 @@ do, does not take the root's word for another site. After `generate --replace` t
 way, and the old one is deleted from Authorities once the service presents the new leaf (the yearly replacement in
 [The generated set](#the-generated-set)). In Chrome: Settings, Privacy and security, Security, Manage certificates,
 then the authorities installed by the user. A managing machine keeps the root under the name `check` prints,
-`atr-webui-root_<node>_<time>.pem`. The Firefox steps are checked on EL10; the Chrome path is not.
+`atr-web-eye-root_<node>_<time>.pem`. The Firefox steps are checked on EL10; the Chrome path is not.
 
 ## Addresses: socket drop-ins
 
 The address is the socket unit's, and a drop-in changes it; `install.sh` replaces its unit files and never writes into
-`atr-webui.socket.d` or `atr-webui.service.d`. The service serves every socket it is passed:
+`atr-web-eye.socket.d` or `atr-web-eye.service.d`. The service serves every socket it is passed:
 
 ```ini
-# /etc/systemd/system/atr-webui.socket.d/listen.conf
+# /etc/systemd/system/atr-web-eye.socket.d/listen.conf
 [Socket]
 ListenStream=
 ListenStream=127.0.0.1:28626
@@ -195,7 +195,7 @@ operator's test. It needs all of:
   lines in a drop-in of the service; with `Session:Host` set to that name, `atr.localhost` serves API keys alone:
 
   ```ini
-  # /etc/systemd/system/atr-webui.service.d/name.conf
+  # /etc/systemd/system/atr-web-eye.service.d/name.conf
   [Service]
   Environment=AllowedHosts=atr.localhost;atr.example.org
   Environment=Session__Host=atr.example.org
@@ -206,7 +206,7 @@ operator's test. It needs all of:
   had, so a regeneration names `atr.localhost` again beside the new name, and an address again where it keeps one:
 
   ```bash
-  sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh generate --replace \
+  sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace \
       --tls-host atr.localhost --tls-host atr.example.org --tls-ip 192.0.2.10
   ```
 

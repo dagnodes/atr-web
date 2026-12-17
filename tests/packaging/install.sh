@@ -9,8 +9,9 @@
 # a second install.sh does not run beside the first. The certificate step: a first install generates the set and
 # needs --tls-org and --tls-unit, a run with a pair keeps it, an operator's pair is checked and never replaced, an
 # emptied directory or leftover files stop the run, a pair that fails its check stops it before the build is
-# exchanged, a stopped publication is finished or undone, /etc/atr-webui opens to 0755 only after its entries are
-# private by their own modes, and a socket drop-in outlasts an install. The host steps (sysusers, tmpfiles,
+# exchanged, a stopped publication is finished or undone, /etc/atr-web and /etc/atr-web/eye open to 0755 only after
+# their entries are private by their own modes or certificates by their content, a file or a link at a path of this
+# install stops the run, and a socket drop-in outlasts an install. The host steps (sysusers, tmpfiles,
 # semanage, restorecon, systemctl) are skipped under --root and are the operator's acceptance run, as is the key file
 # written through runuser. What install.sh prints after those steps is checked twice: remaining_steps is called with
 # the host's answers stubbed, and every printed command is read from the script, where each one that needs root
@@ -89,24 +90,25 @@ root="${scratch}/root"
 readonly TLS=(--tls-org DagNodes --tls-unit TEST --tls-node scratch)
 first_run() { install_under 077 --root "${root}" --publish "${publish}" "${TLS[@]}" > "${scratch}/first-run" 2>&1; }
 check "install.sh exits 0 under --root and a umask of 077" first_run
-app="${root}/usr/local/lib/atr-webui"
-libexec="${root}/usr/local/libexec/atr-webui"
+app="${root}/usr/local/lib/atr-web/eye"
+libexec="${root}/usr/local/libexec/atr-web"
 check "the application directory is 0755" mode_is 755 "${app}"
+check "the directory above it holds ATR Eye's build alone" test "$(ls -A "${root}/usr/local/lib/atr-web")" = eye
 check "the collector's directory is 0755" mode_is 755 "${libexec}"
 check "the backend is in place, 0644" mode_is 644 "${app}/ATR.Web.Eye.dll"
 check "the client is in place, 0644" mode_is 644 "${app}/wwwroot/media/logo.png"
 check "a published directory is 0755" mode_is 755 "${app}/wwwroot/media"
-check "the collector is 0755" mode_is 755 "${root}/usr/local/libexec/atr-webui/atr-webui-snapshot.sh"
-for unit in atr-webui.socket atr-webui.service atr-webui-snapshot.service atr-webui-snapshot.timer; do
+check "the collector is 0755" mode_is 755 "${root}/usr/local/libexec/atr-web/atr-web-collector.sh"
+for unit in atr-web-eye.socket atr-web-eye.service atr-web-collector.service atr-web-collector.timer; do
     check "${unit} is installed, 0644" mode_is 644 "${root}/etc/systemd/system/${unit}"
 done
-check "sysusers.d/atr-webui.conf is installed, 0644" mode_is 644 "${root}/etc/sysusers.d/atr-webui.conf"
-check "tmpfiles.d/atr-webui.conf is installed, 0644" mode_is 644 "${root}/etc/tmpfiles.d/atr-webui.conf"
+check "sysusers.d/atr-web.conf is installed, 0644" mode_is 644 "${root}/etc/sysusers.d/atr-web.conf"
+check "tmpfiles.d/atr-web.conf is installed, 0644" mode_is 644 "${root}/etc/tmpfiles.d/atr-web.conf"
 
 # The secrets of the first run: the session key, the key file's one line, and the operator's key that line is the
 # hash of. ${root}/root stands in for the operator's home under --root.
-etc="${root}/etc/atr-webui"
-operator_key="${root}/root/.config/atr-webui/api-key"
+etc="${root}/etc/atr-web/eye"
+operator_key="${root}/root/.config/atr-web/eye/api-key"
 readonly KEY_FORM='^atr\.[0-9a-f]{8}\.[A-Za-z0-9_-]{64}$' LINE_FORM='^operator [0-9a-f]{8} [0-9a-f]{64}$'
 # line_matches_key: the one line of api-keys is "operator", the prefix of the operator's key and that key's SHA-256.
 line_matches_key() {
@@ -151,14 +153,50 @@ check "the units and the configuration files are 0644 after both runs" only_mode
 check "a second run removes a file the build no longer ships" absent "${app}/Retired.dll"
 check "a second run removes the backend of a build from before the rename" absent "${app}/ATR.WebUI.dll"
 check "a second run leaves no staging directory" \
-    test -z "$(find "${root}/usr/local/lib" -maxdepth 1 -name '.atr-webui.*' -print -quit)"
+    test -z "$(find "${root}/usr/local/lib/atr-web" -maxdepth 1 -name '.*' -print -quit)"
+# The directories the apps share, made under the scratch directory's set-group-ID bit and default ACL.
+check "the directory that holds each app's build is 0755 after both runs" mode_is 755 "${root}/usr/local/lib/atr-web"
+check "the directory that holds each app's configuration is 0755 after both runs" mode_is 755 "${root}/etc/atr-web"
+
+# An installed build is exchanged for the new one in one step. mv has that as --exchange from coreutils 9.5 (EL10);
+# where it does not (EL9), install.sh makes the same system call through python3. A scratch install takes the way
+# from ATR_WEB_INSTALL_EXCHANGE_WITH, so both run here whichever this host would choose, and a host with neither
+# is refused before the first change.
+for way in mv python3; do
+    if [[ "${way}" == mv ]] && ! mv --help 2> /dev/null | grep -q -- '--exchange'; then
+        printf 'skip  an update exchanged with mv --exchange: this mv does not have the option\n'
+        continue
+    fi
+    if [[ "${way}" == python3 ]] && ! python3 -I -c 'import ctypes; ctypes.CDLL(None).renameat2' 2> /dev/null; then
+        printf 'skip  an update exchanged through python3: python3 with ctypes is not on this host\n'
+        continue
+    fi
+    printf 'old' > "${app}/Retired.dll"
+    printf 'old' > "${app}/ATR.Web.Eye.dll"
+    check "an update exchanged with ${way} exits 0" \
+        env ATR_WEB_INSTALL_EXCHANGE_WITH="${way}" bash "${INSTALL}" --root "${root}" --publish "${publish}"
+    check "the build exchanged with ${way} is the published one" cmp -s "${app}/ATR.Web.Eye.dll" "${publish}/ATR.Web.Eye.dll"
+    check "the build exchanged with ${way} holds no file of the one before" absent "${app}/Retired.dll"
+    check "the exchange with ${way} leaves the build directory 0755 and no staging directory" \
+        test "$(stat -c '%a' "${app}")" = 755 -a -z "$(find "${root}/usr/local/lib/atr-web" -maxdepth 1 -name '.*' -print -quit)"
+done
+printf 'previous' > "${app}/Previous.dll"
+env ATR_WEB_INSTALL_EXCHANGE_WITH=none bash "${INSTALL}" --root "${root}" --publish "${publish}" \
+    > "${scratch}/out" 2>&1 && status=0 || status=$?
+check "an update on a host with no way to exchange the build is refused" test "${status}" != 0
+check "the refusal names both ways and that the host is unchanged" \
+    grep -q 'mv --exchange (coreutils 9.5) or python3 with ctypes.*Nothing was *changed' <(tr '\n' ' ' < "${scratch}/out")
+check "the refused update left the build in place" test -f "${app}/Previous.dll"
+rm -f -- "${app}/Previous.dll"
+check "a first install needs no exchange, and runs on such a host" env ATR_WEB_INSTALL_EXCHANGE_WITH=none \
+    bash "${INSTALL}" --root "${scratch}/first-without-exchange" --publish "${publish}" "${TLS[@]}"
 
 # --- The certificate directory ----------------------------------------------------------------------------------------
-stopped_before_the_build() { [[ -e "$1/usr/local/lib/atr-webui/Previous.dll" ]]; }
+stopped_before_the_build() { [[ -e "$1/usr/local/lib/atr-web/eye/Previous.dll" ]]; }
 certs="${etc}/ws-certs.d"
 GEN=0-self-signed
 # certificate <root> <command...>: the checkout's certificate script on a scratch root.
-readonly CERT_SCRIPT="${here}/../../packaging/atr-webui-certificate.sh"
+readonly CERT_SCRIPT="${here}/../../packaging/atr-web-certificate.sh"
 certificate() { bash "${CERT_SCRIPT}" "$2" --root "$1" "${@:3}"; }
 check "the first run generated the set" \
     test -f "${certs}/${GEN}.cert" -a -f "${certs}/${GEN}.key" -a -f "${certs}/${GEN}-ca.pem"
@@ -166,11 +204,11 @@ check "the certificate directory is 0755" mode_is 755 "${certs}"
 check "the generated key is 0600" mode_is 600 "${certs}/${GEN}.key"
 check "the generated certificates are 0644" \
     test "$(stat -c '%a' "${certs}/${GEN}.cert" "${certs}/${GEN}-ca.pem" | tr '\n' ' ')" = "644 644 "
-check "the certificate script is installed beside the collector, 0755" mode_is 755 "${libexec}/atr-webui-certificate.sh"
+check "the certificate script is installed beside the collector, 0755" mode_is 755 "${libexec}/atr-web-certificate.sh"
 check "the first run names the root clients trust" grep -qF -- "Clients trust ${certs}/${GEN}-ca.pem" "${scratch}/first-run"
 check "the first run checked the pair it generated" grep -q -- "checking ${certs}/${GEN}.cert" "${scratch}/first-run"
 check "the service unit loads the certificate directory" \
-    grep -qx 'LoadCredential=tls:/etc/atr-webui/ws-certs.d' "${root}/etc/systemd/system/atr-webui.service"
+    grep -qx 'LoadCredential=tls:/etc/atr-web/eye/ws-certs.d' "${root}/etc/systemd/system/atr-web-eye.service"
 check "the first set's root carries the organisation and the unit" \
     grep -q 'O=DagNodes, OU=TEST' <(openssl x509 -in "${certs}/${GEN}-ca.pem" -noout -subject -nameopt RFC2253,sep_comma_plus_space,-dn_rev)
 check "the second run kept the pair" cmp -s "${certs}/${GEN}.cert" "${scratch}/leaf.first"
@@ -179,12 +217,12 @@ check "a --tls- option on a run with a pair is reported as not used" grep -q 'ar
 check "and the pair stays" cmp -s "${certs}/${GEN}.cert" "${scratch}/leaf.first"
 
 # A drop-in of the socket unit, which install.sh never writes, outlasts an install.
-mkdir -p "${root}/etc/systemd/system/atr-webui.socket.d"
+mkdir -p "${root}/etc/systemd/system/atr-web-eye.socket.d"
 printf '[Socket]\nListenStream=\nListenStream=127.0.0.1:28626\nListenStream=[::1]:28626\n' \
-    > "${root}/etc/systemd/system/atr-webui.socket.d/listen.conf"
-cp -- "${root}/etc/systemd/system/atr-webui.socket.d/listen.conf" "${scratch}/listen.conf"
+    > "${root}/etc/systemd/system/atr-web-eye.socket.d/listen.conf"
+cp -- "${root}/etc/systemd/system/atr-web-eye.socket.d/listen.conf" "${scratch}/listen.conf"
 check "a run with a socket drop-in exits 0" install_under 022 --root "${root}" --publish "${publish}"
-check "the drop-in is as it was" cmp -s "${root}/etc/systemd/system/atr-webui.socket.d/listen.conf" "${scratch}/listen.conf"
+check "the drop-in is as it was" cmp -s "${root}/etc/systemd/system/atr-web-eye.socket.d/listen.conf" "${scratch}/listen.conf"
 
 # A first install without the root's organisation and unit changes nothing.
 bare="${scratch}/bare"
@@ -194,82 +232,284 @@ install_under 022 --root "${bare}" --publish "${publish}" > "${scratch}/out" 2>&
 check "the refusal names both options" grep -q -- '--tls-org and --tls-unit' "${scratch}/out"
 check "the refused install installed nothing" test ! -e "${bare}/usr" -a ! -e "${bare}/etc"
 
-# The upgrade from a build without HTTPS: /etc/atr-webui is 0700 and holds the two secrets alone.
+# A configuration directory as a build without HTTPS made it: /etc/atr-web/eye is 0700 and holds the two secrets alone.
 keys_only="${scratch}/keys-only"
-mkdir -p "${keys_only}/etc"
-mkdir -m 0700 "${keys_only}/etc/atr-webui"
-cp -- "${etc}/api-keys" "${etc}/session-key" "${keys_only}/etc/atr-webui/"
-chmod 0600 "${keys_only}/etc/atr-webui/api-keys" "${keys_only}/etc/atr-webui/session-key"
+mkdir -p "${keys_only}/etc/atr-web"
+mkdir -m 0700 "${keys_only}/etc/atr-web/eye"
+cp -- "${etc}/api-keys" "${etc}/session-key" "${keys_only}/etc/atr-web/eye/"
+chmod 0600 "${keys_only}/etc/atr-web/eye/api-keys" "${keys_only}/etc/atr-web/eye/session-key"
 check "the upgrade from a build without certificates exits 0" \
     install_under 022 --root "${keys_only}" --publish "${publish}" "${TLS[@]}"
-check "the upgrade generated the set" test -f "${keys_only}/etc/atr-webui/ws-certs.d/${GEN}.cert"
-check "the upgrade opened /etc/atr-webui to 0755" mode_is 755 "${keys_only}/etc/atr-webui"
-check "the upgrade kept the key file" cmp -s "${keys_only}/etc/atr-webui/api-keys" "${etc}/api-keys"
-check "the upgrade kept the session key" cmp -s "${keys_only}/etc/atr-webui/session-key" "${etc}/session-key"
+check "the upgrade generated the set" test -f "${keys_only}/etc/atr-web/eye/ws-certs.d/${GEN}.cert"
+check "the upgrade opened /etc/atr-web/eye to 0755" mode_is 755 "${keys_only}/etc/atr-web/eye"
+check "the upgrade kept the key file" cmp -s "${keys_only}/etc/atr-web/eye/api-keys" "${etc}/api-keys"
+check "the upgrade kept the session key" cmp -s "${keys_only}/etc/atr-web/eye/session-key" "${etc}/session-key"
 
 # A file that is private through the directory alone stops the run before the directory opens.
 exposed="${scratch}/exposed"
-mkdir -p "${exposed}/etc"
-mkdir -m 0700 "${exposed}/etc/atr-webui"
-cp -- "${etc}/api-keys" "${etc}/session-key" "${exposed}/etc/atr-webui/"
-chmod 0600 "${exposed}/etc/atr-webui/api-keys" "${exposed}/etc/atr-webui/session-key"
-printf 'notes\n' > "${exposed}/etc/atr-webui/notes.txt"
-chmod 0644 "${exposed}/etc/atr-webui/notes.txt"
-mkdir "${exposed}/etc/atr-webui/backup"
-exposed_mode="$(stat -c '%a' "${exposed}/etc/atr-webui")"
+mkdir -p "${exposed}/etc/atr-web"
+mkdir -m 0700 "${exposed}/etc/atr-web/eye"
+cp -- "${etc}/api-keys" "${etc}/session-key" "${exposed}/etc/atr-web/eye/"
+chmod 0600 "${exposed}/etc/atr-web/eye/api-keys" "${exposed}/etc/atr-web/eye/session-key"
+printf 'notes\n' > "${exposed}/etc/atr-web/eye/notes.txt"
+chmod 0644 "${exposed}/etc/atr-web/eye/notes.txt"
+mkdir "${exposed}/etc/atr-web/eye/backup"
+exposed_mode="$(stat -c '%a' "${exposed}/etc/atr-web/eye")"
 check "a readable file in the private directory stops the run" \
     fails install_under 022 --root "${exposed}" --publish "${publish}" "${TLS[@]}"
 install_under 022 --root "${exposed}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1 || true
 check "the refusal lists the unexpected directory and the readable file" grep -q 'backup notes.txt' "${scratch}/out"
-check "the directory keeps its private mode" mode_is "${exposed_mode}" "${exposed}/etc/atr-webui"
+check "the directory keeps its private mode" mode_is "${exposed_mode}" "${exposed}/etc/atr-web/eye"
 check "the refused run installed nothing and generated nothing" \
-    test ! -e "${exposed}/usr" -a ! -e "${exposed}/etc/atr-webui/ws-certs.d"
+    test ! -e "${exposed}/usr" -a ! -e "${exposed}/etc/atr-web/eye/ws-certs.d"
 
-# A key inside ws-certs.d that is private through /etc/atr-webui's 0700 alone stops the run before the directory
+# /etc/atr-web, the directory above ATR Eye's, opens to 0755 as well. An entry beside ATR Eye's directory that is
+# private through a 0700 /etc/atr-web alone stops the run, and so does one inside an ATR Eye directory that is 0755
+# already; a directory of mode 0700 beside it, as another app's would be before its own install opens it, does not.
+for case in beside inside sibling; do
+    tree="${scratch}/shared-${case}"
+    mkdir -p "${tree}/etc"
+    mkdir -m 0700 "${tree}/etc/atr-web"
+    case "${case}" in
+        beside)
+            printf 'notes\n' > "${tree}/etc/atr-web/notes.txt"
+            chmod 0644 "${tree}/etc/atr-web/notes.txt"
+            listed=notes.txt
+            ;;
+        inside)
+            mkdir "${tree}/etc/atr-web/eye"
+            chmod 00755 "${tree}/etc/atr-web/eye"
+            printf 'notes\n' > "${tree}/etc/atr-web/eye/notes.txt"
+            chmod 0644 "${tree}/etc/atr-web/eye/notes.txt"
+            listed=notes.txt
+            ;;
+        sibling)
+            mkdir "${tree}/etc/atr-web/admin"
+            chmod 00700 "${tree}/etc/atr-web/admin"
+            printf 'secret\n' > "${tree}/etc/atr-web/admin/session-key"
+            chmod 0644 "${tree}/etc/atr-web/admin/session-key"
+            ;;
+    esac
+    # The mode as made here: the scratch directory's set-group-ID bit is in it.
+    tree_mode="$(stat -c '%a' "${tree}/etc/atr-web")"
+    install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1 && status=0 || status=$?
+    if [[ "${case}" == sibling ]]; then
+        check "a private directory beside ATR Eye's does not stop the run" test "${status}" = 0
+        check "and it stays 0700 in a 0755 /etc/atr-web" \
+            test "$(stat -c '%a' "${tree}/etc/atr-web" "${tree}/etc/atr-web/admin" | tr '\n' ' ')" = "755 700 "
+    else
+        check "a readable file ${case} ATR Eye's directory, under a private /etc/atr-web, stops the run" \
+            test "${status}" != 0
+        check "the ${case} refusal lists it" grep -q -- "private through its mode alone: .*${listed}" "${scratch}/out"
+        check "the ${case} tree keeps /etc/atr-web private" mode_is "${tree_mode}" "${tree}/etc/atr-web"
+        check "the ${case} run installed nothing" absent "${tree}/usr"
+    fi
+done
+
+# A key inside ws-certs.d that is private through /etc/atr-web/eye's 0700 alone stops the run before the directory
 # opens, as does a readable copy of a key beside a correct pair, and a ws-certs.new another mode than the script's.
-mkdir -p "${scratch}/donor/etc/atr-webui"
+mkdir -p "${scratch}/donor/etc/atr-web/eye"
 certificate "${scratch}/donor" generate --tls-org Operator --tls-unit OPS > /dev/null
-donor="${scratch}/donor/etc/atr-webui/ws-certs.d"
+donor="${scratch}/donor/etc/atr-web/eye/ws-certs.d"
 for case in readable-key key-copy open-staging; do
     tree="${scratch}/exposed-${case}"
-    mkdir -p "${tree}/etc"
-    mkdir -m 0700 "${tree}/etc/atr-webui"
-    cp -- "${etc}/api-keys" "${etc}/session-key" "${tree}/etc/atr-webui/"
-    chmod 0600 "${tree}/etc/atr-webui/api-keys" "${tree}/etc/atr-webui/session-key"
-    mkdir -m 0755 "${tree}/etc/atr-webui/ws-certs.d"
+    mkdir -p "${tree}/etc/atr-web"
+    mkdir -m 0700 "${tree}/etc/atr-web/eye"
+    cp -- "${etc}/api-keys" "${etc}/session-key" "${tree}/etc/atr-web/eye/"
+    chmod 0600 "${tree}/etc/atr-web/eye/api-keys" "${tree}/etc/atr-web/eye/session-key"
+    mkdir -m 0755 "${tree}/etc/atr-web/eye/ws-certs.d"
     for suffix in .cert .key -ca.pem; do
-        cp -- "${donor}/${GEN}${suffix}" "${tree}/etc/atr-webui/ws-certs.d/50-op${suffix}"
+        cp -- "${donor}/${GEN}${suffix}" "${tree}/etc/atr-web/eye/ws-certs.d/50-op${suffix}"
     done
-    chmod 0644 "${tree}/etc/atr-webui/ws-certs.d/50-op.cert" "${tree}/etc/atr-webui/ws-certs.d/50-op-ca.pem"
-    chmod 0600 "${tree}/etc/atr-webui/ws-certs.d/50-op.key"
+    chmod 0644 "${tree}/etc/atr-web/eye/ws-certs.d/50-op.cert" "${tree}/etc/atr-web/eye/ws-certs.d/50-op-ca.pem"
+    chmod 0600 "${tree}/etc/atr-web/eye/ws-certs.d/50-op.key"
     case "${case}" in
-        readable-key) chmod 0644 "${tree}/etc/atr-webui/ws-certs.d/50-op.key" ; listed=ws-certs.d/50-op.key ;;
+        readable-key) chmod 0644 "${tree}/etc/atr-web/eye/ws-certs.d/50-op.key" ; listed=ws-certs.d/50-op.key ;;
         key-copy)
-            cp -- "${donor}/${GEN}.key" "${tree}/etc/atr-webui/ws-certs.d/50-op.key.bak"
-            chmod 0644 "${tree}/etc/atr-webui/ws-certs.d/50-op.key.bak"
+            cp -- "${donor}/${GEN}.key" "${tree}/etc/atr-web/eye/ws-certs.d/50-op.key.bak"
+            chmod 0644 "${tree}/etc/atr-web/eye/ws-certs.d/50-op.key.bak"
             listed=ws-certs.d/50-op.key.bak
             ;;
-        open-staging) mkdir -m 0755 "${tree}/etc/atr-webui/ws-certs.new" ; listed=ws-certs.new ;;
+        open-staging) mkdir -m 0755 "${tree}/etc/atr-web/eye/ws-certs.new" ; listed=ws-certs.new ;;
     esac
-    tree_mode="$(stat -c '%a' "${tree}/etc/atr-webui")"
+    tree_mode="$(stat -c '%a' "${tree}/etc/atr-web/eye")"
     install_under 022 --root "${tree}" --publish "${publish}" > "${scratch}/out" 2>&1 && status=0 || status=$?
     check "the ${case} tree stops the run" test "${status}" != 0
     check "the ${case} refusal lists ${listed}" grep -q -- "private through its mode alone: .*${listed}" "${scratch}/out"
-    check "the ${case} tree keeps /etc/atr-webui private" mode_is "${tree_mode}" "${tree}/etc/atr-webui"
+    check "the ${case} tree keeps /etc/atr-web/eye private" mode_is "${tree_mode}" "${tree}/etc/atr-web/eye"
     check "the ${case} run installed nothing" absent "${tree}/usr"
 done
+
+# A path of this install that the host already has as a file or a symbolic link stops the run before the first
+# change. A file or a link named eye is the case the mode checks would pass unread: they visit ATR Eye's path as
+# a directory, so the run would open a private /etc/atr-web and stop only then. The tree and what a link names are
+# listed before and after the run.
+mkdir "${scratch}/elsewhere"
+printf 'kept\n' > "${scratch}/elsewhere/kept.txt"
+for case in file link dangling-link shared-link builds-link build-file scripts-link; do
+    tree="${scratch}/taken-${case}"
+    mkdir -p "${tree}/etc" "${tree}/usr/local/lib" "${tree}/usr/local/libexec"
+    mkdir -m 0700 "${tree}/etc/atr-web"
+    taken="${tree}/etc/atr-web/eye"
+    case "${case}" in
+        file)
+            printf 'notes\n' > "${taken}"
+            chmod 0644 "${taken}"
+            ;;
+        link) ln -s "${scratch}/elsewhere" "${taken}" ;;
+        dangling-link) ln -s "${scratch}/nowhere" "${taken}" ;;
+        shared-link)
+            taken="${tree}/etc/atr-web"
+            rmdir "${taken}"
+            ln -s "${scratch}/elsewhere" "${taken}"
+            ;;
+        builds-link)
+            taken="${tree}/usr/local/lib/atr-web"
+            ln -s "${scratch}/elsewhere" "${taken}"
+            ;;
+        build-file)
+            taken="${tree}/usr/local/lib/atr-web/eye"
+            mkdir "${tree}/usr/local/lib/atr-web"
+            printf 'notes\n' > "${taken}"
+            ;;
+        scripts-link)
+            taken="${tree}/usr/local/libexec/atr-web"
+            ln -s "${scratch}/elsewhere" "${taken}"
+            ;;
+    esac
+    find "${tree}" "${scratch}/elsewhere" -printf '%p %y %m %l\n' | LC_ALL=C sort > "${scratch}/taken.before"
+    install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1 && status=0 || status=$?
+    find "${tree}" "${scratch}/elsewhere" -printf '%p %y %m %l\n' | LC_ALL=C sort > "${scratch}/taken.after"
+    check "a ${case} at a path of this install stops the run" test "${status}" != 0
+    check "the ${case} refusal names the path" \
+        grep -qF -- "install.sh: ${taken} is not a directory, or is a symbolic link" "${scratch}/out"
+    check "the ${case} run changed no entry and no mode, /etc/atr-web's included" \
+        cmp -s "${scratch}/taken.before" "${scratch}/taken.after"
+done
+
+# A file of ws-certs.d is public by its content, not by its suffix: under a private /etc/atr-web, with both
+# directories below it 0755 already, text named -ca.pem, a certificate with a line after it and a file without
+# a certificate stop the run before the directory opens. The certificate script's own check comes after that change, so it is not what refuses them.
+# A file of certificate blocks alone is not listed.
+for case in text trailing-text empty blocks; do
+    tree="${scratch}/content-${case}"
+    mkdir -p "${tree}/etc"
+    mkdir -m 0700 "${tree}/etc/atr-web"
+    mkdir "${tree}/etc/atr-web/eye" "${tree}/etc/atr-web/eye/ws-certs.d"
+    chmod 00755 "${tree}/etc/atr-web/eye" "${tree}/etc/atr-web/eye/ws-certs.d"
+    for suffix in .cert .key -ca.pem; do
+        cp -- "${donor}/${GEN}${suffix}" "${tree}/etc/atr-web/eye/ws-certs.d/50-op${suffix}"
+    done
+    chmod 0644 "${tree}/etc/atr-web/eye/ws-certs.d/50-op.cert" "${tree}/etc/atr-web/eye/ws-certs.d/50-op-ca.pem"
+    chmod 0600 "${tree}/etc/atr-web/eye/ws-certs.d/50-op.key"
+    added="${tree}/etc/atr-web/eye/ws-certs.d/60-site-ca.pem"
+    case "${case}" in
+        text) printf 'a note, not a certificate\n' > "${added}" ;;
+        empty) : > "${added}" ;;
+        trailing-text) { cat -- "${donor}/${GEN}-ca.pem" && printf 'a note after the certificate\n'; } > "${added}" ;;
+        blocks) { cat -- "${donor}/${GEN}-ca.pem" && printf '\n' && cat -- "${donor}/${GEN}-ca.pem"; } > "${added}" ;;
+    esac
+    chmod 0644 "${added}"
+    tree_mode="$(stat -c '%a' "${tree}/etc/atr-web")"
+    install_under 022 --root "${tree}" --publish "${publish}" > "${scratch}/out" 2>&1 && status=0 || status=$?
+    if [[ "${case}" == blocks ]]; then
+        check "a -ca.pem of certificate blocks alone is public on purpose: the run exits 0" test "${status}" = 0
+        check "and /etc/atr-web is open" mode_is 755 "${tree}/etc/atr-web"
+    else
+        check "a -ca.pem of ${case} stops the run" test "${status}" != 0
+        check "the ${case} refusal lists it" \
+            grep -q -- 'private through its mode alone: .*ws-certs.d/60-site-ca.pem' "${scratch}/out"
+        check "the ${case} tree keeps /etc/atr-web private" mode_is "${tree_mode}" "${tree}/etc/atr-web"
+        check "the ${case} run installed no file" absent "${tree}/usr"
+    fi
+done
+
+# sysusers.d leaves a group that exists as it is, members included, so a host run reads who holds atr-web-snapshots
+# before its first change. The two functions are taken from the script and called with the group and account
+# lookups stubbed: an argument is the lookup's output, or `status N` for a lookup that fails with that status.
+# getent reports a group the host does not have with status 2.
+# held <function> <group lookup> <account lookup>
+held() {
+    # The functions the eval defines read the variables and call the stub, which ShellCheck does not see.
+    # shellcheck disable=SC2034,SC2317
+    (
+        eval "$(sed -n -e '/^snapshot_group_holders() {$/,/^}$/p' -e '/^snapshot_group_refusal() {$/,/^}$/p' "${INSTALL}")"
+        eval "$(grep '^readonly SNAPSHOT_GROUP=' "${INSTALL}")"
+        group_lookup="$2" account_lookup="$3"
+        getent() {
+            local answer
+            case "$1" in
+                group)
+                    [[ "$2" == atr-web-snapshots ]] || return 2
+                    answer="${group_lookup}"
+                    ;;
+                passwd) answer="${account_lookup}" ;;
+                *) return 1 ;;
+            esac
+            if [[ "${answer}" == "status "* ]]; then
+                return "${answer#status }"
+            fi
+            printf '%s\n' "${answer}"
+        }
+        "$1"
+    )
+}
+readonly ACCOUNTS=$'root:x:0:0:root:/root:/bin/bash\natr-web-eye:x:989:989:ATR Eye:/:/usr/sbin/nologin'
+readonly WITH_CAROL="${ACCOUNTS}"$'\ncarol:x:1001:990::/home/carol:/bin/bash'
+# refusal <group lookup> <account lookup>: the refusal's text in ${scratch}/out, and its status as the result.
+refusal() { held snapshot_group_refusal "$@" > "${scratch}/out" 2>&1; }
+check "a host without the group has no holder" test -z "$(held snapshot_group_holders 'status 2' "${ACCOUNTS}")"
+check "and is not refused" refusal 'status 2' "${ACCOUNTS}"
+check "nor told a word" test ! -s "${scratch}/out"
+check "the group as sysusers.d makes it has no holder, on a second install too" \
+    test -z "$(held snapshot_group_holders 'atr-web-snapshots:x:990:' "${ACCOUNTS}")"
+check "and is not refused" refusal 'atr-web-snapshots:x:990:' "${ACCOUNTS}"
+check "a member of the group is a holder" \
+    test "$(held snapshot_group_holders 'atr-web-snapshots:x:990:alice,bob' "${ACCOUNTS}")" = "alice bob"
+check "a member the host has no account for is a holder too" \
+    test "$(held snapshot_group_holders 'atr-web-snapshots:x:990:departed' "${ACCOUNTS}")" = departed
+check "an account whose primary group it is is a holder" \
+    test "$(held snapshot_group_holders 'atr-web-snapshots:x:990:' "${WITH_CAROL}")" = carol
+check "members and primary holders are listed together" \
+    test "$(held snapshot_group_holders 'atr-web-snapshots:x:990:alice' "${WITH_CAROL}")" = "alice carol"
+check "a held group is refused" fails refusal 'atr-web-snapshots:x:990:alice' "${WITH_CAROL}"
+refusal 'atr-web-snapshots:x:990:alice' "${WITH_CAROL}" || true
+check "the refusal names the holders and that the host is unchanged" \
+    grep -q 'their primary group: alice carol\. .*Nothing was changed$' <(tr '\n' ' ' < "${scratch}/out" | sed 's/ $//')
+check "a group lookup that fails otherwise is no missing group: the holders are not known" \
+    fails held snapshot_group_holders 'status 1' "${ACCOUNTS}"
+check "and the run is refused" fails refusal 'status 1' "${ACCOUNTS}"
+refusal 'status 1' "${ACCOUNTS}" || true
+check "with the reason" grep -q 'could not be read with getent' "${scratch}/out"
+check "an account lookup that fails is refused the same way" fails refusal 'atr-web-snapshots:x:990:' 'status 3'
+# line_of <pattern>: the number of the one line of install.sh the pattern matches, or nothing.
+line_of() { grep -n -E -- "$1" "${INSTALL}" | cut -d: -f1; }
+check "a host run stops on the refusal before its first change" test "$(line_of \
+    '^    refusal="\$\(snapshot_group_refusal\)" \|\| die "\$\{refusal\}"$')" -lt \
+    "$(line_of '^own_dir "\$\{ETC_SHARED\}" 0755$')" -a "$(line_of '^    refusal="\$\(snapshot_group_refusal\)"')" -lt \
+    "$(line_of '^        semodule -i ')"
+
+# The SELinux labels go down into the paths this run installs. A directory the apps share takes its own label alone,
+# so what another app keeps there is not relabelled. Each command is compared whole with the script's text,
+# variable names included.
+# shellcheck disable=SC2016
+check "the directories the apps share take their own label alone" \
+    grep -qx 'restorecon -F -- "${APP_SHARED}" "${ETC_SHARED}" /var/lib/atr-web' "${INSTALL}"
+# shellcheck disable=SC2016
+check "the label goes down into the paths this run installs, and no other" test "$(sed -n \
+    '/^restorecon -RF /,/[^\\]$/p' "${INSTALL}" | tr -s ' \\\n' ' ')" = 'restorecon -RF -- "${APP}" "${LIBEXEC}" "${ETC}" /etc/sysusers.d/atr-web.conf /etc/tmpfiles.d/atr-web.conf /var/lib/atr-web/snapshots '
 
 # After the move, check stops an install over a readable copy of a key or a subdirectory, whose files systemd would pass.
 for case in readable-copy subdirectory; do
     tree="${scratch}/after-${case}"
     check "the ${case} tree installs" install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}"
-    printf 'previous build' > "${tree}/usr/local/lib/atr-webui/Previous.dll"
+    printf 'previous build' > "${tree}/usr/local/lib/atr-web/eye/Previous.dll"
     if [[ "${case}" == readable-copy ]]; then
-        cp -- "${tree}/etc/atr-webui/ws-certs.d/${GEN}.key" "${tree}/etc/atr-webui/ws-certs.d/key.bak"
-        chmod 0644 "${tree}/etc/atr-webui/ws-certs.d/key.bak"
+        cp -- "${tree}/etc/atr-web/eye/ws-certs.d/${GEN}.key" "${tree}/etc/atr-web/eye/ws-certs.d/key.bak"
+        chmod 0644 "${tree}/etc/atr-web/eye/ws-certs.d/key.bak"
         reason='holds a private key that other accounts can read'
     else
-        mkdir "${tree}/etc/atr-webui/ws-certs.d/old"
+        mkdir "${tree}/etc/atr-web/eye/ws-certs.d/old"
         reason='is a directory: systemd passes the files under it'
     fi
     install_under 022 --root "${tree}" --publish "${publish}" > "${scratch}/out" 2>&1 && status=0 || status=$?
@@ -280,64 +520,64 @@ done
 
 # A first generation that was stopped and no longer holds together stops a first install before its first change.
 tree="${scratch}/withdrawn"
-mkdir -p "${tree}/etc"
-mkdir -m 0700 "${tree}/etc/atr-webui"
-ATR_WEBUI_CERT_STOP_AFTER=staged certificate "${tree}" generate --tls-org A --tls-unit B > /dev/null 2>&1 || true
-cp -- "${donor}/${GEN}.cert" "${tree}/etc/atr-webui/ws-certs.new/${GEN}.cert"
+mkdir -p "${tree}/etc/atr-web"
+mkdir -m 0700 "${tree}/etc/atr-web/eye"
+ATR_WEB_CERT_STOP_AFTER=staged certificate "${tree}" generate --tls-org A --tls-unit B > /dev/null 2>&1 || true
+cp -- "${donor}/${GEN}.cert" "${tree}/etc/atr-web/eye/ws-certs.new/${GEN}.cert"
 check "the stopped first generation is pending a withdrawal" \
     test "$(certificate "${tree}" state | tr '\n' ' ')" = "absent pending withdraw "
-tree_mode="$(stat -c '%a' "${tree}/etc/atr-webui")"
+tree_mode="$(stat -c '%a' "${tree}/etc/atr-web/eye")"
 install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1 && status=0 || status=$?
 check "a first install over it is refused" test "${status}" != 0
 check "the refusal names the command that withdraws it" grep -q 'generate withdraws it and changes nothing else' "${scratch}/out"
-check "the refused install changed nothing" test ! -e "${tree}/usr" -a "$(stat -c '%a' "${tree}/etc/atr-webui")" = "${tree_mode}"
+check "the refused install changed nothing" test ! -e "${tree}/usr" -a "$(stat -c '%a' "${tree}/etc/atr-web/eye")" = "${tree_mode}"
 
 # An operator's pair in place before the first install is checked and kept; nothing is generated beside it.
 operator="${scratch}/operator"
-mkdir -p "${operator}/etc/atr-webui/ws-certs.d"
+mkdir -p "${operator}/etc/atr-web/eye/ws-certs.d"
 for suffix in .cert .key -ca.pem; do
-    cp -- "${scratch}/donor/etc/atr-webui/ws-certs.d/${GEN}${suffix}" "${operator}/etc/atr-webui/ws-certs.d/50-operator${suffix}"
+    cp -- "${scratch}/donor/etc/atr-web/eye/ws-certs.d/${GEN}${suffix}" "${operator}/etc/atr-web/eye/ws-certs.d/50-operator${suffix}"
 done
-chmod 0600 "${operator}/etc/atr-webui/ws-certs.d/50-operator.key"
+chmod 0600 "${operator}/etc/atr-web/eye/ws-certs.d/50-operator.key"
 check "a first install with an operator's pair needs no --tls- option" \
     into_out install_under 022 --root "${operator}" --publish "${publish}"
 check "it checked the operator's pair" grep -q -- 'checking .*/50-operator.cert' "${scratch}/out"
-check "it generated no set beside it" absent "${operator}/etc/atr-webui/ws-certs.d/${GEN}.cert"
+check "it generated no set beside it" absent "${operator}/etc/atr-web/eye/ws-certs.d/${GEN}.cert"
 check "the operator's files are as they were" \
-    cmp -s "${operator}/etc/atr-webui/ws-certs.d/50-operator.cert" "${scratch}/donor/etc/atr-webui/ws-certs.d/${GEN}.cert"
+    cmp -s "${operator}/etc/atr-web/eye/ws-certs.d/50-operator.cert" "${scratch}/donor/etc/atr-web/eye/ws-certs.d/${GEN}.cert"
 
 # An operator's directory that others cannot read installs, and check names the modes that let clients read the root
 # in place; the operator's modes stay.
 private="${scratch}/operator-private"
-mkdir -p "${private}/etc/atr-webui"
-mkdir "${private}/etc/atr-webui/ws-certs.d"
+mkdir -p "${private}/etc/atr-web/eye"
+mkdir "${private}/etc/atr-web/eye/ws-certs.d"
 # Five digits: the scratch directory is set-group-ID, which a four-digit chmod of a directory leaves set.
-chmod 00700 "${private}/etc/atr-webui/ws-certs.d"
+chmod 00700 "${private}/etc/atr-web/eye/ws-certs.d"
 for suffix in .cert .key -ca.pem; do
-    cp -- "${scratch}/donor/etc/atr-webui/ws-certs.d/${GEN}${suffix}" "${private}/etc/atr-webui/ws-certs.d/50-operator${suffix}"
+    cp -- "${scratch}/donor/etc/atr-web/eye/ws-certs.d/${GEN}${suffix}" "${private}/etc/atr-web/eye/ws-certs.d/50-operator${suffix}"
 done
-chmod 0600 "${private}/etc/atr-webui/ws-certs.d/50-operator.key" "${private}/etc/atr-webui/ws-certs.d/50-operator-ca.pem"
+chmod 0600 "${private}/etc/atr-web/eye/ws-certs.d/50-operator.key" "${private}/etc/atr-web/eye/ws-certs.d/50-operator-ca.pem"
 check "a first install over a private operator directory exits 0" \
     into_out install_under 022 --root "${private}" --publish "${publish}"
 check "it names the directory's mode to set" grep -q -- 'ws-certs.d is 700, so other accounts cannot read the root in place; chmod 0755' "${scratch}/out"
 check "it names the root's mode to set" grep -q -- '50-operator-ca.pem is 600, so other accounts cannot read it in place; chmod 0644' "${scratch}/out"
 check "the operator's modes stay" \
-    test "$(stat -c '%a' "${private}/etc/atr-webui/ws-certs.d" "${private}/etc/atr-webui/ws-certs.d/50-operator-ca.pem" | tr '\n' ' ')" = "700 600 "
+    test "$(stat -c '%a' "${private}/etc/atr-web/eye/ws-certs.d" "${private}/etc/atr-web/eye/ws-certs.d/50-operator-ca.pem" | tr '\n' ' ')" = "700 600 "
 
 # A run that would leave the service without a pair, or with one that fails its check, stops before the build is
 # exchanged: the file the previous build shipped is still there.
 for case in emptied leftover broken repeated; do
     tree="${scratch}/${case}"
     check "the ${case} tree installs" install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}"
-    printf 'previous build' > "${tree}/usr/local/lib/atr-webui/Previous.dll"
+    printf 'previous build' > "${tree}/usr/local/lib/atr-web/eye/Previous.dll"
     case "${case}" in
-        emptied) rm -f -- "${tree}/etc/atr-webui/ws-certs.d"/* ;;
-        leftover) rm -f -- "${tree}/etc/atr-webui/ws-certs.d/${GEN}.cert" "${tree}/etc/atr-webui/ws-certs.d/${GEN}-ca.pem" ;;
-        broken) cp -- "${scratch}/donor/etc/atr-webui/ws-certs.d/${GEN}.key" "${tree}/etc/atr-webui/ws-certs.d/${GEN}.key" ;;
+        emptied) rm -f -- "${tree}/etc/atr-web/eye/ws-certs.d"/* ;;
+        leftover) rm -f -- "${tree}/etc/atr-web/eye/ws-certs.d/${GEN}.cert" "${tree}/etc/atr-web/eye/ws-certs.d/${GEN}-ca.pem" ;;
+        broken) cp -- "${scratch}/donor/etc/atr-web/eye/ws-certs.d/${GEN}.key" "${tree}/etc/atr-web/eye/ws-certs.d/${GEN}.key" ;;
         # The leaf twice: each copy passes as the other's issuer, and the service stops at the repeat.
         repeated)
-            openssl x509 -in "${tree}/etc/atr-webui/ws-certs.d/${GEN}.cert" > "${scratch}/leaf.repeated"
-            cat -- "${scratch}/leaf.repeated" >> "${tree}/etc/atr-webui/ws-certs.d/${GEN}.cert"
+            openssl x509 -in "${tree}/etc/atr-web/eye/ws-certs.d/${GEN}.cert" > "${scratch}/leaf.repeated"
+            cat -- "${scratch}/leaf.repeated" >> "${tree}/etc/atr-web/eye/ws-certs.d/${GEN}.cert"
             ;;
     esac
     install_under 022 --root "${tree}" --publish "${publish}" > "${scratch}/out" 2>&1 && status=0 || status=$?
@@ -349,7 +589,7 @@ check "the emptied directory's refusal names the two ways on" \
 check "the leftover files' refusal says they make no pair" \
     grep -q 'without its certificate, which is no pair' <(install_under 022 --root "${scratch}/leftover" --publish "${publish}" 2>&1)
 check "the broken pair's refusal names the check" \
-    grep -q 'fails atr-webui-certificate.sh check' <(install_under 022 --root "${scratch}/broken" --publish "${publish}" 2>&1)
+    grep -q 'fails atr-web-certificate.sh check' <(install_under 022 --root "${scratch}/broken" --publish "${publish}" 2>&1)
 check "the repeated certificate's refusal names the repeat" \
     grep -q 'certificate 1 of 0-self-signed.cert repeats certificate 0' <(install_under 022 --root "${scratch}/repeated" --publish "${publish}" 2>&1)
 
@@ -358,13 +598,13 @@ check "the repeated certificate's refusal names the repeat" \
 for step in staged replaced-cert new-root published; do
     tree="${scratch}/stopped-${step}"
     check "the ${step} tree installs" install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}"
-    ATR_WEBUI_CERT_STOP_AFTER="${step}" certificate "${tree}" generate --replace > /dev/null 2>&1 && status=0 || status=$?
+    ATR_WEB_CERT_STOP_AFTER="${step}" certificate "${tree}" generate --replace > /dev/null 2>&1 && status=0 || status=$?
     check "a generation stopped after ${step} exits 97" test "${status}" = 97
     check "the next install after ${step} exits 0" install_under 022 --root "${tree}" --publish "${publish}"
     check "after ${step} the publication is resolved" test "$(certificate "${tree}" state)" = "pair ${GEN}.cert"
-    check "after ${step} nothing is staged" absent "${tree}/etc/atr-webui/ws-certs.new"
+    check "after ${step} nothing is staged" absent "${tree}/etc/atr-web/eye/ws-certs.new"
     check "after ${step} the pair holds together" \
-        openssl verify -trusted "${tree}/etc/atr-webui/ws-certs.d/${GEN}-ca.pem" "${tree}/etc/atr-webui/ws-certs.d/${GEN}.cert"
+        openssl verify -trusted "${tree}/etc/atr-web/eye/ws-certs.d/${GEN}-ca.pem" "${tree}/etc/atr-web/eye/ws-certs.d/${GEN}.cert"
 done
 
 # The certificate script beside a running install.sh: the lock is the one install.sh holds on its root.
@@ -376,7 +616,7 @@ locked_certificate() {
     ) 8< "${root}" > "${scratch}/out" 2>&1
 }
 check "the certificate script beside a running install.sh is refused" fails locked_certificate
-check "its refusal names the lock" grep -q 'another install.sh or atr-webui-certificate.sh is running' "${scratch}/out"
+check "its refusal names the lock" grep -q 'another install.sh or atr-web-certificate.sh is running' "${scratch}/out"
 check "and the pair stays" cmp -s "${certs}/${GEN}.cert" "${scratch}/leaf.first"
 
 # The two steps that depend on the host's policy, the module and the port label, against stubs: each has to stop
@@ -462,7 +702,7 @@ else
     printf 'skip  the key file that cannot be read: root reads it\n'
 fi
 
-# A replacement that is interrupted. ATR_WEBUI_INSTALL_STOP_AFTER makes a scratch install exit where a host
+# A replacement that is interrupted. ATR_WEB_INSTALL_STOP_AFTER makes a scratch install exit where a host
 # install could be stopped; the next run, without --new-api-key, has to leave a key that its line accepts.
 # pair_holds <etc> <key file>: the directory's api-keys holds the operator's line for the key in the file.
 pair_holds() {
@@ -475,7 +715,7 @@ staged="${operator_key%/*}/.api-key.new"
 stopped_run() {
     local step="$1"
     shift
-    ATR_WEBUI_INSTALL_STOP_AFTER="${step}" bash "${INSTALL}" "$@"
+    ATR_WEB_INSTALL_STOP_AFTER="${step}" bash "${INSTALL}" "$@"
 }
 check "the pair holds before the interruptions" pair_holds "${etc}" "${operator_key}"
 
@@ -511,11 +751,11 @@ first="${scratch}/first"
 check "a first install stopped after the key file was written exits non-zero" \
     fails stopped_run api-keys --root "${first}" --publish "${publish}" "${TLS[@]}"
 check "that install has a key file and no published key" \
-    test -s "${first}/etc/atr-webui/api-keys" -a ! -e "${first}/root/.config/atr-webui/api-key"
+    test -s "${first}/etc/atr-web/eye/api-keys" -a ! -e "${first}/root/.config/atr-web/eye/api-key"
 check "the next run exits 0" install_under 022 --root "${first}" --publish "${publish}"
 check "the next run published the key the file accepts" \
-    pair_holds "${first}/etc/atr-webui" "${first}/root/.config/atr-webui/api-key"
-check "the key file still holds one line" test "$(wc -l < "${first}/etc/atr-webui/api-keys")" = 1
+    pair_holds "${first}/etc/atr-web/eye" "${first}/root/.config/atr-web/eye/api-key"
+check "the key file still holds one line" test "$(wc -l < "${first}/etc/atr-web/eye/api-keys")" = 1
 
 # Two installs at once: the second finds the lock the first holds on the root and does not change a file.
 cp -- "${etc}/api-keys" "${scratch}/api-keys.fourth"
@@ -567,8 +807,11 @@ closing() {
     # shellcheck disable=SC2034,SC2317
     (
         eval "$(sed -n '/^remaining_steps() {$/,/^}$/p' "${INSTALL}")"
-        PORT=28626 ETC=/etc/atr-webui CERT_DIR="$1" label_port="$5" \
-            INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-webui/atr-webui-certificate.sh
+        # Transition: remaining_steps calls the step that names the units of an install under the atr-webui names.
+        eval "$(sed -n -e '/^earlier_units() {$/,/^}$/p' -e '/^earlier_units_step() {$/,/^}$/p' "${INSTALL}")"
+        eval "$(grep -E '^readonly (EARLIER_UNITS|TRANSITION_DOC)=' "${INSTALL}")"
+        PORT=28626 ETC=/etc/atr-web/eye CERT_DIR="$1" label_port="$5" UNIT_DIR="${closing_units}" \
+            INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-web/atr-web-certificate.sh
         # remaining_steps has a local of its own named selected, so the stubs' answers carry another name.
         host_selects="$2" host_resolves="$3" host_active="$4"
         cert() { printf 'pair %s\n' "${host_selects}"; }
@@ -577,12 +820,14 @@ closing() {
         remaining_steps
     ) > "${scratch}/closing" 2>&1
 }
+# Transition: the unit directory the closing lines read for units under the atr-webui names, which holds none here.
+closing_units="${scratch}/no-units"
 check "the closing lines print" closing "${certs}" "${GEN}.cert" yes yes yes
 check "curl is given the selected pair's root" test "$(grep -c -- \
     "^  curl -s --cacert ${certs}/${GEN}-ca.pem " "${scratch}/closing")" = 2
 check "a name that resolves draws no hint" fails grep -q 'does not resolve' "${scratch}/closing"
 check "an active service is restarted, with sudo" \
-    grep -q '^  sudo systemctl restart atr-webui.service ' "${scratch}/closing"
+    grep -q '^  sudo systemctl restart atr-web-eye.service ' "${scratch}/closing"
 check "a labelled port draws no note" fails grep -q 'was not labelled' "${scratch}/closing"
 check "every command line begins with sudo, or runs as the operator" \
     fails grep -Ev '^  (sudo |curl -s |systemd-analyze security )' <(grep '^  [^ ]' "${scratch}/closing")
@@ -599,7 +844,7 @@ check "the closing lines print for a pair without a root" closing "${scratch}/ro
 check "curl is given no root the pair lacks" fails grep -q -- '--cacert' "${scratch}/closing"
 check "and still both curl lines" test "$(grep -c '^  curl -s ' "${scratch}/closing")" = 2
 
-# The lines that depend on the host's own paths (a unit that an earlier build enabled, a first snapshot) do not print above, so
+# Some lines depend on the host's own paths (a first snapshot) and do not print above, so
 # every printed command is also read from the script: a command begins two spaces in, and a comment or the second
 # line of a note further in. The first check lists what may begin a line, so a command added later is classed here
 # before the suite passes; the second covers a command inside a note.
@@ -607,13 +852,185 @@ sed -n '/Installed\. Remaining steps/,$p' "${INSTALL}" | sed -n "s/^ *printf [\"
     > "${scratch}/printed"
 needs_root='semanage|systemctl|journalctl|ausearch'
 check "install.sh prints the operator's next commands" \
-    grep -q '^sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer' "${scratch}/printed"
+    grep -q '^sudo systemctl enable --now atr-web-eye.socket atr-web-collector.timer' "${scratch}/printed"
 check "a printed command begins with sudo, or runs as the operator" \
     fails grep -Ev '^(sudo |curl -s |systemd-analyze security |\(tcp/)' "${scratch}/printed"
 check "no printed command that needs root lacks sudo" \
     fails grep -Eq "(${needs_root}) " <(sed -E "s/sudo (${needs_root}|%s) //g" "${scratch}/printed")
 check "the journal and the audit log are read with sudo" \
     test "$(grep -Ec '^sudo (journalctl|ausearch) ' "${scratch}/printed")" = 2
+
+# --- Transition from the atr-webui names ------------------------------------------------------------------------------
+# Temporary: these checks go with the transition block of install.sh, before the first tagged release.
+#
+# An install under the atr-webui names is neither read nor changed: a first install beside it leaves its units, its
+# directories and every file in them as they were, and its 0700 configuration directory private.
+earlier="${scratch}/earlier"
+readonly EARLIER_PATHS=(etc/atr-webui etc/systemd/system/atr-webui.socket etc/systemd/system/atr-webui.service
+    etc/systemd/system/atr-webui-snapshot.service etc/systemd/system/atr-webui-snapshot.timer
+    etc/sysusers.d/atr-webui.conf etc/tmpfiles.d/atr-webui.conf usr/local/lib/atr-webui usr/local/libexec/atr-webui
+    var/lib/atr-webui)
+mkdir -p "${earlier}/etc/atr-webui/ws-certs.d" "${earlier}/etc/systemd/system" "${earlier}/etc/sysusers.d" \
+    "${earlier}/etc/tmpfiles.d" "${earlier}/usr/local/lib/atr-webui" "${earlier}/usr/local/libexec/atr-webui" \
+    "${earlier}/var/lib/atr-webui/snapshots/runs/20261105T120000Z"
+for path in etc/atr-webui/api-keys etc/atr-webui/session-key etc/atr-webui/ws-certs.d/0-self-signed.cert \
+    etc/systemd/system/atr-webui.socket etc/systemd/system/atr-webui.service \
+    etc/systemd/system/atr-webui-snapshot.service etc/systemd/system/atr-webui-snapshot.timer \
+    etc/sysusers.d/atr-webui.conf etc/tmpfiles.d/atr-webui.conf usr/local/lib/atr-webui/ATR.Web.Eye.dll \
+    usr/local/libexec/atr-webui/atr-webui-snapshot.sh var/lib/atr-webui/snapshots/runs/20261105T120000Z/meta; do
+    printf 'earlier %s\n' "${path}" > "${earlier}/${path}"
+done
+ln -s runs/20261105T120000Z "${earlier}/var/lib/atr-webui/snapshots/current"
+chmod 00700 "${earlier}/etc/atr-webui"
+# earlier_state: every entry of that install with its type, mode and link target, and every file's digest. A path
+# that is gone fails find, and its error line is then the difference the comparison reports.
+earlier_state() {
+    (
+        cd "${earlier}"
+        { find "${EARLIER_PATHS[@]}" -printf '%p %y %m %l\n' 2>&1 || true; } | LC_ALL=C sort
+        { find "${EARLIER_PATHS[@]}" -type f -exec sha256sum {} + 2>&1 || true; } | LC_ALL=C sort
+    )
+}
+# A publish directory of the block's own: the checks before it end with one that lacks its client.
+earlier_publish="${scratch}/earlier-publish"
+mkdir -p "${earlier_publish}/wwwroot"
+printf 'dll' > "${earlier_publish}/ATR.Web.Eye.dll"
+printf '<html></html>' > "${earlier_publish}/wwwroot/index.html"
+printf '{ "Snapshots": { "Root": "/var/lib/atr-web/snapshots" } }\n' > "${earlier_publish}/appsettings.json"
+# A publish directory that was built before the present names reads its snapshots from the earlier path, which the
+# move emptied: it is refused before the first change, and the one built since, above, is what the block installs.
+stale_publish="${scratch}/stale-publish"
+cp -R -- "${earlier_publish}" "${stale_publish}"
+printf '{ "Snapshots": { "Root": "/var/lib/atr-webui/snapshots" } }\n' > "${stale_publish}/appsettings.json"
+install_under 022 --root "${scratch}/stale" --publish "${stale_publish}" "${TLS[@]}" > "${scratch}/out" 2>&1 \
+    && status=0 || status=$?
+check "a publish directory built before the present names is refused" test "${status}" != 0
+check "the refusal says to build again" grep -q 'holds a build from before the present names' "${scratch}/out"
+check "the refused run wrote no file" absent "${scratch}/stale"
+earlier_state > "${scratch}/earlier.before"
+check "a run without --tls-org beside an install under the atr-webui names is refused, as a first install is" \
+    fails install_under 022 --root "${earlier}" --publish "${earlier_publish}"
+install_under 022 --root "${earlier}" --publish "${earlier_publish}" > "${scratch}/out" 2>&1 || true
+check "and the refused run names that install and the guide to the move" \
+    grep -q 'units of an install under the atr-webui names.*docs/transition-from-atr-webui.md has the move' \
+    <(tr '\n' ' ' < "${scratch}/out")
+check "a first install beside an install under the atr-webui names exits 0" \
+    install_under 022 --root "${earlier}" --publish "${earlier_publish}" "${TLS[@]}"
+check "it installed under the present names" test -f "${earlier}/usr/local/lib/atr-web/eye/ATR.Web.Eye.dll" \
+    -a -f "${earlier}/etc/systemd/system/atr-web-eye.socket" -a -f "${earlier}/etc/atr-web/eye/session-key"
+earlier_state > "${scratch}/earlier.after"
+check "the control: the listing holds that install's entries" test "$(grep -c '' "${scratch}/earlier.before")" -ge 30
+check "no entry of that install is changed or removed" cmp -s "${scratch}/earlier.before" "${scratch}/earlier.after"
+check "a host without such units draws no notice" fails grep -q 'atr-webui' "${scratch}/first-run"
+
+# The closing lines on such a host: the units the host has are disabled ahead of the line that enables the present
+# ones, since atr-webui.socket holds the port, and the note names the guide.
+closing_units="${scratch}/earlier-units"
+mkdir "${closing_units}"
+: > "${closing_units}/atr-webui.socket"
+: > "${closing_units}/atr-webui-snapshot.timer"
+check "the closing lines print for a host with units under the atr-webui names" \
+    closing "${certs}" "${GEN}.cert" yes no yes
+check "they disable the units of that install the host has, and no other" \
+    grep -qx '  sudo systemctl disable --now atr-webui.socket atr-webui-snapshot.timer' "${scratch}/closing"
+check "ahead of the line that enables the present units" test "$(grep -E '^  sudo systemctl (disable|enable) ' \
+    "${scratch}/closing" | cut -d' ' -f5 | tr '\n' ' ')" = "disable enable "
+check "and name the guide to the move" \
+    grep -q '^  (the units of an install under the atr-webui names, .*: docs/transition-from-atr-webui.md)$' \
+    "${scratch}/closing"
+check "the guide the lines name is in the checkout" test -f "${here}/../../docs/transition-from-atr-webui.md"
+closing_units="${scratch}/no-units"
+check "the closing lines print for a host without such units" closing "${certs}" "${GEN}.cert" yes yes yes
+check "and name no unit to disable" fails grep -q -- 'disable\|atr-webui' "${scratch}/closing"
+
+# The captures of a tree moved to /var/lib/atr-web keep the group atr-webui under a tmpfiles.d d line, so install.sh
+# gives the entries of the snapshot directory the group the units read them through. regroup_captures is taken from
+# the script and called on a scratch tree, where product/ stands for /var/lib/atr-web: its snapshots/ is the tree,
+# and other-app/ beside it is another app's state, which keeps its group. The group stands in for
+# atr-web-snapshots: one the caller holds, since an account gives a file only to a group it holds (root: daemon or
+# bin), and not the one the scratch tree starts with, which under a set-group-ID parent is the parent's.
+regroup() {
+    # The function the eval defines is the one called, which ShellCheck does not see.
+    # shellcheck disable=SC2317
+    (
+        eval "$(sed -n '/^regroup_captures() {$/,/^}$/p' "${INSTALL}")"
+        regroup_captures "$@"
+    )
+}
+# of_group <group> <path...>: every entry under the paths, the links themselves included, has the group.
+of_group() {
+    local group="$1" found
+    shift
+    found="$(find "$@" ! -group "${group}" -print -quit)" || return 1
+    [[ -z "${found}" ]]
+}
+product="${scratch}/product"
+captures="${product}/snapshots"
+capture_run="${captures}/runs/20261105T120000Z"
+mkdir -p "${capture_run}" "${product}/other-app"
+printf 'rows\n' > "${capture_run}/layout.stdout"
+printf 'state\n' > "${product}/other-app/state"
+ln -s runs/20261105T120000Z "${captures}/current"
+# A link that names a file outside the tree: the file keeps its group.
+printf 'outside\n' > "${scratch}/outside-the-captures"
+ln -s "${scratch}/outside-the-captures" "${capture_run}/outside"
+chmod 02750 "${captures}" "${captures}/runs" "${capture_run}"
+chmod 00750 "${product}" "${product}/other-app"
+chmod 0640 "${capture_run}/layout.stdout" "${product}/other-app/state"
+start_group="$(stat -c '%G' "${captures}")"
+other_group=""
+if ((EUID == 0)); then
+    candidates="daemon bin"
+else
+    candidates="$(id -Gn 2> /dev/null)" || candidates=""
+fi
+for candidate in ${candidates}; do
+    if [[ "${candidate}" != "${start_group}" ]]; then
+        other_group="${candidate}"
+        break
+    fi
+done
+captures_state() { find "${captures}" -printf '%p %y %m %l\n' | LC_ALL=C sort; }
+# beside_state: the directory above the tree, the other app's state and the file a link names, each with its group.
+beside_state() {
+    stat -c '%n %F %a %G' "${product}" "${scratch}/outside-the-captures"
+    find "${product}/other-app" -printf '%p %y %m %g\n' | LC_ALL=C sort
+    cat -- "${product}/other-app/state"
+}
+check "regroup_captures is found in install.sh" grep -qx 'regroup_captures() {' "${INSTALL}"
+check "install.sh calls it on the snapshot directory with the group of the units, after tmpfiles has made it" test "$(grep -n -E \
+    '^(systemd-tmpfiles --create|regroup_captures) ' "${INSTALL}" | cut -d: -f2 | cut -d' ' -f1-3 | tr '\n' ';')" = \
+    "systemd-tmpfiles --create /etc/tmpfiles.d/atr-web.conf;regroup_captures /var/lib/atr-web/snapshots atr-web-snapshots;"
+check "a tree that does not exist draws no change" regroup "${scratch}/no-captures" "${start_group}"
+ln -s "${captures}" "${scratch}/captures-link"
+check "a link in the tree's place fails the re-group" fails regroup "${scratch}/captures-link" "${start_group}"
+if [[ -z "${other_group}" ]]; then
+    printf 'skip  the re-group of a moved capture tree (the caller holds no group besides %s, the tree'"'"'s)\n' \
+        "${start_group}"
+else
+    captures_state > "${scratch}/captures.before"
+    beside_state > "${scratch}/beside.before"
+    check "the control: the tree and the other app's state start under another group" \
+        of_group "${start_group}" "${product}"
+    check "the re-group of a moved capture tree exits 0" into_out regroup "${captures}" "${other_group}"
+    check "it names the tree and the group" \
+        grep -q -- "install.sh: ${captures} holds entries of another group .* giving the tree the group ${other_group}" \
+        "${scratch}/out"
+    check "every entry of the tree has the group, the links themselves included" \
+        of_group "${other_group}" "${captures}"
+    captures_state > "${scratch}/captures.after"
+    check "no entry is removed and no mode changes: the directories stay 2750, the capture 0640" \
+        cmp -s "${scratch}/captures.before" "${scratch}/captures.after"
+    beside_state > "${scratch}/beside.after"
+    check "the directory above the tree, another app's state beside it and a file a link names keep their group" \
+        cmp -s "${scratch}/beside.before" "${scratch}/beside.after"
+    check "a second re-group exits 0" into_out regroup "${captures}" "${other_group}"
+    check "and prints no line, the tree being of the group" test ! -s "${scratch}/out"
+    check "the second run left the other app's state as it was too" \
+        cmp -s "${scratch}/beside.before" <(beside_state)
+    check "a group the host does not have fails the re-group" fails regroup "${captures}" atr-web-no-such-group
+fi
+# --- End of the transition checks -------------------------------------------------------------------------------------
 
 if ((failures > 0)); then
     printf '%d check(s) failed\n' "${failures}" >&2

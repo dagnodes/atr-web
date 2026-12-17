@@ -8,7 +8,7 @@ public sealed class CredentialsOptions
 {
     /// <summary>The absolute path of the directory that holds <c>api-keys</c>, <c>session-key</c> and the
     /// <c>tls_</c> files.</summary>
-    [Required(ErrorMessage = "CREDENTIALS_DIRECTORY is not set: atr-webui.service passes api-keys and session-key "
+    [Required(ErrorMessage = "CREDENTIALS_DIRECTORY is not set: atr-web-eye.service passes api-keys and session-key "
                              + "with LoadCredential=, and docs/development.md has the directory for dotnet run.")]
     public string Directory { get; set; } = "";
 }
@@ -23,7 +23,7 @@ public static class CredentialFiles
     public const string ApiKeys = "api-keys";
     public const string SessionKey = "session-key";
 
-    /// <summary>The prefix of the TLS files: <c>LoadCredential=tls:/etc/atr-webui/ws-certs.d</c> names each file of the
+    /// <summary>The prefix of the TLS files: <c>LoadCredential=tls:/etc/atr-web/eye/ws-certs.d</c> names each file of the
     /// directory <c>tls_&lt;file name&gt;</c>.</summary>
     public const string TlsPrefix = "tls_";
 
@@ -88,7 +88,7 @@ public static class CredentialFiles
         }
 
         return new TlsFiles(names, name => Read(Path.Combine(directory, TlsPrefix + name), MaxTlsFileLength,
-            "atr-webui-certificate.sh check names what the certificate directory holds"));
+            "atr-web-certificate.sh check names what the certificate directory holds"));
     }
 
     private static byte[] Read(string path, int maxLength, string remedy)

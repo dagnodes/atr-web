@@ -33,7 +33,7 @@ public sealed class GetProbeResponseDTO : IHasResponseStatus
 /// <summary>Endpoints under <c>/api/probe</c> that drive each path of the error pipeline.</summary>
 internal static class Probe
 {
-    public const string LeakedPath = "/var/lib/atr-webui/snapshots/runs/secret";
+    public const string LeakedPath = "/var/lib/atr-web/snapshots/runs/secret";
 
     public static void Map(WebApplication app)
     {

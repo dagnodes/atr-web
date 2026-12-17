@@ -8,7 +8,7 @@ internal sealed class TemporaryRoot : IDisposable
 
     public TemporaryRoot() => Directory.CreateDirectory(System.IO.Path.Combine(Path, "runs"));
 
-    public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "atr-webui-" + Guid.NewGuid());
+    public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "atr-web-" + Guid.NewGuid());
 
     public void CopyRun(string fixture, string runId)
     {

@@ -80,7 +80,7 @@ public sealed class ServerCertificate : IDisposable
 
     public SslStreamCertificateContext Context { get; }
 
-    /// <summary>The leaf's SHA-256 fingerprint in openssl's form, which atr-webui-certificate.sh prints too.</summary>
+    /// <summary>The leaf's SHA-256 fingerprint in openssl's form, which atr-web-certificate.sh prints too.</summary>
     public string Fingerprint => ServerCertificates.FingerprintOf(Leaf);
 
     /// <summary>The leaf's <c>notAfter</c>: the first second at which it is no longer valid, as OpenSSL counts it.</summary>
@@ -104,8 +104,8 @@ public sealed class ServerCertificate : IDisposable
 }
 
 /// <summary>
-/// The certificate directory in the form <c>packaging/atr-webui-certificate.sh</c> writes and checks, read from the
-/// credentials systemd passes: <c>LoadCredential=tls:/etc/atr-webui/ws-certs.d</c> gives each file of the directory
+/// The certificate directory in the form <c>packaging/atr-web-certificate.sh</c> writes and checks, read from the
+/// credentials systemd passes: <c>LoadCredential=tls:/etc/atr-web/eye/ws-certs.d</c> gives each file of the directory
 /// as <c>tls_&lt;file name&gt;</c>. A file counts when its name is <c>&lt;base&gt;.cert</c>, <c>&lt;base&gt;.key</c>
 /// or <c>&lt;base&gt;-ca.pem</c>, the base matching <c>[A-Za-z0-9][A-Za-z0-9.-]{0,63}</c>. systemd loads the directory
 /// recursively and names a file below it after its path, <c>/</c> turned into <c>_</c>, so a name with <c>_</c> never
@@ -210,13 +210,13 @@ public static partial class ServerCertificates
             return development
                 ? CreateEphemeral(policy, now)
                 : throw new InvalidOperationException("No TLS certificate was passed: CREDENTIALS_DIRECTORY holds no "
-                    + "tls_ file. atr-webui.service loads /etc/atr-webui/ws-certs.d with LoadCredential=tls:, where "
-                    + "install.sh or atr-webui-certificate.sh generate puts the generated pair.");
+                    + "tls_ file. atr-web-eye.service loads /etc/atr-web/eye/ws-certs.d with LoadCredential=tls:, where "
+                    + "install.sh or atr-web-certificate.sh generate puts the generated pair.");
         }
 
         var selection = Select(files.Names) ?? throw new InvalidOperationException(
             $"No TLS certificate was passed: the TLS files ({FormatNames(files.Names.Order(StringComparer.Ordinal))}) "
-            + "hold no <name>.cert, and a key or a root alone is not a pair. atr-webui-certificate.sh check names what "
+            + "hold no <name>.cert, and a key or a root alone is not a pair. atr-web-certificate.sh check names what "
             + "the certificate directory holds.");
         return Load(selection, files, policy, now);
     }
@@ -533,7 +533,7 @@ public static partial class ServerCertificates
     /// <summary>
     /// Each certificate of the <c>.cert</c> and the root are valid at <paramref name="now"/>: from <c>notBefore</c> up
     /// to and not including <c>notAfter</c>, as OpenSSL, which builds the chain here and verifies it in
-    /// atr-webui-certificate.sh, counts it. RFC 5280 states an inclusive end; the exclusive one is the choice that
+    /// atr-web-certificate.sh, counts it. RFC 5280 states an inclusive end; the exclusive one is the choice that
     /// agrees with the verifier the host runs.
     /// </summary>
     private static void CheckDates(IReadOnlyList<X509Certificate2> fileCertificates, X509Certificate2? root,
@@ -681,7 +681,7 @@ public static partial class ServerCertificates
     /// <summary>
     /// Whether the certificate's own public key verifies its signature, which makes it a root, as
     /// <c>openssl verify -check_ss_sig</c> with the certificate as its one trust anchor tells one in
-    /// atr-webui-certificate.sh. Matching names do not: a CA's key-rollover intermediate carries its issuer's name and
+    /// atr-web-certificate.sh. Matching names do not: a CA's key-rollover intermediate carries its issuer's name and
     /// is signed by another key (RFC 5280, 3.2). A signature this check cannot verify, an algorithm outside
     /// <see cref="Signatures"/> or RSASSA-PSS with a salt that is not the hash's length, counts as not signed by the
     /// certificate's own key, and the chain check places the certificate.

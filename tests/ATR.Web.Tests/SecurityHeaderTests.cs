@@ -14,7 +14,7 @@ public sealed class SecurityHeaderTests
     [OneTimeSetUp]
     public async Task StartAsync()
     {
-        _webRoot = Directory.CreateTempSubdirectory("atr-webui-wwwroot-").FullName;
+        _webRoot = Directory.CreateTempSubdirectory("atr-web-wwwroot-").FullName;
         await File.WriteAllTextAsync(Path.Combine(_webRoot, "index.html"), IndexMarker).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(_webRoot, "main.js"), "// bundle").ConfigureAwait(false);
         _host = await TestHost.StartAsync("Production", Probe.Map, webRoot: _webRoot).ConfigureAwait(false);

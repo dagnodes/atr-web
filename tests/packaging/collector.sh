@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Dry run of packaging/atr-webui-snapshot.sh against stub ATR commands that print the `findings` fixture's streams and
+# Dry run of packaging/atr-web-collector.sh against stub ATR commands that print the `findings` fixture's streams and
 # exit 4, 5 and 1. Asserts the exit capture, the saved bytes, `meta` written last, the `current` swap, the group the
 # setgid snapshot root hands down, the prune's newest-three rule and grace, and a failed run leaving `current` alone. Runs
 # without root; the group check then needs a supplementary group, and prints `skip` without one.
@@ -8,7 +8,7 @@
 #   tests/packaging/collector.sh
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-readonly COLLECTOR="${here}/../../packaging/atr-webui-snapshot.sh"
+readonly COLLECTOR="${here}/../../packaging/atr-web-collector.sh"
 readonly FIXTURE="${here}/../fixtures/snapshots/findings/runs/20261105T120000Z"
 work="$(mktemp -d)"
 readonly work
@@ -45,15 +45,16 @@ cat > "${work}/bin/cli" <<EOF
 [[ "\$*" == audit ]] || { printf 'stub cli: unexpected arguments: %s\n' "\$*" >&2; exit 64; }
 run="\$(dirname "\$(readlink /proc/\$\$/fd/1)")"
 { [[ -e "\${run}/meta" ]] && printf 'meta-present\n' || printf 'meta-absent\n'
-  readlink "\${ATR_WEBUI_ROOT}/current" || printf 'no-current\n'; } > "${work}/observed"
+  readlink "\${ATR_WEB_ROOT}/current" || printf 'no-current\n'; } > "${work}/observed"
 printf 'ai-tools audit: the audit trail could not be read\n' >&2
 exit 1
 EOF
 chmod 755 "${work}/bin/admin" "${work}/bin/cli"
 
-# The group stands in for atr-webui and differs from the collector's primary group, so a run that has it took it from
-# the setgid root: daemon as root, else a supplementary group of the caller. Without one, the group is the primary
-# group, which a run would have without the setgid bit, and the group check prints `skip`.
+# The group stands in for atr-web-snapshots, the group of the snapshot root, and differs from the collector's primary
+# group, so a run that has it took it from the setgid root: daemon as root, else a supplementary group of the caller.
+# Without one, the group is the primary group, which a run would have without the setgid bit, and the group check
+# prints `skip`.
 primary="$(id -gn)"
 group="${primary}"
 if ((EUID == 0)) && getent group daemon > /dev/null; then
@@ -100,8 +101,8 @@ done
 mkdir "${root}/runs/notes"
 ln -s "runs/${previous}" "${root}/current"
 
-export ATR_WEBUI_ROOT="${root}" ATR_WEBUI_ADMIN="${work}/bin/admin" ATR_WEBUI_CLI="${work}/bin/cli"
-export ATR_WEBUI_NOW="${now}"
+export ATR_WEB_ROOT="${root}" ATR_WEB_ADMIN="${work}/bin/admin" ATR_WEB_CLI="${work}/bin/cli"
+export ATR_WEB_NOW="${now}"
 
 # The collector runs under an open umask, which its own umask and its chmod calls have to override.
 status=0
@@ -162,7 +163,7 @@ for age in 5400 7200 10800 14400; do
 done
 ln -s "runs/$(run_id $((now - 5400)))" "${old}/current"
 status=0
-ATR_WEBUI_ROOT="${old}" "${COLLECTOR}" || status=$?
+ATR_WEB_ROOT="${old}" "${COLLECTOR}" || status=$?
 check "a second root's run exits 0" test "${status}" -eq 0
 check "the newest three stay past the hour (90 min)" kept "${old}" 5400
 check "the newest three stay past the hour (2 h)" kept "${old}" 7200
@@ -182,7 +183,7 @@ rm -rf -- "\$(dirname "\$(readlink /proc/\$\$/fd/1)")"
 EOF
 chmod 755 "${work}/bin/vanish"
 status=0
-ATR_WEBUI_ROOT="${failing}" ATR_WEBUI_ADMIN="${work}/bin/vanish" "${COLLECTOR}" 2> /dev/null || status=$?
+ATR_WEB_ROOT="${failing}" ATR_WEB_ADMIN="${work}/bin/vanish" "${COLLECTOR}" 2> /dev/null || status=$?
 check "the failing command ran in the collector's run" test -e "${work}/vanished"
 check "the collector exits non-zero when it cannot write the run" test "${status}" -ne 0
 check "a failed run leaves current where it was" test "$(readlink "${failing}/current")" = "runs/${previous}"
@@ -217,12 +218,12 @@ STUB
     chgrp "${group}" "${strict}"
     chmod 2750 "${strict}"
     status=0
-    PATH="${work}/strictbin:${PATH}" ATR_WEBUI_ROOT="${strict}" "${COLLECTOR}" || status=$?
+    PATH="${work}/strictbin:${PATH}" ATR_WEB_ROOT="${strict}" "${COLLECTOR}" || status=$?
     check "the first run under RestrictSUIDSGID exits 0" test "${status}" -eq 0
     # A run id has a resolution of one second, and the collector refuses a second run within it.
     sleep 1.1
     status=0
-    PATH="${work}/strictbin:${PATH}" ATR_WEBUI_ROOT="${strict}" "${COLLECTOR}" || status=$?
+    PATH="${work}/strictbin:${PATH}" ATR_WEB_ROOT="${strict}" "${COLLECTOR}" || status=$?
     check "a second run, with runs/ in place, exits 0" test "${status}" -eq 0
     check "its runs/ is 2750" test "$(stat -c '%a' "${strict}/runs")" = 2750
     check "its run directory is 2750" test "$(stat -c '%a' "${strict}/$(readlink "${strict}/current")")" = 2750

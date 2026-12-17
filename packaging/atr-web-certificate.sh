@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# atr-webui-certificate.sh: ATR Web's certificate directory, /etc/atr-webui/ws-certs.d, which holds the certificates
+# atr-web-certificate.sh: ATR Web's certificate directory, /etc/atr-web/eye/ws-certs.d, which holds the certificates
 # the service may present, in Cockpit's form (README.md, "HTTPS and certificates"). install.sh installs this script
 # and calls it; as root on the installed tree:
 #
-#     sudo /usr/local/libexec/atr-webui/atr-webui-certificate.sh check
+#     sudo /usr/local/libexec/atr-web/atr-web-certificate.sh check
 #
 # Commands:
 #
@@ -46,7 +46,7 @@
 # <base>-ca.pem, the base matching [A-Za-z0-9][A-Za-z0-9.-]{0,63}; check reports every other entry. A name with _ never
 # counts: systemd loads the directory recursively and names a file below it after its path, / turned into _, so a pair
 # in a subdirectory, which check refuses, is never selected either.
-# atr-webui.service loads the directory with LoadCredential=, which copies the files when the service starts: a
+# atr-web-eye.service loads the directory with LoadCredential=, which copies the files when the service starts: a
 # changed file reaches the service at its next restart.
 #
 # Publication. The .cert selects a pair, so a set is published certificate last, and a run that stops leaves the old
@@ -73,12 +73,12 @@
 #
 # Options:
 #
-#   --root DIR          act on DIR/etc/atr-webui instead of /etc/atr-webui (tests/packaging)
+#   --root DIR          act on DIR/etc/atr-web/eye instead of /etc/atr-web/eye (tests/packaging)
 #   --credentials DIR   act on a development credentials directory (docs/development.md): the set is written as
 #                       tls_0-self-signed.cert, tls_0-self-signed.key and tls_0-self-signed-ca.pem, the names
 #                       systemd gives the files of LoadCredential=tls:<directory>, and is owned by the caller
 #   --lock-fd N         the caller (install.sh) holds the lock on descriptor N; without it the script takes the lock
-#                       itself: /run/lock/atr-webui-install.lock, or the directory of --root or --credentials
+#                       itself: /run/lock/atr-web-install.lock, or the directory of --root or --credentials
 #   generate only:
 #   --replace           replace an existing generated set
 #   --tls-org ORG       the organisation in both subjects: letters, digits, space . _ -, starting with a letter or
@@ -95,8 +95,8 @@
 #                       a regeneration keeps the leaf's
 #   --tls-keep-root DIR keep the new root: its key, encrypted PKCS #8 (AES-256, PBKDF2-SHA256 with 600000 iterations)
 #                       under a passphrase of 12 characters or more read twice from the terminal, and its certificate,
-#                       as atr-webui-root_<label>_<time>.key and .pem in DIR. DIR is an existing directory, given as
-#                       an absolute path, outside /etc/atr-webui: an external encrypted drive, mounted for the run, is
+#                       as atr-web-eye-root_<label>_<time>.key and .pem in DIR. DIR is an existing directory, given as
+#                       an absolute path, outside /etc/atr-web/eye: an external encrypted drive, mounted for the run, is
 #                       the place for it. A file there is never replaced. Without the option nothing is kept
 #   --tls-root-days N   how long a kept root lasts: 397 to 3650 days, 1826 by default
 #   --tls-root-key FILE sign the leaf under a kept root: FILE is the .key this script kept, the .pem beside it is the
@@ -106,9 +106,9 @@
 #                       left
 #   --dry-run           check the inputs and print what would be generated; change nothing, take no lock
 #
-# Test hooks, read only with --root or --credentials: ATR_WEBUI_CERT_STOP_AFTER=<step> exits with status 97 where a
+# Test hooks, read only with --root or --credentials: ATR_WEB_CERT_STOP_AFTER=<step> exits with status 97 where a
 # run could be stopped (staging, staged, replaced-cert, replaced, new-key, new-root, published, previous-removed,
-# previous-kept, restore-staged, rollback-returned, rollback-displaced), and ATR_WEBUI_NOW (Unix seconds) is the time
+# previous-kept, restore-staged, rollback-returned, rollback-displaced), and ATR_WEB_NOW (Unix seconds) is the time
 # check, restore and recovery compare the dates with.
 set -euo pipefail
 umask 077
@@ -129,12 +129,12 @@ readonly DNS_FORM='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61
 readonly ROOT_CN_TEXT=' ATR Web Root CA '
 
 die() {
-    printf 'atr-webui-certificate.sh: %s\n' "$1" >&2
+    printf 'atr-web-certificate.sh: %s\n' "$1" >&2
     exit 1
 }
-say() { printf 'atr-webui-certificate.sh: %s\n' "$1"; }
+say() { printf 'atr-web-certificate.sh: %s\n' "$1"; }
 
-usage='usage: atr-webui-certificate.sh generate|restore|check|state [--root DIR | --credentials DIR] [--lock-fd N]
+usage='usage: atr-web-certificate.sh generate|restore|check|state [--root DIR | --credentials DIR] [--lock-fd N]
        generate: [--replace] [--dry-run] [--tls-org ORG] [--tls-unit UNIT] [--tls-node LABEL] [--tls-host NAME]...
                  [--tls-ip ADDRESS]... [--tls-no-ip] [--tls-algorithm ecdsa-p384|ml-dsa-65|ml-dsa-87]
                  [--tls-keep-root DIR [--tls-root-days N] | --tls-root-key FILE]'
@@ -211,7 +211,7 @@ fi
 if [[ -n "${credentials}" ]]; then
     readonly CERT_DIR="${credentials}" PREFIX=tls_ PARENT="${credentials}"
 else
-    readonly CERT_DIR="${root}/etc/atr-webui/ws-certs.d" PREFIX="" PARENT="${root}/etc/atr-webui"
+    readonly CERT_DIR="${root}/etc/atr-web/eye/ws-certs.d" PREFIX="" PARENT="${root}/etc/atr-web/eye"
 fi
 readonly STAGING_DIR="${PARENT}/ws-certs.new" PREVIOUS_DIR="${PARENT}/ws-certs.previous"
 readonly DISPLACED_DIR="${STAGING_DIR}/replaced" PHASE_FILE="${STAGING_DIR}/phase"
@@ -251,12 +251,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# stop_after <step>: a scratch run exits here when ATR_WEBUI_CERT_STOP_AFTER names the step, as a run stopped there
+# stop_after <step>: a scratch run exits here when ATR_WEB_CERT_STOP_AFTER names the step, as a run stopped there
 # would, leaving the publication as it is; tests/packaging/certificate.sh shows what the next run makes of it.
 # A run on the host does not read the variable.
 stop_after() {
-    if [[ -n "${SCRATCH}" && "${ATR_WEBUI_CERT_STOP_AFTER:-}" == "$1" ]]; then
-        printf 'atr-webui-certificate.sh: stopped after %s, as the test asked\n' "$1" >&2
+    if [[ -n "${SCRATCH}" && "${ATR_WEB_CERT_STOP_AFTER:-}" == "$1" ]]; then
+        printf 'atr-web-certificate.sh: stopped after %s, as the test asked\n' "$1" >&2
         discard_on_failure=""
         cleanup
         trap - EXIT
@@ -265,8 +265,8 @@ stop_after() {
 }
 
 now() {
-    if [[ -n "${SCRATCH}" && -n "${ATR_WEBUI_NOW:-}" ]]; then
-        printf '%s\n' "${ATR_WEBUI_NOW}"
+    if [[ -n "${SCRATCH}" && -n "${ATR_WEB_NOW:-}" ]]; then
+        printf '%s\n' "${ATR_WEB_NOW}"
     else
         date -u +%s
     fi
@@ -287,9 +287,9 @@ take_lock() {
         mkdir -p -- "${root}"
         exec {lock}< "${root}"
     else
-        exec {lock}> /run/lock/atr-webui-install.lock
+        exec {lock}> /run/lock/atr-web-install.lock
     fi
-    flock -n "${lock}" || die "another install.sh or atr-webui-certificate.sh is running on this tree; nothing was changed"
+    flock -n "${lock}" || die "another install.sh or atr-web-certificate.sh is running on this tree; nothing was changed"
 }
 
 # set_mode <mode> <path>: the mode, and root:root on the host. A five-digit mode clears a set-group-ID bit a directory
@@ -902,8 +902,8 @@ read_root_parts() {
 }
 
 # outside_parent <dir>: <dir>, its links resolved, is neither the directory that holds the certificate directory
-# (/etc/atr-webui, or the development credentials directory) nor inside it. The unit passes ws-certs.d to the service,
-# and /etc/atr-webui is readable to every local account, so a kept root's key stays out of both.
+# (/etc/atr-web/eye, or the development credentials directory) nor inside it. The unit passes ws-certs.d to the service,
+# and /etc/atr-web/eye is readable to every local account, so a kept root's key stays out of both.
 outside_parent() {
     local dir parent
     dir="$(cd -- "$1" 2> /dev/null && pwd -P)" || return 1
@@ -1127,16 +1127,16 @@ issue_set() (
     unset -v ca_signing_key_pem passphrase confirmation || exit 4
     local +x ca_signing_key_pem passphrase confirmation || exit 4
     if [[ -n "${keep_root}" ]]; then
-        printf 'atr-webui-certificate.sh: a passphrase for the root key to keep (%s characters or more): ' \
+        printf 'atr-web-certificate.sh: a passphrase for the root key to keep (%s characters or more): ' \
             "${MIN_PASSPHRASE}" > /dev/tty || exit 5
         IFS= read -rs passphrase < /dev/tty || exit 5
-        printf '\natr-webui-certificate.sh: the same passphrase again: ' > /dev/tty || exit 5
+        printf '\natr-web-certificate.sh: the same passphrase again: ' > /dev/tty || exit 5
         IFS= read -rs confirmation < /dev/tty || exit 5
         printf '\n' > /dev/tty || exit 5
         ((${#passphrase} >= MIN_PASSPHRASE)) || exit 6
         [[ "${confirmation}" == "${passphrase}" ]] || exit 7
     elif [[ -n "${root_key}" ]]; then
-        printf 'atr-webui-certificate.sh: the passphrase of %s: ' "${root_key}" > /dev/tty || exit 5
+        printf 'atr-web-certificate.sh: the passphrase of %s: ' "${root_key}" > /dev/tty || exit 5
         IFS= read -rs passphrase < /dev/tty || exit 5
         printf '\n' > /dev/tty || exit 5
     fi
@@ -1174,7 +1174,7 @@ issue_set() (
         local -a created=()
         local key_temp kept_public root_public
         trap 'rm -f -- "${created[@]}"; exit 130' INT TERM HUP
-        key_temp="$(mktemp "${keep_root%/}/.atr-webui-root.XXXXXX")" || exit 8
+        key_temp="$(mktemp "${keep_root%/}/.atr-web-eye-root.XXXXXX")" || exit 8
         created=("${key_temp}")
         if ! openssl pkcs8 -topk8 -in <(printf '%s\n' "${ca_signing_key_pem}") -v2 aes-256-cbc -v2prf hmacWithSHA256 \
             -iter "${KEPT_KEY_ITERATIONS}" -passout fd:3 3< <(printf '%s\n' "${passphrase}") \
@@ -1227,7 +1227,7 @@ stage_set() {
     root_not_after="${not_after}"
     if [[ -n "${keep_root}" ]]; then
         root_not_after="$(date -u -d "@$((seconds + ${root_days:-${KEPT_ROOT_DAYS}} * 86400))" +%Y%m%d%H%M%SZ)"
-        kept_key="${keep_root%/}/atr-webui-root_${node}_${stamp}.key" kept_cert="${keep_root%/}/atr-webui-root_${node}_${stamp}.pem"
+        kept_key="${keep_root%/}/atr-web-eye-root_${node}_${stamp}.key" kept_cert="${keep_root%/}/atr-web-eye-root_${node}_${stamp}.pem"
         [[ ! -e "${kept_key}" && ! -e "${kept_cert}" ]] \
             || die "${kept_key} or ${kept_cert} exists, and a kept root is never replaced; nothing was changed"
     fi
@@ -1309,7 +1309,7 @@ stage_set() {
 # root_export_filename <root>: the name a managing machine keeps a root under, and a kept root's files carry.
 root_export_filename() {
     read_root_parts "$1" || return 1
-    printf 'atr-webui-root_%s_%s.pem\n' "${root_node}" "${root_stamp}"
+    printf 'atr-web-eye-root_%s_%s.pem\n' "${root_node}" "${root_stamp}"
 }
 
 # previous_usable [time]: the previous generated set checks out and is valid at the time, now by default, so restore
@@ -1346,7 +1346,7 @@ report_set() {
         printf 'a managing machine keeps it as %s.\n' "$(root_export_filename "${ca}" || printf 'the root of this node')"
     fi
     if [[ -z "${credentials}" ]]; then
-        printf 'atr-webui.service reads the directory when it starts: systemctl restart atr-webui.service serves it.\n'
+        printf 'atr-web-eye.service reads the directory when it starts: systemctl restart atr-web-eye.service serves it.\n'
     else
         printf 'The backend reads the directory when it starts: restart dotnet run to serve it.\n'
     fi
@@ -1388,7 +1388,7 @@ refuse_unless_replaceable() {
 }
 
 # dry_run_generate: the inputs and tools, checked against the directory as the next run will find it. No lock is
-# taken and nothing is written, so it runs before install.sh's first change, /etc/atr-webui absent included.
+# taken and nothing is written, so it runs before install.sh's first change, /etc/atr-web/eye absent included.
 dry_run_generate() {
     classify_publication
     case "${PUBLICATION}" in
@@ -1425,7 +1425,7 @@ dry_run_generate() {
         printf '  root        O=%s, OU=%s, CN=%s %s (%s)%s<time>\n' "${org}" "${unit}" "${org}" "${unit}" "${node}" "${ROOT_CN_TEXT}"
     fi
     if [[ -n "${keep_root}" ]]; then
-        printf '  kept in     %s, as atr-webui-root_%s_<time>.key and .pem, for %s days\n' "${keep_root}" "${node}" \
+        printf '  kept in     %s, as atr-web-eye-root_%s_<time>.key and .pem, for %s days\n' "${keep_root}" "${node}" \
             "${root_days:-${KEPT_ROOT_DAYS}}"
     fi
     if [[ -n "${keep_root}${root_key}" ]] && ! has_terminal; then
@@ -1596,7 +1596,7 @@ cmd_check() {
     take_lock
     recover
     [[ -d "${CERT_DIR}" ]] || die "${CERT_DIR} does not exist: generate creates it, or the operator's pair goes there"
-    select_pair || die "${CERT_DIR} holds no certificate: atr-webui-certificate.sh generate writes one, or the
+    select_pair || die "${CERT_DIR} holds no certificate: atr-web-certificate.sh generate writes one, or the
   operator copies a pair there (README.md)"
     local cert key ca
     cert="${CERT_DIR}/${PREFIX}${selected_base}.cert" key="${CERT_DIR}/${PREFIX}${selected_base}.key"

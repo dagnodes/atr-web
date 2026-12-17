@@ -54,7 +54,7 @@ internal static class TestCredentials
     /// <summary>Creates a credentials directory; a null argument leaves that file out.</summary>
     public static string Write(string? apiKeys, byte[]? sessionKey)
     {
-        var directory = System.IO.Directory.CreateTempSubdirectory("atr-webui-credentials-").FullName;
+        var directory = System.IO.Directory.CreateTempSubdirectory("atr-web-credentials-").FullName;
         lock (Directories)
         {
             Directories.Add(directory);

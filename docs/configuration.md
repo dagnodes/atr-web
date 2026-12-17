@@ -1,7 +1,7 @@
 # Configuration
 
-The backend reads `appsettings.json` from `/usr/local/lib/atr-webui` and environment variables, which take
-precedence; a key's `:` is `__` in a variable name. Set variables in a drop-in (`systemctl edit atr-webui.service`)
+The backend reads `appsettings.json` from `/usr/local/lib/atr-web/eye` and environment variables, which take
+precedence; a key's `:` is `__` in a variable name. Set variables in a drop-in (`systemctl edit atr-web-eye.service`)
 as `Environment=` lines. The addresses the installed service answers on are the socket unit's `ListenStream` lines
 ([socket drop-ins](https-and-certificates.md#addresses-socket-drop-ins)); `Listen:Url` applies when systemd does not pass a socket, as under
 `dotnet run`:
@@ -11,7 +11,7 @@ as `Environment=` lines. The addresses the installed service answers on are the 
 | `Listen:Url` | `https://127.0.0.1:28626` | `https://` with `localhost` or an IP literal and a port; the service does not start on another form |
 | `Listen:AllowNonLoopback` | `false` | accept an address outside loopback for `Listen:Url` |
 | `AllowedHosts` | `atr.localhost` | the `Host` names a request may carry, separated by `;`, each a DNS name or an IP address of the certificate; a wildcard stops the start, and another name is a 400 |
-| `Snapshots:Root` | `/var/lib/atr-webui/snapshots` | the directory that holds `current` and `runs/` |
+| `Snapshots:Root` | `/var/lib/atr-web/snapshots` | the directory that holds `current` and `runs/` |
 | `Snapshots:StaleAfter` | `00:45:00` | a report whose run started longer ago than this shows as stale |
 | `Session:Host` | `atr.localhost` | the one DNS name, among `AllowedHosts`, under which a browser signs in and the session cookie is read |
 | `Session:IdleTimeoutDays` | `30` | a session without a request for this many days has ended; 1 to 3650, at most the absolute lifetime |
