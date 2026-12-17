@@ -112,8 +112,8 @@ readonly root publish label_port new_api_key tls_args
 #
 # The script neither reads nor changes an install under the atr-webui names: its units, directories, account and
 # group. It says that such an install is there, names the units to disable, since atr-webui.socket holds the port
-# atr-web-eye.socket binds, and gives a capture tree the operator moved to /var/lib/atr-web the group the units read
-# it through.
+# atr-web-eye.socket binds, and gives the captures of a tree the operator moved to /var/lib/atr-web the group the
+# units read them through.
 readonly EARLIER_UNITS=(atr-webui.socket atr-webui.service atr-webui-snapshot.timer atr-webui-snapshot.service)
 readonly TRANSITION_DOC=docs/transition-from-atr-webui.md
 
@@ -141,12 +141,18 @@ earlier_units_step() {
 
 # regroup_captures <tree> <group>: gives every entry of the capture tree the group, where one has another.
 # tmpfiles.d sets the group of the directories it names and not of their content, so the captures of a tree that was
-# moved here keep the group atr-webui, which atr-web-eye.service does not hold. -h changes a symbolic link itself
-# (`current`) and not the file it names, so no path outside the tree changes. Modes stay: a directory keeps its
-# set-group-ID bit under chgrp, and a capture has no such bit. A tree that has the group throughout prints no line.
+# moved here keep the group atr-webui, which atr-web-eye.service does not hold. The tree is the snapshot directory
+# and not /var/lib/atr-web above it, so what another app keeps beside the snapshots keeps its group. -h changes
+# a symbolic link itself (`current`) and not the file it names, so no path outside the tree changes. Modes stay:
+# a directory keeps its set-group-ID bit under chgrp, and a capture has no such bit. A tree that has the group
+# throughout prints no line, and a path that is not a directory fails.
 regroup_captures() {
     local tree="$1" group="$2" other
-    [[ -d "${tree}" ]] || return 0
+    [[ -e "${tree}" || -L "${tree}" ]] || return 0
+    if [[ -L "${tree}" || ! -d "${tree}" ]]; then
+        printf 'install.sh: %s is not a directory\n' "${tree}" >&2
+        return 1
+    fi
     other="$(find "${tree}" ! -group "${group}" -print -quit)" || return 1
     [[ -n "${other}" ]] || return 0
     printf 'install.sh: %s holds entries of another group (%s, %s); giving the tree the group %s\n' \
@@ -674,8 +680,8 @@ fi
 systemd-sysusers /etc/sysusers.d/atr-web.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/atr-web.conf
 # Transition: after tmpfiles has made the two directories and given them the group.
-regroup_captures /var/lib/atr-web atr-web-snapshots \
-    || die "the captures under /var/lib/atr-web could not be given the group atr-web-snapshots, which
+regroup_captures /var/lib/atr-web/snapshots atr-web-snapshots \
+    || die "the captures under /var/lib/atr-web/snapshots could not be given the group atr-web-snapshots, which
   atr-web-eye.service reads them through; the files, the units and the secrets are installed. Run install.sh again"
 
 # The directories the apps share take their own label alone, and the label goes down only into the paths this run

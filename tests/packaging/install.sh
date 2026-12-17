@@ -852,10 +852,12 @@ closing_units="${scratch}/no-units"
 check "the closing lines print for a host without such units" closing "${certs}" "${GEN}.cert" yes yes yes
 check "and name no unit to disable" fails grep -q -- 'disable\|atr-webui' "${scratch}/closing"
 
-# A capture tree moved to /var/lib/atr-web keeps the group atr-webui under a tmpfiles.d d line, so install.sh gives
-# the tree's entries the group the units read it through. regroup_captures is taken from the script and called on
-# a scratch tree. The group stands in for atr-web-snapshots: daemon as root, else a supplementary group of the
-# caller, since an account gives a file only to a group it holds.
+# The captures of a tree moved to /var/lib/atr-web keep the group atr-webui under a tmpfiles.d d line, so install.sh
+# gives the entries of the snapshot directory the group the units read them through. regroup_captures is taken from
+# the script and called on a scratch tree, where product/ stands for /var/lib/atr-web: its snapshots/ is the tree,
+# and other-app/ beside it is another app's state, which keeps its group. The group stands in for
+# atr-web-snapshots: one the caller holds, since an account gives a file only to a group it holds (root: daemon or
+# bin), and not the one the scratch tree starts with, which under a set-group-ID parent is the parent's.
 regroup() {
     # The function the eval defines is the one called, which ShellCheck does not see.
     # shellcheck disable=SC2317
@@ -864,54 +866,77 @@ regroup() {
         regroup_captures "$@"
     )
 }
-primary="$(id -gn 2> /dev/null)" || primary=""
-other_group=""
-if ((EUID == 0)) && getent group daemon > /dev/null; then
-    other_group=daemon
-else
-    for candidate in $(id -Gn 2> /dev/null); do
-        if [[ "${candidate}" != "${primary}" ]]; then
-            other_group="${candidate}"
-            break
-        fi
-    done
-fi
-captures="${scratch}/captures"
-capture_run="${captures}/snapshots/runs/20261105T120000Z"
-mkdir -p "${capture_run}"
+# of_group <group> <path...>: every entry under the paths, the links themselves included, has the group.
+of_group() {
+    local group="$1" found
+    shift
+    found="$(find "$@" ! -group "${group}" -print -quit)" || return 1
+    [[ -z "${found}" ]]
+}
+product="${scratch}/product"
+captures="${product}/snapshots"
+capture_run="${captures}/runs/20261105T120000Z"
+mkdir -p "${capture_run}" "${product}/other-app"
 printf 'rows\n' > "${capture_run}/layout.stdout"
-ln -s runs/20261105T120000Z "${captures}/snapshots/current"
+printf 'state\n' > "${product}/other-app/state"
+ln -s runs/20261105T120000Z "${captures}/current"
 # A link that names a file outside the tree: the file keeps its group.
 printf 'outside\n' > "${scratch}/outside-the-captures"
 ln -s "${scratch}/outside-the-captures" "${capture_run}/outside"
-chmod 02750 "${captures}" "${captures}/snapshots" "${captures}/snapshots/runs" "${capture_run}"
-chmod 0640 "${capture_run}/layout.stdout"
+chmod 02750 "${captures}" "${captures}/runs" "${capture_run}"
+chmod 00750 "${product}" "${product}/other-app"
+chmod 0640 "${capture_run}/layout.stdout" "${product}/other-app/state"
+start_group="$(stat -c '%G' "${captures}")"
+other_group=""
+if ((EUID == 0)); then
+    candidates="daemon bin"
+else
+    candidates="$(id -Gn 2> /dev/null)" || candidates=""
+fi
+for candidate in ${candidates}; do
+    if [[ "${candidate}" != "${start_group}" ]]; then
+        other_group="${candidate}"
+        break
+    fi
+done
 captures_state() { find "${captures}" -printf '%p %y %m %l\n' | LC_ALL=C sort; }
+# beside_state: the directory above the tree, the other app's state and the file a link names, each with its group.
+beside_state() {
+    stat -c '%n %F %a %G' "${product}" "${scratch}/outside-the-captures"
+    find "${product}/other-app" -printf '%p %y %m %g\n' | LC_ALL=C sort
+    cat -- "${product}/other-app/state"
+}
 check "regroup_captures is found in install.sh" grep -qx 'regroup_captures() {' "${INSTALL}"
-check "install.sh calls it after tmpfiles has made the directories" test "$(grep -n -E \
-    '^(systemd-tmpfiles --create|regroup_captures /var/lib/atr-web) ' "${INSTALL}" | cut -d' ' -f1 | cut -d: -f2 \
-    | tr '\n' ' ')" = "systemd-tmpfiles regroup_captures "
-check "a tree that does not exist draws no change" regroup "${scratch}/no-captures" "${primary:-root}"
+check "install.sh calls it on the snapshot directory, after tmpfiles has made it" test "$(grep -n -E \
+    '^(systemd-tmpfiles --create|regroup_captures) ' "${INSTALL}" | cut -d: -f2 | cut -d' ' -f1,2 | tr '\n' ';')" = \
+    "systemd-tmpfiles --create;regroup_captures /var/lib/atr-web/snapshots;"
+check "a tree that does not exist draws no change" regroup "${scratch}/no-captures" "${start_group}"
+ln -s "${captures}" "${scratch}/captures-link"
+check "a link in the tree's place fails the re-group" fails regroup "${scratch}/captures-link" "${start_group}"
 if [[ -z "${other_group}" ]]; then
-    printf 'skip  the re-group of a moved capture tree (the caller has no group besides %s)\n' "${primary:-its own}"
+    printf 'skip  the re-group of a moved capture tree (the caller holds no group besides %s, the tree'"'"'s)\n' \
+        "${start_group}"
 else
     captures_state > "${scratch}/captures.before"
-    outside_group="$(stat -c '%G' "${scratch}/outside-the-captures")"
-    check "the control: the tree starts under another group" \
-        test -n "$(find "${captures}" ! -group "${other_group}" -print -quit)"
+    beside_state > "${scratch}/beside.before"
+    check "the control: the tree and the other app's state start under another group" \
+        of_group "${start_group}" "${product}"
     check "the re-group of a moved capture tree exits 0" into_out regroup "${captures}" "${other_group}"
     check "it names the tree and the group" \
         grep -q -- "install.sh: ${captures} holds entries of another group .* giving the tree the group ${other_group}" \
         "${scratch}/out"
     check "every entry of the tree has the group, the links themselves included" \
-        test -z "$(find "${captures}" ! -group "${other_group}" -print -quit)"
+        of_group "${other_group}" "${captures}"
     captures_state > "${scratch}/captures.after"
     check "no entry is removed and no mode changes: the directories stay 2750, the capture 0640" \
         cmp -s "${scratch}/captures.before" "${scratch}/captures.after"
-    check "a file outside the tree that a link names keeps its group" \
-        test "$(stat -c '%G' "${scratch}/outside-the-captures")" = "${outside_group}"
+    beside_state > "${scratch}/beside.after"
+    check "the directory above the tree, another app's state beside it and a file a link names keep their group" \
+        cmp -s "${scratch}/beside.before" "${scratch}/beside.after"
     check "a second re-group exits 0" into_out regroup "${captures}" "${other_group}"
     check "and prints no line, the tree being of the group" test ! -s "${scratch}/out"
+    check "the second run left the other app's state as it was too" \
+        cmp -s "${scratch}/beside.before" <(beside_state)
     check "a group the host does not have fails the re-group" fails regroup "${captures}" atr-web-no-such-group
 fi
 # --- End of the transition checks -------------------------------------------------------------------------------------
