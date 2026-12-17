@@ -55,4 +55,14 @@ public sealed class RecordSeverityTests
     {
         Assert.That(RecordExit.Fold(severities), Is.EqualTo(expected));
     }
+
+    [TestCase(new[] { (RecordSeverity)99 })]
+    [TestCase(new[] { (RecordSeverity)(-1) })]
+    [TestCase(new[] { Ok, (RecordSeverity)4 })]
+    [TestCase(new[] { Unreadable, (RecordSeverity)99 })]
+    public void TheFoldRefusesAValueThatIsNoSeverity(RecordSeverity[] severities)
+    {
+        // A value the enum does not define is a caller's defect, not a token of a stream: FromField gives none.
+        Assert.Throws<ArgumentOutOfRangeException>(() => RecordExit.Fold(severities));
+    }
 }
