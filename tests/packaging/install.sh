@@ -614,7 +614,10 @@ closing() {
     # shellcheck disable=SC2034,SC2317
     (
         eval "$(sed -n '/^remaining_steps() {$/,/^}$/p' "${INSTALL}")"
-        PORT=28626 ETC=/etc/atr-web/eye CERT_DIR="$1" label_port="$5" \
+        # Transition: remaining_steps calls the step that names the units of an install under the atr-webui names.
+        eval "$(sed -n -e '/^earlier_units() {$/,/^}$/p' -e '/^earlier_units_step() {$/,/^}$/p' "${INSTALL}")"
+        eval "$(grep -E '^readonly (EARLIER_UNITS|TRANSITION_DOC)=' "${INSTALL}")"
+        PORT=28626 ETC=/etc/atr-web/eye CERT_DIR="$1" label_port="$5" UNIT_DIR="${closing_units}" \
             INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-web/atr-web-certificate.sh
         # remaining_steps has a local of its own named selected, so the stubs' answers carry another name.
         host_selects="$2" host_resolves="$3" host_active="$4"
@@ -624,6 +627,8 @@ closing() {
         remaining_steps
     ) > "${scratch}/closing" 2>&1
 }
+# Transition: the unit directory the closing lines read for units under the atr-webui names, which holds none here.
+closing_units="${scratch}/no-units"
 check "the closing lines print" closing "${certs}" "${GEN}.cert" yes yes yes
 check "curl is given the selected pair's root" test "$(grep -c -- \
     "^  curl -s --cacert ${certs}/${GEN}-ca.pem " "${scratch}/closing")" = 2
@@ -661,6 +666,142 @@ check "no printed command that needs root lacks sudo" \
     fails grep -Eq "(${needs_root}) " <(sed -E "s/sudo (${needs_root}|%s) //g" "${scratch}/printed")
 check "the journal and the audit log are read with sudo" \
     test "$(grep -Ec '^sudo (journalctl|ausearch) ' "${scratch}/printed")" = 2
+
+# --- Transition from the atr-webui names ------------------------------------------------------------------------------
+# Temporary: these checks go with the transition block of install.sh, before the first tagged release.
+#
+# An install under the atr-webui names is neither read nor changed: a first install beside it leaves its units, its
+# directories and every file in them as they were, and its 0700 configuration directory private.
+earlier="${scratch}/earlier"
+readonly EARLIER_PATHS=(etc/atr-webui etc/systemd/system/atr-webui.socket etc/systemd/system/atr-webui.service
+    etc/systemd/system/atr-webui-snapshot.service etc/systemd/system/atr-webui-snapshot.timer
+    etc/sysusers.d/atr-webui.conf etc/tmpfiles.d/atr-webui.conf usr/local/lib/atr-webui usr/local/libexec/atr-webui
+    var/lib/atr-webui)
+mkdir -p "${earlier}/etc/atr-webui/ws-certs.d" "${earlier}/etc/systemd/system" "${earlier}/etc/sysusers.d" \
+    "${earlier}/etc/tmpfiles.d" "${earlier}/usr/local/lib/atr-webui" "${earlier}/usr/local/libexec/atr-webui" \
+    "${earlier}/var/lib/atr-webui/snapshots/runs/20261105T120000Z"
+for path in etc/atr-webui/api-keys etc/atr-webui/session-key etc/atr-webui/ws-certs.d/0-self-signed.cert \
+    etc/systemd/system/atr-webui.socket etc/systemd/system/atr-webui.service \
+    etc/systemd/system/atr-webui-snapshot.service etc/systemd/system/atr-webui-snapshot.timer \
+    etc/sysusers.d/atr-webui.conf etc/tmpfiles.d/atr-webui.conf usr/local/lib/atr-webui/ATR.Web.Eye.dll \
+    usr/local/libexec/atr-webui/atr-webui-snapshot.sh var/lib/atr-webui/snapshots/runs/20261105T120000Z/meta; do
+    printf 'earlier %s\n' "${path}" > "${earlier}/${path}"
+done
+ln -s runs/20261105T120000Z "${earlier}/var/lib/atr-webui/snapshots/current"
+chmod 00700 "${earlier}/etc/atr-webui"
+# earlier_state: every entry of that install with its type, mode and link target, and every file's digest. A path
+# that is gone fails find, and its error line is then the difference the comparison reports.
+earlier_state() {
+    (
+        cd "${earlier}"
+        { find "${EARLIER_PATHS[@]}" -printf '%p %y %m %l\n' 2>&1 || true; } | LC_ALL=C sort
+        { find "${EARLIER_PATHS[@]}" -type f -exec sha256sum {} + 2>&1 || true; } | LC_ALL=C sort
+    )
+}
+# A publish directory of the block's own: the checks before it end with one that lacks its client.
+earlier_publish="${scratch}/earlier-publish"
+mkdir -p "${earlier_publish}/wwwroot"
+printf 'dll' > "${earlier_publish}/ATR.Web.Eye.dll"
+printf '<html></html>' > "${earlier_publish}/wwwroot/index.html"
+earlier_state > "${scratch}/earlier.before"
+check "a run without --tls-org beside an install under the atr-webui names is refused, as a first install is" \
+    fails install_under 022 --root "${earlier}" --publish "${earlier_publish}"
+install_under 022 --root "${earlier}" --publish "${earlier_publish}" > "${scratch}/out" 2>&1 || true
+check "and the refused run names that install and the guide to the move" \
+    grep -q 'units of an install under the atr-webui names.*docs/transition-from-atr-webui.md has the move' \
+    <(tr '\n' ' ' < "${scratch}/out")
+check "a first install beside an install under the atr-webui names exits 0" \
+    install_under 022 --root "${earlier}" --publish "${earlier_publish}" "${TLS[@]}"
+check "it installed under the present names" test -f "${earlier}/usr/local/lib/atr-web/eye/ATR.Web.Eye.dll" \
+    -a -f "${earlier}/etc/systemd/system/atr-web-eye.socket" -a -f "${earlier}/etc/atr-web/eye/session-key"
+earlier_state > "${scratch}/earlier.after"
+check "the control: the listing holds that install's entries" test "$(grep -c '' "${scratch}/earlier.before")" -ge 30
+check "no entry of that install is changed or removed" cmp -s "${scratch}/earlier.before" "${scratch}/earlier.after"
+check "a host without such units draws no notice" fails grep -q 'atr-webui' "${scratch}/first-run"
+
+# The closing lines on such a host: the units the host has are disabled ahead of the line that enables the present
+# ones, since atr-webui.socket holds the port, and the note names the guide.
+closing_units="${scratch}/earlier-units"
+mkdir "${closing_units}"
+: > "${closing_units}/atr-webui.socket"
+: > "${closing_units}/atr-webui-snapshot.timer"
+check "the closing lines print for a host with units under the atr-webui names" \
+    closing "${certs}" "${GEN}.cert" yes no yes
+check "they disable the units of that install the host has, and no other" \
+    grep -qx '  sudo systemctl disable --now atr-webui.socket atr-webui-snapshot.timer' "${scratch}/closing"
+check "ahead of the line that enables the present units" test "$(grep -E '^  sudo systemctl (disable|enable) ' \
+    "${scratch}/closing" | cut -d' ' -f5 | tr '\n' ' ')" = "disable enable "
+check "and name the guide to the move" \
+    grep -q '^  (the units of an install under the atr-webui names, .*: docs/transition-from-atr-webui.md)$' \
+    "${scratch}/closing"
+check "the guide the lines name is in the checkout" test -f "${here}/../../docs/transition-from-atr-webui.md"
+closing_units="${scratch}/no-units"
+check "the closing lines print for a host without such units" closing "${certs}" "${GEN}.cert" yes yes yes
+check "and name no unit to disable" fails grep -q -- 'disable\|atr-webui' "${scratch}/closing"
+
+# A capture tree moved to /var/lib/atr-web keeps the group atr-webui under a tmpfiles.d d line, so install.sh gives
+# the tree's entries the group the units read it through. regroup_captures is taken from the script and called on
+# a scratch tree. The group stands in for atr-web-snapshots: daemon as root, else a supplementary group of the
+# caller, since an account gives a file only to a group it holds.
+regroup() {
+    # The function the eval defines is the one called, which ShellCheck does not see.
+    # shellcheck disable=SC2317
+    (
+        eval "$(sed -n '/^regroup_captures() {$/,/^}$/p' "${INSTALL}")"
+        regroup_captures "$@"
+    )
+}
+primary="$(id -gn 2> /dev/null)" || primary=""
+other_group=""
+if ((EUID == 0)) && getent group daemon > /dev/null; then
+    other_group=daemon
+else
+    for candidate in $(id -Gn 2> /dev/null); do
+        if [[ "${candidate}" != "${primary}" ]]; then
+            other_group="${candidate}"
+            break
+        fi
+    done
+fi
+captures="${scratch}/captures"
+capture_run="${captures}/snapshots/runs/20261105T120000Z"
+mkdir -p "${capture_run}"
+printf 'rows\n' > "${capture_run}/layout.stdout"
+ln -s runs/20261105T120000Z "${captures}/snapshots/current"
+# A link that names a file outside the tree: the file keeps its group.
+printf 'outside\n' > "${scratch}/outside-the-captures"
+ln -s "${scratch}/outside-the-captures" "${capture_run}/outside"
+chmod 02750 "${captures}" "${captures}/snapshots" "${captures}/snapshots/runs" "${capture_run}"
+chmod 0640 "${capture_run}/layout.stdout"
+captures_state() { find "${captures}" -printf '%p %y %m %l\n' | LC_ALL=C sort; }
+check "regroup_captures is found in install.sh" grep -qx 'regroup_captures() {' "${INSTALL}"
+check "install.sh calls it after tmpfiles has made the directories" test "$(grep -n -E \
+    '^(systemd-tmpfiles --create|regroup_captures /var/lib/atr-web) ' "${INSTALL}" | cut -d' ' -f1 | cut -d: -f2 \
+    | tr '\n' ' ')" = "systemd-tmpfiles regroup_captures "
+check "a tree that does not exist draws no change" regroup "${scratch}/no-captures" "${primary:-root}"
+if [[ -z "${other_group}" ]]; then
+    printf 'skip  the re-group of a moved capture tree (the caller has no group besides %s)\n' "${primary:-its own}"
+else
+    captures_state > "${scratch}/captures.before"
+    outside_group="$(stat -c '%G' "${scratch}/outside-the-captures")"
+    check "the control: the tree starts under another group" \
+        test -n "$(find "${captures}" ! -group "${other_group}" -print -quit)"
+    check "the re-group of a moved capture tree exits 0" into_out regroup "${captures}" "${other_group}"
+    check "it names the tree and the group" \
+        grep -q -- "install.sh: ${captures} holds entries of another group .* giving the tree the group ${other_group}" \
+        "${scratch}/out"
+    check "every entry of the tree has the group, the links themselves included" \
+        test -z "$(find "${captures}" ! -group "${other_group}" -print -quit)"
+    captures_state > "${scratch}/captures.after"
+    check "no entry is removed and no mode changes: the directories stay 2750, the capture 0640" \
+        cmp -s "${scratch}/captures.before" "${scratch}/captures.after"
+    check "a file outside the tree that a link names keeps its group" \
+        test "$(stat -c '%G' "${scratch}/outside-the-captures")" = "${outside_group}"
+    check "a second re-group exits 0" into_out regroup "${captures}" "${other_group}"
+    check "and prints no line, the tree being of the group" test ! -s "${scratch}/out"
+    check "a group the host does not have fails the re-group" fails regroup "${captures}" atr-web-no-such-group
+fi
+# --- End of the transition checks -------------------------------------------------------------------------------------
 
 if ((failures > 0)); then
     printf '%d check(s) failed\n' "${failures}" >&2

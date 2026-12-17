@@ -104,6 +104,63 @@ while (($# > 0)); do
 done
 readonly root publish label_port new_api_key tls_args
 
+# --- Transition from the atr-webui names ------------------------------------------------------------------------------
+# Temporary. This block, the three lines below that call it (each marked "Transition"), their checks in
+# tests/packaging/install.sh and docs/transition-from-atr-webui.md go before the first tagged release.
+#
+# The script neither reads nor changes an install under the atr-webui names: its units, directories, account and
+# group. It says that such an install is there, names the units to disable, since atr-webui.socket holds the port
+# atr-web-eye.socket binds, and gives a capture tree the operator moved to /var/lib/atr-web the group the units read
+# it through.
+readonly EARLIER_UNITS=(atr-webui.socket atr-webui.service atr-webui-snapshot.timer atr-webui-snapshot.service)
+readonly TRANSITION_DOC=docs/transition-from-atr-webui.md
+
+# earlier_units <unit directory>: the units of EARLIER_UNITS the directory holds, on one line.
+earlier_units() {
+    local unit found=()
+    for unit in "${EARLIER_UNITS[@]}"; do
+        if [[ -e "$1/${unit}" ]]; then
+            found+=("${unit}")
+        fi
+    done
+    printf '%s' "${found[*]}"
+}
+
+# earlier_units_step <unit directory>: the closing line that disables those units, ahead of the line that enables
+# the present ones.
+earlier_units_step() {
+    local earlier
+    earlier="$(earlier_units "$1")"
+    [[ -n "${earlier}" ]] || return 0
+    printf '  sudo systemctl disable --now %s\n' "${earlier}"
+    printf '  (the units of an install under the atr-webui names, whose socket holds the port until then: %s)\n' \
+        "${TRANSITION_DOC}"
+}
+
+# regroup_captures <tree> <group>: gives every entry of the capture tree the group, where one has another.
+# tmpfiles.d sets the group of the directories it names and not of their content, so the captures of a tree that was
+# moved here keep the group atr-webui, which atr-web-eye.service does not hold. -h changes a symbolic link itself
+# (`current`) and not the file it names, so no path outside the tree changes. Modes stay: a directory keeps its
+# set-group-ID bit under chgrp, and a capture has no such bit. A tree that has the group throughout prints no line.
+regroup_captures() {
+    local tree="$1" group="$2" other
+    [[ -d "${tree}" ]] || return 0
+    other="$(find "${tree}" ! -group "${group}" -print -quit)" || return 1
+    [[ -n "${other}" ]] || return 0
+    printf 'install.sh: %s holds entries of another group (%s, %s); giving the tree the group %s\n' \
+        "${tree}" "${other}" "$(stat -c '%G' -- "${other}")" "${group}"
+    chgrp -hR -- "${group}" "${tree}"
+}
+
+# Transition: said before the first refusal, which on such a host is commonly that of a first install without
+# --tls-org and --tls-unit.
+if [[ -n "$(earlier_units "${root}/etc/systemd/system")" ]]; then
+    printf 'install.sh: %s holds units of an install under the atr-webui names, which this run\n' \
+        "${root}/etc/systemd/system" >&2
+    printf '  neither reads nor changes; %s has the move\n' "${TRANSITION_DOC}" >&2
+fi
+# --- End of the transition block --------------------------------------------------------------------------------------
+
 if [[ -z "${root}" ]]; then
     ((EUID == 0)) || die "run as root (sudo bash packaging/install.sh), or with --root DIR for a scratch install"
     for tool in semanage semodule restorecon systemd-sysusers systemd-tmpfiles systemctl runuser getent flock openssl getfacl; do
@@ -569,6 +626,10 @@ fi
 
 systemd-sysusers /etc/sysusers.d/atr-web.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/atr-web.conf
+# Transition: after tmpfiles has made the two directories and given them the group.
+regroup_captures /var/lib/atr-web atr-web-snapshots \
+    || die "the captures under /var/lib/atr-web could not be given the group atr-web-snapshots, which
+  atr-web-eye.service reads them through; the files, the units and the secrets are installed. Run install.sh again"
 
 restorecon -RF -- "${APP_SHARED}" "${LIBEXEC}" "${ETC_SHARED}" /etc/sysusers.d/atr-web.conf \
     /etc/tmpfiles.d/atr-web.conf /var/lib/atr-web
@@ -605,6 +666,8 @@ remaining_steps() {
             "${PORT}" "${PORT}"
         printf '   unreserved_port_t, which an ATR agent session may connect to)\n'
     fi
+    # Transition: the units of an install under the atr-webui names are disabled first.
+    earlier_units_step "${UNIT_DIR}"
     printf '  sudo systemctl enable --now atr-web-eye.socket atr-web-collector.timer\n'
     if systemctl is-active --quiet atr-web-eye.service; then
         printf '  sudo systemctl restart atr-web-eye.service  # loads this build, the keys and the certificates in %s\n' \
