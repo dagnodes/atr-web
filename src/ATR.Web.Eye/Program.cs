@@ -1,4 +1,6 @@
 using ATR.Web.Eye.Configure;
+using ATR.Web.Platform.Configure;
+using ATR.Web.Platform.Endpoints;
 using ATR.Web.ServiceInterface.Endpoints;
 using Serilog;
 
@@ -44,6 +46,7 @@ public sealed class Program
     internal static WebApplication Build(WebApplicationBuilder builder, Action<WebApplication>? mapEndpoints = null)
     {
         builder.AddLogging();
+        builder.AddClock();
         builder.AddJson();
         builder.AddOpenApiDocument();
         builder.AddErrors();

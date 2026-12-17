@@ -2,7 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
-using ATR.Web.ServiceInterface.Access;
+using ATR.Web.Platform.Access;
 
 namespace ATR.Web.Tests;
 

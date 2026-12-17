@@ -1,3 +1,5 @@
+using ATR.Web.Platform.Paging;
+using ATR.Web.PlatformModel.Types;
 using ATR.Web.ServiceInterface.Records;
 using ATR.Web.ServiceModel.Types;
 
@@ -8,42 +10,24 @@ namespace ATR.Web.ServiceInterface.Endpoints;
 internal sealed record RecordQuery(int Limit, AtrSeverity? Severity, string? SnapshotId, int Position);
 
 /// <summary>
-/// Validates the query parameters of <c>/api/reports/{report}/records</c>. They bind as strings, so a value that is
-/// not a number reaches this check and is reported against its field, as every other rejection is; nothing is
-/// clamped. A parameter given twice binds as the values joined by a comma and is rejected as not an integer, not a
-/// severity, not a cursor, or not a snapshot id.
+/// Validates the query parameters of <c>/api/reports/{report}/records</c>: <c>limit</c> by the paging contract's
+/// check (<see cref="PageParameters"/>), and the severity, the snapshot and the cursor's payload here. They bind as
+/// strings, so a rejection is reported against its field; nothing is clamped. A parameter given twice binds as the
+/// values joined by a comma and is rejected as not an integer, not a severity, not a cursor, or not a snapshot id.
 /// </summary>
 internal static class QueryValidation
 {
-    public const int DefaultLimit = 50;
-    public const int MaxLimit = 100;
-
     public static (RecordQuery? Query, List<ResponseError> Errors) Validate(string report, string? limit,
-        string? severity, string? cursor, string? snapshot, CursorSigner signer)
+        string? severity, string? cursor, string? snapshot, RecordCursorCodec cursors)
     {
         var errors = new List<ResponseError>();
 
-        var pageSize = DefaultLimit;
-        if (limit is not null)
-        {
-            if (limit.Length is 0 or > 9 || !limit.All(char.IsAsciiDigit))
-            {
-                errors.Add(Error("NotAnInteger", "limit", "limit is a whole number from 1 to 100."));
-            }
-            else
-            {
-                pageSize = int.Parse(limit, System.Globalization.CultureInfo.InvariantCulture);
-                if (pageSize is < 1 or > MaxLimit)
-                {
-                    errors.Add(Error("OutOfRange", "limit", "limit is a whole number from 1 to 100."));
-                }
-            }
-        }
+        var pageSize = PageParameters.ReadLimit(limit, errors);
 
         AtrSeverity? filter = null;
         if (severity is not null)
         {
-            filter = CursorSigner.TryParseSeverity(severity);
+            filter = RecordCursorCodec.TryParseSeverity(severity);
             if (filter is null)
             {
                 errors.Add(Error("UnknownValue", "severity", "severity is one of ok, info, attention, unreadable."));
@@ -58,7 +42,7 @@ internal static class QueryValidation
         RecordCursor? position = null;
         if (cursor is not null)
         {
-            position = signer.TryDecode(cursor);
+            position = cursors.TryDecode(cursor);
             if (position is null || position.Report != report
                 || (severity is not null && filter is not null && position.Severity != filter)
                 || (snapshot is not null && position.SnapshotId != snapshot))

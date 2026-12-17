@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- What a host needs that has no ATR type: access, errors, the listener, the endpoint conventions, paging.
+       References ATR.Web.PlatformModel and no other project. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Serilog.AspNetCore" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ATR.Web.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ATR.Web.PlatformModel\ATR.Web.PlatformModel.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,3 +1,4 @@
+using ATR.Web.PlatformModel.Types;
 using ATR.Web.ServiceModel.Types;
 
 namespace ATR.Web.ServiceModel;

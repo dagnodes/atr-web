@@ -9,6 +9,8 @@
     <InternalsVisibleTo Include="ATR.Web.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ATR.Web.Platform\ATR.Web.Platform.csproj" />
+    <ProjectReference Include="..\ATR.Web.PlatformModel\ATR.Web.PlatformModel.csproj" />
     <ProjectReference Include="..\ATR.Web.ServiceModel\ATR.Web.ServiceModel.csproj" />
   </ItemGroup>
 </Project>

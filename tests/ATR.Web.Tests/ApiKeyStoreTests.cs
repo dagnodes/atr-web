@@ -1,4 +1,4 @@
-using ATR.Web.ServiceInterface.Access;
+using ATR.Web.Platform.Access;
 
 namespace ATR.Web.Tests;
 

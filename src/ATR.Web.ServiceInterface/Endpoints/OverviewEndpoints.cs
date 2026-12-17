@@ -1,3 +1,4 @@
+using ATR.Web.Platform.Endpoints;
 using ATR.Web.ServiceInterface.Records;
 using ATR.Web.ServiceModel;
 using Microsoft.AspNetCore.Builder;

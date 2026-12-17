@@ -1,5 +1,6 @@
-using System.Text.Json.Nodes;
-using ATR.Web.ServiceInterface.Errors;
+using ATR.Web.Platform.Endpoints;
+using ATR.Web.Platform.Errors;
+using ATR.Web.Platform.Paging;
 using ATR.Web.ServiceInterface.Records;
 using ATR.Web.ServiceModel;
 using ATR.Web.ServiceModel.Types;
@@ -84,7 +85,7 @@ public static class ReportEndpoints
     /// </summary>
     private static async Task<Results<Ok<QueryAtrReportRecordsResponseDTO>, EnvelopeErrorResult>> QueryRecordsAsync(
         string report, string? limit, string? severity, string? cursor, string? snapshot, SnapshotReader reader,
-        CursorSigner signer,
+        RecordCursorCodec cursors,
         TimeProvider time, IOptions<SnapshotsOptions> options, CancellationToken cancellationToken)
     {
         if (!ReportNames.TryFind(report, out var definition))
@@ -97,7 +98,7 @@ public static class ReportEndpoints
             return EnvelopeErrorResult.NotFound(NotARecordsReport);
         }
 
-        var (query, errors) = QueryValidation.Validate(report, limit, severity, cursor, snapshot, signer);
+        var (query, errors) = QueryValidation.Validate(report, limit, severity, cursor, snapshot, cursors);
         if (query is null)
         {
             return EnvelopeErrorResult.Validation(errors);
@@ -122,7 +123,7 @@ public static class ReportEndpoints
                 Limit = query.Limit,
                 HasMore = hasMore,
                 NextCursor = hasMore
-                    ? signer.Encode(new RecordCursor(report, run.SnapshotId!, position + query.Limit,
+                    ? cursors.Encode(new RecordCursor(report, run.SnapshotId!, position + query.Limit,
                         query.Severity))
                     : null,
             },
@@ -138,16 +139,9 @@ public static class ReportEndpoints
         {
             parameter.Schema = parameter.Name switch
             {
-                "limit" => new OpenApiSchema
-                {
-                    Type = JsonSchemaType.Integer,
-                    Format = "int32",
-                    Minimum = "1",
-                    Maximum = QueryValidation.MaxLimit.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    Default = JsonValue.Create(QueryValidation.DefaultLimit),
-                },
+                "limit" => PageParameters.LimitSchema(),
                 "severity" => new OpenApiSchemaReference(nameof(AtrSeverity), context.Document),
-                "cursor" => new OpenApiSchema { Type = JsonSchemaType.String, MaxLength = CursorSigner.MaxLength },
+                "cursor" => PageParameters.CursorSchema(),
                 "snapshot" => new OpenApiSchema { Type = JsonSchemaType.String, Pattern = "^[0-9]{8}T[0-9]{6}Z$" },
                 _ => parameter.Schema,
             };

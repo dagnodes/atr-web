@@ -1,18 +1,32 @@
 using System.Reflection;
+using ATR.Web.PlatformModel.Types;
 using ATR.Web.ServiceModel.Types;
 
 namespace ATR.Web.Tests;
 
-/// <summary>The ServiceModel rules of CLAUDE.md, "API contract", over every public type in the assembly.</summary>
-[TestFixture]
+/// <summary>The model rules of CLAUDE.md, "API contract", over every public type of one model assembly:
+/// <c>ATR.Web.PlatformModel</c>, which holds the envelope's types and references no project, and
+/// <c>ATR.Web.ServiceModel</c>, which references that one alone.</summary>
+[TestFixtureSource(nameof(Models))]
 [Category("Contract")]
-public sealed class ContractTests
+public sealed class ContractTests(string model)
 {
-    private static readonly Assembly ServiceModel = typeof(IHasResponseStatus).Assembly;
+    private const string PlatformModel = "ATR.Web.PlatformModel";
+    private const string ServiceModel = "ATR.Web.ServiceModel";
 
-    private static readonly Type[] Types = ServiceModel.GetExportedTypes();
+    private static readonly string[] Models = [PlatformModel, ServiceModel];
 
-    private static IEnumerable<Type> Classes => Types.Where(type => type.IsClass);
+    private static readonly Assembly PlatformModelAssembly = typeof(IHasResponseStatus).Assembly;
+
+    private readonly Assembly _assembly = model == PlatformModel ? PlatformModelAssembly : typeof(AtrVerdict).Assembly;
+
+    /// <summary>The assemblies whose types a property of this model may have: its own, and for a model of
+    /// a feature the platform's.</summary>
+    private Assembly[] ModelAssemblies => [.. new[] { _assembly, PlatformModelAssembly }.Distinct()];
+
+    private Type[] Types => _assembly.GetExportedTypes();
+
+    private IEnumerable<Type> Classes => Types.Where(type => type.IsClass);
 
     private static readonly HashSet<Type> ScalarTypes =
     [
@@ -20,16 +34,27 @@ public sealed class ContractTests
     ];
 
     [Test]
-    public void TheAssemblyReferencesOnlyTheRuntime()
+    public void TheAssemblyIsTheOneNamed() => Assert.That(_assembly.GetName().Name, Is.EqualTo(model));
+
+    [Test]
+    public void TheAssemblyReferencesTheRuntimeAndNoProjectButThePlatformModel()
     {
-        Assert.That(ServiceModel.GetReferencedAssemblies().Select(a => a.Name),
-            Is.All.Matches<string?>(name => name is not null && name.StartsWith("System", StringComparison.Ordinal)));
+        var references = _assembly.GetReferencedAssemblies().Select(reference => reference.Name).ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(references.Where(name => name != PlatformModel),
+                Is.All.Matches<string?>(name => name is not null && name.StartsWith("System", StringComparison.Ordinal)));
+            // The envelope's types are the platform's, so a feature's model references it; the platform's own model
+            // references nothing.
+            Assert.That(references.Contains(PlatformModel), Is.EqualTo(model == ServiceModel));
+        }
     }
 
     [Test]
     public void TheOnlyInterfaceIsIHasResponseStatus()
     {
-        Assert.That(Types.Where(type => type.IsInterface), Is.EqualTo(new[] { typeof(IHasResponseStatus) }));
+        Assert.That(Types.Where(type => type.IsInterface),
+            Is.EqualTo(model == PlatformModel ? new[] { typeof(IHasResponseStatus) } : []));
     }
 
     [Test]
@@ -60,7 +85,8 @@ public sealed class ContractTests
                     Is.True, $"{type.Name} is an envelope");
             }
 
-            Assert.That(implementers, Does.Contain(typeof(ErrorResponse)));
+            Assert.That(implementers, Is.Not.Empty, "the assembly declares envelopes");
+            Assert.That(implementers.Contains(typeof(ErrorResponse)), Is.EqualTo(model == PlatformModel));
         }
     }
 
@@ -107,10 +133,10 @@ public sealed class ContractTests
             Has.None.EqualTo(typeof(DateTime)).And.None.EqualTo(typeof(DateOnly)).And.None.EqualTo(typeof(TimeSpan)));
     }
 
-    private static bool IsAllowed(Type type)
+    private bool IsAllowed(Type type)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
-        if (ScalarTypes.Contains(type) || (type.IsEnum && type.Assembly == ServiceModel))
+        if (ScalarTypes.Contains(type) || (type.IsEnum && ModelAssemblies.Contains(type.Assembly)))
         {
             return true;
         }
@@ -120,6 +146,6 @@ public sealed class ContractTests
             return IsAllowed(type.GetGenericArguments()[0]);
         }
 
-        return type.IsClass && type.Assembly == ServiceModel;
+        return type.IsClass && ModelAssemblies.Contains(type.Assembly);
     }
 }

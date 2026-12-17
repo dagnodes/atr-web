@@ -1,8 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using ATR.Web.ServiceInterface.Access;
-using ATR.Web.ServiceInterface.Endpoints;
+using ATR.Web.Platform.Access;
+using ATR.Web.Platform.Endpoints;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;

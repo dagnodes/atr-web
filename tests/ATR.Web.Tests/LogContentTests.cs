@@ -1,5 +1,5 @@
 using System.Net;
-using ATR.Web.ServiceInterface.Access;
+using ATR.Web.Platform.Access;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Serilog.Events;
@@ -123,7 +123,7 @@ public sealed class LogContentTests
 
         var texts = RecordingSink.Instance.Texts;
         var hostLines = From(typeof(HostCheck).FullName!);
-        var writerLines = From("ATR.Web.ServiceInterface.Errors.EnvelopeErrorWriter");
+        var writerLines = From("ATR.Web.Platform.Errors.EnvelopeErrorWriter");
         var gateLines = From(typeof(AccessGate).FullName!);
         using (Assert.EnterMultipleScope())
         {
@@ -165,7 +165,7 @@ public sealed class LogContentTests
             Assert.That(answered, Is.EqualTo(10), "the budget of 10 a minute is spent, and 190 are refused");
             Assert.That(From(typeof(HostCheck).FullName!), Has.Count.EqualTo(1));
             Assert.That(From(typeof(AccessGate).FullName!), Has.Exactly(1).Contains("past its budget"));
-            Assert.That(From("ATR.Web.ServiceInterface.Errors.EnvelopeErrorWriter"), Is.Empty);
+            Assert.That(From("ATR.Web.Platform.Errors.EnvelopeErrorWriter"), Is.Empty);
             Assert.That(FrameworkDetail(), Is.Empty);
             Assert.That(texts, Has.Count.LessThan(20), string.Join("\n", texts));
         }

@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
-using ATR.Web.ServiceInterface.Errors;
+using ATR.Web.Platform.Paging;
 using ATR.Web.ServiceModel.Types;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -31,6 +31,10 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 {
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
     private const string RunsPrefix = "runs/";
+
+    // The 410's text for the client, which the paging contract leaves to the list that is read.
+    private const string RunNoLongerKept =
+        "The snapshot this request reads is no longer kept; start again from the first page.";
 
     private readonly string _root = options.Value.Root;
 
@@ -88,7 +92,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         {
             if (Directory.Exists(_root) && !Directory.Exists(Path.Combine(_root, "runs", runId)))
             {
-                throw new CursorExpiredException(exception);
+                throw new CursorExpiredException(RunNoLongerKept, exception);
             }
 
             throw new SnapshotUnavailableException(exception);

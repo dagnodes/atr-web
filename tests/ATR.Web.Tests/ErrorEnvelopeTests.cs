@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text.Json;
-using ATR.Web.ServiceInterface.Endpoints;
-using ATR.Web.ServiceInterface.Errors;
+using ATR.Web.Platform.Endpoints;
+using ATR.Web.Platform.Errors;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 

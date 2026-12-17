@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="Serilog.AspNetCore" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ATR.Web.Platform\ATR.Web.Platform.csproj" />
     <ProjectReference Include="..\ATR.Web.ServiceInterface\ATR.Web.ServiceInterface.csproj" />
     <ProjectReference Include="..\ATR.Web.ServiceModel\ATR.Web.ServiceModel.csproj" />
   </ItemGroup>
