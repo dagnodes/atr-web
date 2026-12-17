@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Unicode;
 using ATR.Web.ServiceModel.Types;
+using DagNodes.ATR.Contracts.Records;
 
 namespace ATR.Web.ServiceInterface.Records;
 
@@ -45,15 +46,20 @@ internal static class RecordMapping
     /// <summary>Decodes UTF-8 for display, each invalid sequence replaced by U+FFFD.</summary>
     public static string Display(byte[] bytes) => Encoding.UTF8.GetString(bytes);
 
-    internal static (AtrSeverity Severity, string? Raw) ParseSeverity(byte[] token) => Display(token) switch
+    /// <summary>The API's name for a severity of the record stream.</summary>
+    public static AtrSeverity ToSeverity(RecordSeverity severity) => severity switch
     {
-        "ok" => (AtrSeverity.Ok, null),
-        "info" => (AtrSeverity.Info, null),
-        "attention" => (AtrSeverity.Attention, null),
-        "unreadable" => (AtrSeverity.Unreadable, null),
-        // ai-tools-records(5), SEVERITY AND EXIT STATUS: an unknown token reads as attention.
-        var unknown => (AtrSeverity.Attention, unknown),
+        RecordSeverity.Ok => AtrSeverity.Ok,
+        RecordSeverity.Info => AtrSeverity.Info,
+        RecordSeverity.Attention => AtrSeverity.Attention,
+        RecordSeverity.Unreadable => AtrSeverity.Unreadable,
+        _ => throw new ArgumentOutOfRangeException(nameof(severity)),
     };
+
+    /// <summary>The severity a row's field reads as, and the field's text when it names none of the four, so the
+    /// client shows the token a row was folded from.</summary>
+    private static (AtrSeverity Severity, string? Raw) ParseSeverity(byte[] field) =>
+        (ToSeverity(RecordSeverities.FromField(field)), RecordSeverities.TryParse(field) is null ? Display(field) : null);
 
     private static DateTimeOffset? ParseTimestamp(byte[] field)
     {

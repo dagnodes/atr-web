@@ -1,6 +1,7 @@
 using System.Text;
 using ATR.Web.ServiceInterface.Records;
 using ATR.Web.ServiceModel.Types;
+using DagNodes.ATR.Contracts.Records;
 
 namespace ATR.Web.Tests;
 
@@ -71,6 +72,13 @@ public sealed class RecordMappingTests
     {
         var info = RecordMapping.ToInfo(Row(("severity", "advisory")));
         Assert.That((info.Severity, info.SeverityRaw), Is.EqualTo((AtrSeverity.Attention, "advisory")));
+    }
+
+    [Test]
+    public void EverySeverityOfTheStreamHasTheApiSeverityOfItsName()
+    {
+        Assert.That(Enum.GetValues<RecordSeverity>().Select(severity => RecordMapping.ToSeverity(severity).ToString()),
+            Is.EqualTo(Enum.GetNames<AtrSeverity>()));
     }
 
     [TestCase("observed-at", "")]

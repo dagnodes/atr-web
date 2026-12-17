@@ -1,33 +1,88 @@
+using System.Diagnostics;
 using System.Reflection;
+using System.Text.Json;
 using System.Xml.Linq;
+using ATR.Web.Eye;
 using ATR.Web.Platform.Access;
 using ATR.Web.PlatformModel.Types;
 using ATR.Web.ServiceModel.Types;
+using DagNodes.ATR.Contracts.Records;
+using Microsoft.AspNetCore.Http;
 
 namespace ATR.Web.Tests;
 
 /// <summary>
-/// What the platform projects reference. <c>ATR.Web.PlatformModel</c> and <c>ATR.Web.Platform</c> hold what has no
+/// What the projects reference. <c>ATR.Web.PlatformModel</c> and <c>ATR.Web.Platform</c> hold what has no
 /// ATR type, so neither references a project that has one: the model references no project, and the platform the
 /// model alone. A model of a feature references the platform's model alone, which ContractTests holds for the
-/// assembly as well. The project files are read beside the assemblies, since the compiler leaves a reference no
-/// code uses out of an assembly.
+/// assembly as well. <c>DagNodes.ATR.Contracts</c>, under <c>libs/atr-bindings</c>, references .NET's own assemblies and
+/// nothing else, so a program that is not a web host can read a record with it. The project files are read beside
+/// the assemblies, since the compiler leaves a reference no code uses out of an assembly.
 /// </summary>
+/// <remarks>
+/// <para>The backend does not start a process, and the last tests hold the part of that rule a binary shows. No
+/// assembly of this repository that ATR Eye is published with references the assembly of <see cref="Process"/>,
+/// without which its code names neither that type nor <see cref="ProcessStartInfo"/>. And ATR Eye is published
+/// without the two libraries that start ATR's commands, whether it references them or a dependency does:
+/// <c>DagNodes.ATR.Bindings</c>, the typed command invocation, and the interoperability library under it.
+/// <c>DagNodes.ATR.Contracts</c> is the half of <c>libs/atr-bindings</c> a web host may reference.</para>
+/// <para>These tests read references. They separate the projects and isolate nothing while the service runs: what
+/// the running service may do is the unit's sandbox to restrict.</para>
+/// </remarks>
 [TestFixture]
 public sealed class ProjectReferenceTests
 {
     private const string PlatformModel = "ATR.Web.PlatformModel";
     private const string Platform = "ATR.Web.Platform";
     private const string ServiceModel = "ATR.Web.ServiceModel";
+    private const string Contracts = "DagNodes.ATR.Contracts";
+
+    /// <summary>The directory of .NET's own assemblies, and the one of ASP.NET Core's, as this process loaded
+    /// them.</summary>
+    private static readonly string DotNet = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+
+    private static readonly string AspNetCore = Path.GetDirectoryName(typeof(HttpContext).Assembly.Location)!;
 
     private static IEnumerable<string?> RepositoryReferences(Assembly assembly) => assembly.GetReferencedAssemblies()
         .Select(reference => reference.Name)
-        .Where(name => name is not null && name.StartsWith("ATR.", StringComparison.Ordinal));
+        .Where(name => name is not null
+            && (name.StartsWith("ATR.", StringComparison.Ordinal) || name.StartsWith("DagNodes.", StringComparison.Ordinal)));
 
-    private static IEnumerable<string> ProjectReferences(string project) =>
-        XDocument.Load(Path.Combine(RepositoryPaths.Root, "src", project, project + ".csproj"))
-            .Descendants("ProjectReference")
-            .Select(reference => Path.GetFileNameWithoutExtension(reference.Attribute("Include")!.Value.Replace('\\', '/')));
+    /// <summary>A project's file: under <c>src/</c>, and under <c>libs/atr-bindings/src/</c> for the library's.</summary>
+    private static XDocument ProjectFile(string project) => XDocument.Load(Path.Combine(RepositoryPaths.Root,
+        project == Contracts ? Path.Combine("libs", "atr-bindings", "src") : "src", project, project + ".csproj"));
+
+    private static IEnumerable<string> ProjectReferences(string project) => ProjectFile(project)
+        .Descendants("ProjectReference")
+        .Select(reference => Path.GetFileNameWithoutExtension(reference.Attribute("Include")!.Value.Replace('\\', '/')));
+
+    private static List<string> References(Assembly assembly) =>
+        [.. assembly.GetReferencedAssemblies().Select(reference => reference.Name!)];
+
+    private static bool IsIn(string directory, string assembly) => File.Exists(Path.Combine(directory, assembly + ".dll"));
+
+    /// <summary>The projects of this repository ATR Eye is published with, itself among them, as the dependency file
+    /// its build writes lists them. The file names a project the host references even where no code uses it.</summary>
+    private static List<string> ProjectsOfAtrEye() => LibrariesOfAtrEye("project");
+
+    /// <summary>The libraries of one type, <c>project</c> or <c>package</c>, in ATR Eye's dependency file, which
+    /// lists what the host references and what each of those references in turn.</summary>
+    private static List<string> LibrariesOfAtrEye(string type)
+    {
+        using var document = JsonDocument.Parse(
+            File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, typeof(Program).Assembly.GetName().Name + ".deps.json")));
+        return [.. document.RootElement.GetProperty("libraries").EnumerateObject()
+            .Where(library => library.Value.GetProperty("type").GetString() == type)
+            .Select(library => library.Name[..library.Name.IndexOf('/', StringComparison.Ordinal)])
+            .Order(StringComparer.Ordinal)];
+    }
+
+    /// <summary>True for a library that starts ATR's commands: the bindings, and the interoperability library,
+    /// whose name is not settled beyond that word.</summary>
+    private static bool StartsCommands(string library) =>
+        library.Equals("DagNodes.ATR.Bindings", StringComparison.OrdinalIgnoreCase)
+        || library.StartsWith("DagNodes.ATR.Bindings.", StringComparison.OrdinalIgnoreCase)
+        || library.Contains("Interoperability", StringComparison.OrdinalIgnoreCase);
 
     [Test]
     public void ThePlatformModelReferencesNoProject()
@@ -59,6 +114,83 @@ public sealed class ProjectReferenceTests
             Assert.That(typeof(AtrVerdict).Assembly.GetName().Name, Is.EqualTo(ServiceModel));
             Assert.That(RepositoryReferences(typeof(AtrVerdict).Assembly), Is.EqualTo(new[] { PlatformModel }));
             Assert.That(ProjectReferences(ServiceModel), Is.EqualTo(new[] { PlatformModel }));
+        }
+    }
+
+    [Test]
+    public void TheContractsReferenceDotNetAlone()
+    {
+        var assembly = typeof(RecordStream).Assembly;
+        var project = ProjectFile(Contracts);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(assembly.GetName().Name, Is.EqualTo(Contracts));
+            Assert.That(References(assembly), Is.Not.Empty);
+            Assert.That(References(assembly).Where(name => !IsIn(DotNet, name)), Is.Empty);
+            Assert.That(References(assembly).Where(name => IsIn(AspNetCore, name)), Is.Empty);
+            Assert.That(project.Root!.Attribute("Sdk")!.Value, Is.EqualTo("Microsoft.NET.Sdk"));
+            Assert.That(project.Descendants().Select(element => element.Name.LocalName),
+                Has.None.AnyOf("ProjectReference", "PackageReference", "FrameworkReference", "Reference"));
+
+            // The same questions find ASP.NET Core in the platform, which is built on it.
+            Assert.That(AspNetCore, Is.Not.EqualTo(DotNet));
+            Assert.That(References(typeof(AccessGate).Assembly).Where(name => IsIn(AspNetCore, name)), Is.Not.Empty);
+            Assert.That(References(typeof(AccessGate).Assembly).Where(name => !IsIn(DotNet, name)), Is.Not.Empty);
+        }
+    }
+
+    [Test]
+    public void AtrEyeIsPublishedWithTheseProjects()
+    {
+        Assert.That(ProjectsOfAtrEye(), Is.EqualTo(new[]
+        {
+            "ATR.Web.Eye", Platform, PlatformModel, "ATR.Web.ServiceInterface", ServiceModel, Contracts,
+        }));
+    }
+
+    [Test]
+    public void NoAssemblyOfThisRepositoryThatAtrEyeLoadsReferencesTheAssemblyOfProcess()
+    {
+        // Named through the type, so this assembly references it and shows that the question finds a reference.
+        var process = typeof(Process).Assembly.GetName().Name!;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(process, Is.EqualTo("System.Diagnostics.Process"));
+            Assert.That(References(typeof(ProjectReferenceTests).Assembly), Does.Contain(process));
+            foreach (var project in ProjectsOfAtrEye())
+            {
+                Assert.That(References(Assembly.Load(new AssemblyName(project))), Does.Not.Contain(process), project);
+            }
+        }
+    }
+
+    [TestCase("DagNodes.ATR.Bindings", true)]
+    [TestCase("dagnodes.atr.bindings", true)]
+    [TestCase("DagNodes.ATR.Bindings.Shell", true)]
+    [TestCase("DagNodes.Interoperability.Core", true)]
+    [TestCase("DagNodes.ATR.Interoperability.Core", true)]
+    [TestCase("DagNode.NDF.Interoperability.Core", true)]
+    [TestCase("DagNodes.ATR.Contracts", false)]
+    [TestCase("DagNodes.ATR.BindingsModel", false)]
+    [TestCase("Serilog", false)]
+    public void ALibraryThatStartsCommandsIsToldByItsName(string library, bool expected)
+    {
+        Assert.That(StartsCommands(library), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void AtrEyeIsPublishedWithoutALibraryThatStartsCommands()
+    {
+        var packages = LibrariesOfAtrEye("package");
+        using (Assert.EnterMultipleScope())
+        {
+            // The file lists the packages a package brings in, so a dependency of a dependency is read here too.
+            Assert.That(packages, Does.Contain("Serilog.AspNetCore").And.Contain("Serilog"));
+            Assert.That(packages.Concat(ProjectsOfAtrEye()).Where(StartsCommands), Is.Empty);
+            foreach (var project in ProjectsOfAtrEye())
+            {
+                Assert.That(References(Assembly.Load(new AssemblyName(project))).Where(StartsCommands), Is.Empty, project);
+            }
         }
     }
 }

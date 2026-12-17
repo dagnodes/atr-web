@@ -101,6 +101,9 @@
           "ATR.Web.PlatformModel": "[1.0.0, )"
         }
       },
+      "dagnodes.atr.contracts": {
+        "type": "Project"
+      },
       "Serilog.AspNetCore": {
         "type": "CentralTransitive",
         "requested": "[10.0.0, )",

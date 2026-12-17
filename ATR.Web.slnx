@@ -9,6 +9,10 @@
     <File Path="src/ATR.Web.Client/tsconfig.app.json" />
     <File Path="src/ATR.Web.Client/tsconfig.spec.json" />
   </Folder>
+  <Folder Name="/libs/atr-bindings/">
+    <Project Path="libs/atr-bindings/src/DagNodes.ATR.Contracts/DagNodes.ATR.Contracts.csproj" />
+    <Project Path="libs/atr-bindings/tests/DagNodes.ATR.Contracts.Tests/DagNodes.ATR.Contracts.Tests.csproj" />
+  </Folder>
   <Project Path="src/ATR.Web.Eye/ATR.Web.Eye.csproj" />
   <Project Path="src/ATR.Web.Platform/ATR.Web.Platform.csproj" />
   <Project Path="src/ATR.Web.PlatformModel/ATR.Web.PlatformModel.csproj" />
