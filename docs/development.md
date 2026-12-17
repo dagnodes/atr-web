@@ -133,8 +133,8 @@ The file holds a log level and no secret. The operator exempts it in `~/.config/
 with the manifest of the same pattern that a build writes under `obj/`:
 
 ```text
-!/home/operator/src/atr-webui/*/appsettings.Development.json
-!/home/operator/src/atr-webui/*/staticwebassets.development.json
+!/home/operator/src/atr-web/*/appsettings.Development.json
+!/home/operator/src/atr-web/*/staticwebassets.development.json
 ```
 
 The `*` of a `!` line spans directories, so the first line also covers the copies a build writes into `bin/`. A
