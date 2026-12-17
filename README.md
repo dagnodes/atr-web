@@ -30,8 +30,11 @@ npm ci --prefix src/ATR.Web.Client && npm run --prefix src/ATR.Web.Client build
 ```
 
 ```bash
-dotnet publish src/ATR.Web.Eye -c Release -o publish
+rm -rf publish && dotnet publish src/ATR.Web.Eye -c Release -o publish
 ```
+
+`dotnet publish` adds to a directory and removes nothing from it, and `install.sh` installs all of `publish/`, so
+a directory that a build under another name filled (`ATR.WebUI.dll`) would carry its files onto the host.
 
 ```bash
 sudo bash packaging/install.sh --tls-org DagNodes --tls-unit PROD
