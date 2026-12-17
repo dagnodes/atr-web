@@ -41,8 +41,8 @@ backend parses them and serves JSON to a request with an API key or a session; t
 
 The solution is `ATR.Web.slnx`. A project's directory and namespace carry its name: `src/<project>`, and
 `tests/ATR.Web.Tests` for the NUnit project. `libs/atr-bindings/` is apart: a library that a package is meant to replace,
-with a `src/` and a `tests/` of its own so that it leaves whole, and its projects carry the library's name, not
-`ATR.Web`.
+with a `src/` and a `tests/` of its own, and its projects carry the library's name, not `ATR.Web`. Its `README.md`
+lists what it still takes from this repository's root.
 
 | Project | Contains | References |
 |---|---|---|
