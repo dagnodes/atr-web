@@ -59,19 +59,42 @@ public sealed class CursorCodecTests
     [TestCase("abc=.def")]
     public void AStringOutsideTheFormIsRejected(string text) => Assert.That(new CursorCodec(Key).TryDecode(text), Is.Null);
 
+    private static string Sign(byte[] payload) =>
+        Base64Url.EncodeToString(payload) + "." + Base64Url.EncodeToString(HMACSHA256.HashData(Key, payload));
+
+    [Test]
+    public void TheLongestPayloadFillsTheLengthAndReadsBack()
+    {
+        var codec = new CursorCodec(Key);
+        var payload = Enumerable.Range(0, CursorCodec.MaxPayloadLength).Select(i => (byte)i).ToArray();
+        var text = codec.Encode(payload);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(text, Has.Length.EqualTo(CursorCodec.MaxLength));
+            Assert.That(codec.TryDecode(text), Is.EqualTo(payload));
+            Assert.That(codec.TryDecode(codec.Encode([7])), Is.EqualTo(new byte[] { 7 }), "the shortest payload");
+        }
+    }
+
+    [TestCase(0)]
+    [TestCase(CursorCodec.MaxPayloadLength + 1)]
+    [TestCase(1000)]
+    public void APayloadTheCodecWouldNotReadBackIsNotIssued(int length) =>
+        Assert.That(() => new CursorCodec(Key).Encode(new byte[length]), Throws.ArgumentException);
+
     [Test]
     public void ACursorOverTheLengthIsRejectedThoughItsSignatureMatches()
     {
-        var codec = new CursorCodec(Key);
-        // 150 bytes are 200 characters, and the signature's 43 with the dot bring the cursor to 244; 160 bytes pass 256.
-        var longest = codec.Encode(new byte[150]);
-        var tooLong = codec.Encode(new byte[160]);
+        // Signed here with the codec's key, since the codec does not issue one.
+        var tooLong = Sign(new byte[CursorCodec.MaxPayloadLength + 1]);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(longest, Has.Length.LessThanOrEqualTo(CursorCodec.MaxLength));
-            Assert.That(codec.TryDecode(longest), Is.EqualTo(new byte[150]));
             Assert.That(tooLong, Has.Length.GreaterThan(CursorCodec.MaxLength));
-            Assert.That(codec.TryDecode(tooLong), Is.Null);
+            Assert.That(new CursorCodec(Key).TryDecode(tooLong), Is.Null);
         }
     }
+
+    [Test]
+    public void ASignedEmptyPayloadIsRejected() =>
+        Assert.That(new CursorCodec(Key).TryDecode(Sign([])), Is.Null);
 }

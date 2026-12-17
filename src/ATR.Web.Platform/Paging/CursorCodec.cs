@@ -10,11 +10,20 @@ namespace ATR.Web.Platform.Paging;
 /// it checks each field again after that. The key is 32 random bytes drawn when the codec is created and held in
 /// memory alone, so there is no secret to provision, and a restart turns every outstanding cursor into a rejected
 /// one. A feature creates a codec of its own, so one feature does not accept another's cursor.
+/// <para>
+/// A payload is from 1 to <see cref="MaxPayloadLength"/> bytes. <see cref="Encode"/> throws for any other, so the
+/// codec issues no cursor that <see cref="TryDecode"/> would refuse: a <c>nextCursor</c> a client was given reads
+/// back on its next request.
+/// </para>
 /// </summary>
 public sealed class CursorCodec
 {
     /// <summary>The longest cursor accepted; checked before any decoding.</summary>
     public const int MaxLength = 256;
+
+    /// <summary>The longest payload whose cursor is within <see cref="MaxLength"/>: the signature and the dot take
+    /// 44 characters, and base64url writes 159 bytes as the 212 that remain.</summary>
+    public const int MaxPayloadLength = 159;
 
     private readonly byte[] _key;
 
@@ -26,8 +35,20 @@ public sealed class CursorCodec
     /// <summary>A codec with a fixed key, for tests that sign a payload of their own.</summary>
     internal CursorCodec(byte[] key) => _key = key;
 
-    public string Encode(ReadOnlySpan<byte> payload) =>
-        Base64Url.EncodeToString(payload) + "." + Base64Url.EncodeToString(HMACSHA256.HashData(_key, payload));
+    /// <summary>Returns the cursor that carries <paramref name="payload"/>. Throws
+    /// <see cref="ArgumentException"/> for an empty payload or one over <see cref="MaxPayloadLength"/> bytes, which
+    /// is a defect of the feature that built it: the cursor would be refused when it comes back.</summary>
+    public string Encode(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length is 0 or > MaxPayloadLength)
+        {
+            throw new ArgumentException(
+                $"A cursor's payload is from 1 to {MaxPayloadLength} bytes; this one is {payload.Length}.",
+                nameof(payload));
+        }
+
+        return Base64Url.EncodeToString(payload) + "." + Base64Url.EncodeToString(HMACSHA256.HashData(_key, payload));
+    }
 
     /// <summary>Returns the payload <paramref name="text"/> carries, or null for a cursor that is too long,
     /// malformed or signed by another key.</summary>

@@ -35,6 +35,20 @@ public sealed class RecordCursorTests
     }
 
     [Test]
+    public void TheLargestCursorOfAReportIsOneTheCodecIssues()
+    {
+        var signer = new CursorSigner();
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var report in ReportNames.All)
+            {
+                var largest = new RecordCursor(report.Name, "20261105T120000Z", int.MaxValue, AtrSeverity.Unreadable);
+                Assert.That(signer.TryDecode(signer.Encode(largest)), Is.EqualTo(largest), report.Name);
+            }
+        }
+    }
+
+    [Test]
     public void ACursorFromAnotherProcessIsRejected() =>
         Assert.That(new CursorSigner().TryDecode(new CursorSigner().Encode(Cursor)), Is.Null);
 
