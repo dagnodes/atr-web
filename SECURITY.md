@@ -1,8 +1,8 @@
 # Security policy
 
 ATR Web serves the security state of a host: the reports name its accounts, paths and findings. A way to read
-a report without an API key or a session, or to make the root collector or the installer do more than `README.md`
-states, is the most serious class of defect this project can have.
+a report without an API key or a session, or to make the root collector or the installer do more than
+`docs/install.md` states, is the most serious class of defect this project can have.
 
 ## Supported versions
 
@@ -25,12 +25,12 @@ private keys and report contents from logs before sending them: a report describ
 In scope, among others:
 
 - a response under `/api` that carries report data without a valid API key or session, or a session that outlasts
-  what `README.md` states;
+  what `docs/api-keys-and-sign-in.md` states;
 - a connection the service accepts without TLS 1.3, under a certificate that fails the start checks, or under
   a `Host` or an `Origin` the access rules refuse;
 - a credential or a token in a log line, a response or an error page;
 - the installer, the collector or the certificate script changing a path, a mode or a label beyond what
-  `README.md` and their own headers state.
+  the guides in `docs/` and their own headers state.
 
 Where it is unclear whether a finding is a vulnerability, report it privately.
 

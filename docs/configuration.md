@@ -1,0 +1,27 @@
+# Configuration
+
+The backend reads `appsettings.json` from `/usr/local/lib/atr-webui` and environment variables, which take
+precedence; a key's `:` is `__` in a variable name. Set variables in a drop-in (`systemctl edit atr-webui.service`)
+as `Environment=` lines. The addresses the installed service answers on are the socket unit's `ListenStream` lines
+([socket drop-ins](https-and-certificates.md#addresses-socket-drop-ins)); `Listen:Url` applies when systemd does not pass a socket, as under
+`dotnet run`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Listen:Url` | `https://127.0.0.1:28626` | `https://` with `localhost` or an IP literal and a port; the service does not start on another form |
+| `Listen:AllowNonLoopback` | `false` | accept an address outside loopback for `Listen:Url` |
+| `AllowedHosts` | `atr.localhost` | the `Host` names a request may carry, separated by `;`, each a DNS name or an IP address of the certificate; a wildcard stops the start, and another name is a 400 |
+| `Snapshots:Root` | `/var/lib/atr-webui/snapshots` | the directory that holds `current` and `runs/` |
+| `Snapshots:StaleAfter` | `00:45:00` | a report whose run started longer ago than this shows as stale |
+| `Session:Host` | `atr.localhost` | the one DNS name, among `AllowedHosts`, under which a browser signs in and the session cookie is read |
+| `Session:IdleTimeoutDays` | `30` | a session without a request for this many days has ended; 1 to 3650, at most the absolute lifetime |
+| `Session:AbsoluteLifetimeDays` | `90` | a session ends this many days after its sign-in; 1 to 3650 |
+| `Quota:RequestsPerMinute` | `120` | the requests under `/api` that come back to one API key's budget in a minute, and the most the budget holds, its sessions included; 10 to 10000 |
+| `Serilog:MinimumLevel:Default` | `Information` | log level; the log goes to the journal as compact JSON. A line names the route a request matched, not its path; ASP.NET Core's events below `Warning`, which write the URL, are dropped whatever `Serilog:MinimumLevel:Override` sets; and a request under another name or past its key's budget writes one line a minute at every level, `Debug` included |
+
+The TLS protocol (1.3) and HTTP/1.1 are fixed in the code, and no setting loosens them. So are the server's limits,
+sized to this API: 100 connections, a request line of 2048 bytes, 8192 bytes of request headers in 50 lines, a body
+of 1024 bytes, 10 seconds for the TLS handshake and for a request's headers, and 90 seconds for an idle connection.
+No proxy stands in front of the service, so it reads no forwarding header, and
+`ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` stops the start. The collector's paths are fixed:
+`/usr/local/libexec/ai-tools/ai-tools-admin` and `/usr/local/bin/ai-tools`.
