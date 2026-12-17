@@ -313,28 +313,43 @@ done
 # listed before and after the run.
 mkdir "${scratch}/elsewhere"
 printf 'kept\n' > "${scratch}/elsewhere/kept.txt"
-for case in file link dangling-link shared-link build-link; do
+for case in file link dangling-link shared-link builds-link build-file scripts-link; do
     tree="${scratch}/taken-${case}"
-    mkdir -p "${tree}/etc" "${tree}/usr/local/lib"
+    mkdir -p "${tree}/etc" "${tree}/usr/local/lib" "${tree}/usr/local/libexec"
     mkdir -m 0700 "${tree}/etc/atr-web"
+    taken="${tree}/etc/atr-web/eye"
     case "${case}" in
         file)
-            printf 'notes\n' > "${tree}/etc/atr-web/eye"
-            chmod 0644 "${tree}/etc/atr-web/eye"
+            printf 'notes\n' > "${taken}"
+            chmod 0644 "${taken}"
             ;;
-        link) ln -s "${scratch}/elsewhere" "${tree}/etc/atr-web/eye" ;;
-        dangling-link) ln -s "${scratch}/nowhere" "${tree}/etc/atr-web/eye" ;;
+        link) ln -s "${scratch}/elsewhere" "${taken}" ;;
+        dangling-link) ln -s "${scratch}/nowhere" "${taken}" ;;
         shared-link)
-            rmdir "${tree}/etc/atr-web"
-            ln -s "${scratch}/elsewhere" "${tree}/etc/atr-web"
+            taken="${tree}/etc/atr-web"
+            rmdir "${taken}"
+            ln -s "${scratch}/elsewhere" "${taken}"
             ;;
-        build-link) ln -s "${scratch}/elsewhere" "${tree}/usr/local/lib/atr-web" ;;
+        builds-link)
+            taken="${tree}/usr/local/lib/atr-web"
+            ln -s "${scratch}/elsewhere" "${taken}"
+            ;;
+        build-file)
+            taken="${tree}/usr/local/lib/atr-web/eye"
+            mkdir "${tree}/usr/local/lib/atr-web"
+            printf 'notes\n' > "${taken}"
+            ;;
+        scripts-link)
+            taken="${tree}/usr/local/libexec/atr-web"
+            ln -s "${scratch}/elsewhere" "${taken}"
+            ;;
     esac
     find "${tree}" "${scratch}/elsewhere" -printf '%p %y %m %l\n' | LC_ALL=C sort > "${scratch}/taken.before"
     install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1 && status=0 || status=$?
     find "${tree}" "${scratch}/elsewhere" -printf '%p %y %m %l\n' | LC_ALL=C sort > "${scratch}/taken.after"
     check "a ${case} at a path of this install stops the run" test "${status}" != 0
-    check "the ${case} refusal names the path" grep -q 'is not a directory, or is a symbolic link' "${scratch}/out"
+    check "the ${case} refusal names the path" \
+        grep -qF -- "install.sh: ${taken} is not a directory, or is a symbolic link" "${scratch}/out"
     check "the ${case} run changed no entry and no mode, /etc/atr-web's included" \
         cmp -s "${scratch}/taken.before" "${scratch}/taken.after"
 done
@@ -365,8 +380,8 @@ for case in text trailing-text empty blocks; do
     tree_mode="$(stat -c '%a' "${tree}/etc/atr-web")"
     install_under 022 --root "${tree}" --publish "${publish}" > "${scratch}/out" 2>&1 && status=0 || status=$?
     if [[ "${case}" == blocks ]]; then
-        check "a -ca.pem of certificate blocks alone is public on purpose" \
-            fails grep -q 'private through its mode alone' "${scratch}/out"
+        check "a -ca.pem of certificate blocks alone is public on purpose: the run exits 0" test "${status}" = 0
+        check "and /etc/atr-web is open" mode_is 755 "${tree}/etc/atr-web"
     else
         check "a -ca.pem of ${case} stops the run" test "${status}" != 0
         check "the ${case} refusal lists it" \
@@ -377,47 +392,79 @@ for case in text trailing-text empty blocks; do
 done
 
 # sysusers.d leaves a group that exists as it is, members included, so a host run reads who holds atr-web-snapshots
-# before its first change. snapshot_group_holders is taken from the script and called with the group and account
-# databases stubbed.
-# holders <group entry, or empty for none> <passwd entries>
-holders() {
-    # The function the eval defines reads the variables and calls the stub, which ShellCheck does not see.
+# before its first change. The two functions are taken from the script and called with the group and account
+# lookups stubbed: an argument is the lookup's output, or `status N` for a lookup that fails with that status.
+# getent reports a group the host does not have with status 2.
+# held <function> <group lookup> <account lookup>
+held() {
+    # The functions the eval defines read the variables and call the stub, which ShellCheck does not see.
     # shellcheck disable=SC2034,SC2317
     (
-        eval "$(sed -n '/^snapshot_group_holders() {$/,/^}$/p' "${INSTALL}")"
+        eval "$(sed -n -e '/^snapshot_group_holders() {$/,/^}$/p' -e '/^snapshot_group_refusal() {$/,/^}$/p' "${INSTALL}")"
         eval "$(grep '^readonly SNAPSHOT_GROUP=' "${INSTALL}")"
-        group_entry="$1" passwd_entries="$2"
+        group_lookup="$2" account_lookup="$3"
         getent() {
+            local answer
             case "$1" in
-                group) [[ "$2" == atr-web-snapshots && -n "${group_entry}" ]] && printf '%s\n' "${group_entry}" ;;
-                passwd) printf '%s' "${passwd_entries}" ;;
+                group)
+                    [[ "$2" == atr-web-snapshots ]] || return 2
+                    answer="${group_lookup}"
+                    ;;
+                passwd) answer="${account_lookup}" ;;
+                *) return 1 ;;
             esac
+            if [[ "${answer}" == "status "* ]]; then
+                return "${answer#status }"
+            fi
+            printf '%s\n' "${answer}"
         }
-        snapshot_group_holders
+        "$1"
     )
 }
-readonly ACCOUNTS=$'root:x:0:0:root:/root:/bin/bash\natr-web-eye:x:989:989:ATR Eye:/:/usr/sbin/nologin\n'
-check "a host without the group has no holder" test -z "$(holders '' "${ACCOUNTS}")"
-check "the group as sysusers.d makes it has no holder" test -z "$(holders 'atr-web-snapshots:x:990:' "${ACCOUNTS}")"
+readonly ACCOUNTS=$'root:x:0:0:root:/root:/bin/bash\natr-web-eye:x:989:989:ATR Eye:/:/usr/sbin/nologin'
+readonly WITH_CAROL="${ACCOUNTS}"$'\ncarol:x:1001:990::/home/carol:/bin/bash'
+# refusal <group lookup> <account lookup>: the refusal's text in ${scratch}/out, and its status as the result.
+refusal() { held snapshot_group_refusal "$@" > "${scratch}/out" 2>&1; }
+check "a host without the group has no holder" test -z "$(held snapshot_group_holders 'status 2' "${ACCOUNTS}")"
+check "and is not refused" refusal 'status 2' "${ACCOUNTS}"
+check "nor told a word" test ! -s "${scratch}/out"
+check "the group as sysusers.d makes it has no holder, on a second install too" \
+    test -z "$(held snapshot_group_holders 'atr-web-snapshots:x:990:' "${ACCOUNTS}")"
+check "and is not refused" refusal 'atr-web-snapshots:x:990:' "${ACCOUNTS}"
 check "a member of the group is a holder" \
-    test "$(holders 'atr-web-snapshots:x:990:alice,bob' "${ACCOUNTS}")" = "alice bob"
+    test "$(held snapshot_group_holders 'atr-web-snapshots:x:990:alice,bob' "${ACCOUNTS}")" = "alice bob"
+check "a member the host has no account for is a holder too" \
+    test "$(held snapshot_group_holders 'atr-web-snapshots:x:990:departed' "${ACCOUNTS}")" = departed
 check "an account whose primary group it is is a holder" \
-    test "$(holders 'atr-web-snapshots:x:990:' "${ACCOUNTS}"$'carol:x:1001:990::/home/carol:/bin/bash\n')" = carol
+    test "$(held snapshot_group_holders 'atr-web-snapshots:x:990:' "${WITH_CAROL}")" = carol
 check "members and primary holders are listed together" \
-    test "$(holders 'atr-web-snapshots:x:990:alice' "${ACCOUNTS}"$'carol:x:1001:990::/home/carol:/bin/bash\n')" = "alice carol"
+    test "$(held snapshot_group_holders 'atr-web-snapshots:x:990:alice' "${WITH_CAROL}")" = "alice carol"
+check "a held group is refused" fails refusal 'atr-web-snapshots:x:990:alice' "${WITH_CAROL}"
+refusal 'atr-web-snapshots:x:990:alice' "${WITH_CAROL}" || true
+check "the refusal names the holders and that the host is unchanged" \
+    grep -q 'their primary group: alice carol\. .*Nothing was changed$' <(tr '\n' ' ' < "${scratch}/out" | sed 's/ $//')
+check "a group lookup that fails otherwise is no missing group: the holders are not known" \
+    fails held snapshot_group_holders 'status 1' "${ACCOUNTS}"
+check "and the run is refused" fails refusal 'status 1' "${ACCOUNTS}"
+refusal 'status 1' "${ACCOUNTS}" || true
+check "with the reason" grep -q 'could not be read with getent' "${scratch}/out"
+check "an account lookup that fails is refused the same way" fails refusal 'atr-web-snapshots:x:990:' 'status 3'
 # line_of <pattern>: the number of the one line of install.sh the pattern matches, or nothing.
 line_of() { grep -n -E -- "$1" "${INSTALL}" | cut -d: -f1; }
-check "a host run refuses a held group before its first change" test "$(line_of '^    holders="\$\(snapshot_group_holders\)"')" -lt \
-    "$(line_of '^own_dir "\$\{ETC_SHARED\}" 0755$')" -a "$(line_of '^    holders="\$\(snapshot_group_holders\)"')" -lt \
+check "a host run stops on the refusal before its first change" test "$(line_of \
+    '^    refusal="\$\(snapshot_group_refusal\)" \|\| die "\$\{refusal\}"$')" -lt \
+    "$(line_of '^own_dir "\$\{ETC_SHARED\}" 0755$')" -a "$(line_of '^    refusal="\$\(snapshot_group_refusal\)"')" -lt \
     "$(line_of '^        semodule -i ')"
 
 # The SELinux labels go down into the paths this run installs. A directory the apps share takes its own label alone,
-# so what another app keeps there is not relabelled.
-# The pattern is the script's own text, variable names included.
+# so what another app keeps there is not relabelled. Each command is compared whole with the script's text,
+# variable names included.
 # shellcheck disable=SC2016
-check "restorecon descends into no directory the apps share" test "$(grep -c \
-    '^restorecon -F -- "${APP_SHARED}" "${ETC_SHARED}" /var/lib/atr-web$' "${INSTALL}")" = 1 -a -z "$(sed -n \
-    '/^restorecon -RF /,/[^\\]$/p' "${INSTALL}" | grep -E 'SHARED|/var/lib/atr-web( |$)')"
+check "the directories the apps share take their own label alone" \
+    grep -qx 'restorecon -F -- "${APP_SHARED}" "${ETC_SHARED}" /var/lib/atr-web' "${INSTALL}"
+# shellcheck disable=SC2016
+check "the label goes down into the paths this run installs, and no other" test "$(sed -n \
+    '/^restorecon -RF /,/[^\\]$/p' "${INSTALL}" | tr -s ' \\\n' ' ')" = 'restorecon -RF -- "${APP}" "${LIBEXEC}" "${ETC}" /etc/sysusers.d/atr-web.conf /etc/tmpfiles.d/atr-web.conf /var/lib/atr-web/snapshots '
 
 # After the move, check stops an install over a readable copy of a key or a subdirectory, whose files systemd would pass.
 for case in readable-copy subdirectory; do

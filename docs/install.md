@@ -78,8 +78,10 @@ the unit; `atr-web-eye.service` does not set `PrivateUsers=`.
 
 `sysusers.d` leaves a group that already exists as it is, with its members. `install.sh` therefore stops before
 its first change where `atr-web-snapshots` exists and an account holds it, as a member or as its primary group,
-and names the accounts. It reads the accounts `getent passwd` lists: where a directory service does not list its
-accounts, check there that no account has the group as its primary one.
+and names them. It reads the group's record (`getent group atr-web-snapshots`) and the accounts `getent passwd`
+lists. A directory service can leave members out of a group's record and accounts out of that list, so on a host
+that takes accounts from one, confirm with the directory that no account has the group, as a member or as its
+primary group.
 
 ## The port's SELinux type
 

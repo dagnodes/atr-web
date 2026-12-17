@@ -356,28 +356,46 @@ if [[ -d "${ETC}" && "${etc_opens}" == yes ]]; then
   owned by root, that no ACL entry opens; move the others out of ${ETC} or make them so. Nothing was changed"
 fi
 
-# snapshot_group_holders: the accounts that hold the group of the snapshots outside a unit, on one line: the members
-# the group database lists, and each account whose primary group it is. Empty where the host does not have the
-# group. An account of a directory service that the host does not enumerate (getent passwd) is not seen as a primary
-# holder, which docs/install.md states.
+# snapshot_group_holders: the names that hold the group of the snapshots outside a unit, on one line: the members
+# the group's record lists, and each account whose primary group it is. Prints no name and succeeds where the host
+# does not have the group, which getent reports with status 2; any other failure of either lookup fails the
+# function, so a database that cannot be read is not taken for a host without the group. The two lookups are what
+# the host lists: docs/install.md states what a directory service can leave out of them.
 snapshot_group_holders() {
-    local entry
-    entry="$(getent group "${SNAPSHOT_GROUP}")" || return 0
+    local entry accounts status=0
+    entry="$(getent group "${SNAPSHOT_GROUP}")" || status=$?
+    ((status != 2)) || return 0
+    ((status == 0)) || return 1
+    accounts="$(getent passwd)" || return 1
     {
         cut -d: -f4 <<< "${entry}" | tr ',' '\n'
-        getent passwd | awk -F: -v gid="$(cut -d: -f3 <<< "${entry}")" '$4 == gid { print $1 }'
+        awk -F: -v gid="$(cut -d: -f3 <<< "${entry}")" '$4 == gid { print $1 }' <<< "${accounts}"
     } | awk 'NF { printf "%s%s", separator, $1; separator = " " }'
 }
 
-# Before the first change too, on a host: sysusers.d creates the group where it is missing and leaves one that is
-# there as it is, with its members. The units hold the group through SupplementaryGroups= and no account does, so
-# an account that already holds it would read every snapshot outside a unit.
+# snapshot_group_refusal: prints why a host run stops over the group, and fails; prints no line and succeeds where
+# no name holds it. sysusers.d creates the group where it is missing and leaves one that is there as it is, with
+# its members. The units hold the group through SupplementaryGroups= and no account does, so an account that
+# already holds it would read every snapshot outside a unit. A member the group's record names is listed whether
+# or not the host has an account of that name: the record is what a later account of the name would inherit.
+snapshot_group_refusal() {
+    local holders
+    if ! holders="$(snapshot_group_holders)"; then
+        printf 'the group %s or the accounts of this host could not be read with getent, so who holds the group is
+  not known. Nothing was changed' "${SNAPSHOT_GROUP}"
+        return 1
+    fi
+    [[ -n "${holders}" ]] || return 0
+    printf 'the group %s exists on this host, and its record names these members, or these accounts have it as
+  their primary group: %s. Its one use is the read of the snapshots by a unit that names it in SupplementaryGroups=,
+  and no account holds it. Take each name out of the group (gpasswd -d NAME %s), or give the account another
+  primary group, then run install.sh again. Nothing was changed' "${SNAPSHOT_GROUP}" "${holders}" "${SNAPSHOT_GROUP}"
+    return 1
+}
+
+# Before the first change too, on a host: the group of the snapshots is one no account holds.
 if [[ -z "${root}" ]]; then
-    holders="$(snapshot_group_holders)" || die "the group ${SNAPSHOT_GROUP} could not be read; nothing was changed"
-    [[ -z "${holders}" ]] || die "the group ${SNAPSHOT_GROUP} exists on this host and these accounts hold it:
-  ${holders}. Its one use is the read of the snapshots by a unit that names it in SupplementaryGroups=, and no
-  account is a member. Take the accounts out of the group (gpasswd -d ACCOUNT ${SNAPSHOT_GROUP}, or another primary
-  group), then run install.sh again. Nothing was changed"
+    refusal="$(snapshot_group_refusal)" || die "${refusal}"
 fi
 
 # Before the first change too: the certificate step, decided by what the certificate directory holds once a stopped

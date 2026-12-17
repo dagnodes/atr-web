@@ -72,14 +72,28 @@ sysusers_creates() {
 # settings <file>: the file without its comments and empty lines.
 settings() { grep -v -e '^#' -e '^$' -- "$1"; }
 
-# assigned <unit> <section> <key>: the lines of the unit file that assign the key in that section, whole and in the
-# file's order. A check compares the output with one line, so a second assignment fails it: an empty
+# assigned <unit> <section> <key>: the assignments of the key in that section of the unit file, each as `key=value`,
+# in the file's order. A check compares the output with one line, so a second assignment fails it: an empty
 # `SupplementaryGroups=` after the group's line resets the list, and the line that names the group would still be
-# there to find. The lines are printed whole because a command substitution drops an empty last line.
+# there to find. systemd ignores white space around the line and around the equals sign (systemd.syntax(7)), so
+# the helper drops it before it compares the key: `SupplementaryGroups =` is an assignment too. An assignment is
+# printed with its key because a command substitution drops an empty last line.
 assigned() {
-    awk -v section="[$2]" -v key="$3=" '
-        /^\[/ { inside = ($0 == section); next }
-        inside && index($0, key) == 1' "${PACKAGING}/$1"
+    awk -v section="[$2]" -v key="$3" '
+        {
+            line = $0
+            gsub(/^[ \t]+|[ \t]+$/, "", line)
+        }
+        line ~ /^\[/ { inside = (line == section); next }
+        inside {
+            split_at = index(line, "=")
+            if (split_at == 0) next
+            name = substr(line, 1, split_at - 1)
+            value = substr(line, split_at + 1)
+            sub(/[ \t]+$/, "", name)
+            sub(/^[ \t]+/, "", value)
+            if (name == key) print name "=" value
+        }' "${PACKAGING}/$1"
 }
 
 printf '[Service]\nType=oneshot\nExecStart=/usr/local/bin/absent\nProtectSystem=sometimes\n' \
@@ -133,10 +147,11 @@ for unit in "${READERS[@]}"; do
         test "$(assigned "${unit}" Service Group)" = "Group=${unit%.service}"
 done
 # The checks of this file read the units UNITS lists, so a unit file added to packaging/ and not to the list would
-# go unread, the check that it does not name the group among them.
-check "UNITS lists every unit file of packaging/" test "$(find "${PACKAGING}" -maxdepth 1 -type f \( -name '*.service' \
-    -o -name '*.socket' -o -name '*.timer' -o -name '*.path' -o -name '*.mount' -o -name '*.target' \) -printf '%f\n' \
-    | LC_ALL=C sort | tr '\n' ' ')" = "$(printf '%s\n' "${UNITS[@]}" | LC_ALL=C sort | tr '\n' ' ')"
+# go unread, the check that it does not name the group among them. packaging/ holds scripts and units directly and
+# no other file, so every file there that is not a script is held to the list, whatever its unit type.
+check "UNITS lists every file of packaging/ that is not a script" test "$(find "${PACKAGING}" -maxdepth 1 -type f \
+    ! -name '*.sh' -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')" = \
+    "$(printf '%s\n' "${UNITS[@]}" | LC_ALL=C sort | tr '\n' ' ')"
 for unit in "${UNITS[@]}"; do
     [[ " ${READERS[*]} " != *" ${unit} "* ]] || continue
     check "${unit} names the group in no setting" \
