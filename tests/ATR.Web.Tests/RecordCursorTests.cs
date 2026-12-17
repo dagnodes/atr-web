@@ -23,47 +23,60 @@ public sealed class RecordCursorTests
     [Test]
     public void ACursorRoundTripsUnderTheKeyThatSignedIt()
     {
-        var signer = new CursorSigner();
-        var text = signer.Encode(Cursor);
+        var codec = new RecordCursorCodec();
+        var text = codec.Encode(Cursor);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(signer.TryDecode(text), Is.EqualTo(Cursor));
-            Assert.That(signer.TryDecode(signer.Encode(Cursor with { Severity = null })), Is.EqualTo(Cursor with { Severity = null }));
+            Assert.That(codec.TryDecode(text), Is.EqualTo(Cursor));
+            Assert.That(codec.TryDecode(codec.Encode(Cursor with { Severity = null })), Is.EqualTo(Cursor with { Severity = null }));
             Assert.That(text, Has.Length.LessThanOrEqualTo(CursorCodec.MaxLength));
             Assert.That(text, Does.Match("^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"), "URL-safe without escaping");
         }
     }
 
     [Test]
+    public void TheCursorIsTheSignedJsonOfItsFiveMembersInOrder()
+    {
+        var codec = new RecordCursorCodec(new CursorCodec(Key));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(codec.Encode(Cursor), Is.EqualTo(
+                Sign("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":50,\"f\":\"attention\"}")));
+            Assert.That(codec.Encode(Cursor with { Severity = null }), Is.EqualTo(
+                Sign("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":50}")), "no filter, no member");
+        }
+    }
+
+    [Test]
     public void TheLargestCursorOfAReportIsOneTheCodecIssues()
     {
-        var signer = new CursorSigner();
+        var codec = new RecordCursorCodec();
         using (Assert.EnterMultipleScope())
         {
             foreach (var report in ReportNames.All)
             {
                 var largest = new RecordCursor(report.Name, "20261105T120000Z", int.MaxValue, AtrSeverity.Unreadable);
-                Assert.That(signer.TryDecode(signer.Encode(largest)), Is.EqualTo(largest), report.Name);
+                Assert.That(codec.TryDecode(codec.Encode(largest)), Is.EqualTo(largest), report.Name);
             }
         }
     }
 
     [Test]
     public void ACursorFromAnotherProcessIsRejected() =>
-        Assert.That(new CursorSigner().TryDecode(new CursorSigner().Encode(Cursor)), Is.Null);
+        Assert.That(new RecordCursorCodec().TryDecode(new RecordCursorCodec().Encode(Cursor)), Is.Null);
 
     [Test]
     public void AChangedPayloadOrSignatureByteIsRejected()
     {
-        var signer = new CursorSigner(new CursorCodec(Key));
-        var text = signer.Encode(Cursor);
+        var codec = new RecordCursorCodec(new CursorCodec(Key));
+        var text = codec.Encode(Cursor);
         var dot = text.IndexOf('.', StringComparison.Ordinal);
         string Flip(int index) => text[..index] + (text[index] == 'A' ? 'B' : 'A') + text[(index + 1)..];
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(signer.TryDecode(text), Is.EqualTo(Cursor), "control: the unchanged cursor decodes");
-            Assert.That(signer.TryDecode(Flip(2)), Is.Null, "payload byte");
-            Assert.That(signer.TryDecode(Flip(dot + 2)), Is.Null, "signature byte");
+            Assert.That(codec.TryDecode(text), Is.EqualTo(Cursor), "control: the unchanged cursor decodes");
+            Assert.That(codec.TryDecode(Flip(2)), Is.Null, "payload byte");
+            Assert.That(codec.TryDecode(Flip(dot + 2)), Is.Null, "signature byte");
         }
     }
 
@@ -74,17 +87,17 @@ public sealed class RecordCursorTests
     [TestCase(".abc")]
     [TestCase("a+b.c/d")]
     [TestCase("abc=.def")]
-    public void AStringOutsideTheFormIsRejected(string text) => Assert.That(new CursorSigner(new CursorCodec(Key)).TryDecode(text), Is.Null);
+    public void AStringOutsideTheFormIsRejected(string text) => Assert.That(new RecordCursorCodec(new CursorCodec(Key)).TryDecode(text), Is.Null);
 
     [Test]
     public void AnOversizedCursorIsRejectedBeforeDecoding()
     {
-        var signer = new CursorSigner(new CursorCodec(Key));
+        var codec = new RecordCursorCodec(new CursorCodec(Key));
         var padded = Sign("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":0" + new string(' ', 200) + "}");
         using (Assert.EnterMultipleScope())
         {
             Assert.That(padded, Has.Length.GreaterThan(CursorCodec.MaxLength));
-            Assert.That(signer.TryDecode(padded), Is.Null);
+            Assert.That(codec.TryDecode(padded), Is.Null);
         }
     }
 
@@ -100,5 +113,5 @@ public sealed class RecordCursorTests
     [TestCase("[1]", false)]
     [TestCase("not json", false)]
     public void ASignedPayloadIsCheckedFieldByField(string json, bool accepted) =>
-        Assert.That(new CursorSigner(new CursorCodec(Key)).TryDecode(Sign(json)) is not null, Is.EqualTo(accepted));
+        Assert.That(new RecordCursorCodec(new CursorCodec(Key)).TryDecode(Sign(json)) is not null, Is.EqualTo(accepted));
 }

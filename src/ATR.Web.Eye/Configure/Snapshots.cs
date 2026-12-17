@@ -5,8 +5,8 @@ namespace ATR.Web.Eye.Configure;
 internal static class Snapshots
 {
     /// <summary>Binds <c>Snapshots</c> and refuses to start without an absolute <c>Root</c> and a positive
-    /// <c>StaleAfter</c>. Registers the snapshot reader and the cursor signer, whose key lives as long as the
-    /// process.</summary>
+    /// <c>StaleAfter</c>. Registers the snapshot reader and the codec of the records' cursor, whose key lives as
+    /// long as the process.</summary>
     public static WebApplicationBuilder AddSnapshots(this WebApplicationBuilder builder)
     {
         builder.Services.AddOptions<SnapshotsOptions>()
@@ -16,7 +16,7 @@ internal static class Snapshots
             .Validate(options => options.StaleAfter > TimeSpan.Zero, "Snapshots:StaleAfter must be positive.")
             .ValidateOnStart();
         builder.Services.AddSingleton<SnapshotReader>();
-        builder.Services.AddSingleton<CursorSigner>();
+        builder.Services.AddSingleton<RecordCursorCodec>();
         return builder;
     }
 }

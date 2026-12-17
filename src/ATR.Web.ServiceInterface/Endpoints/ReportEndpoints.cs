@@ -85,7 +85,7 @@ public static class ReportEndpoints
     /// </summary>
     private static async Task<Results<Ok<QueryAtrReportRecordsResponseDTO>, EnvelopeErrorResult>> QueryRecordsAsync(
         string report, string? limit, string? severity, string? cursor, string? snapshot, SnapshotReader reader,
-        CursorSigner signer,
+        RecordCursorCodec cursors,
         TimeProvider time, IOptions<SnapshotsOptions> options, CancellationToken cancellationToken)
     {
         if (!ReportNames.TryFind(report, out var definition))
@@ -98,7 +98,7 @@ public static class ReportEndpoints
             return EnvelopeErrorResult.NotFound(NotARecordsReport);
         }
 
-        var (query, errors) = QueryValidation.Validate(report, limit, severity, cursor, snapshot, signer);
+        var (query, errors) = QueryValidation.Validate(report, limit, severity, cursor, snapshot, cursors);
         if (query is null)
         {
             return EnvelopeErrorResult.Validation(errors);
@@ -123,7 +123,7 @@ public static class ReportEndpoints
                 Limit = query.Limit,
                 HasMore = hasMore,
                 NextCursor = hasMore
-                    ? signer.Encode(new RecordCursor(report, run.SnapshotId!, position + query.Limit,
+                    ? cursors.Encode(new RecordCursor(report, run.SnapshotId!, position + query.Limit,
                         query.Severity))
                     : null,
             },

@@ -18,7 +18,7 @@ internal sealed record RecordQuery(int Limit, AtrSeverity? Severity, string? Sna
 internal static class QueryValidation
 {
     public static (RecordQuery? Query, List<ResponseError> Errors) Validate(string report, string? limit,
-        string? severity, string? cursor, string? snapshot, CursorSigner signer)
+        string? severity, string? cursor, string? snapshot, RecordCursorCodec cursors)
     {
         var errors = new List<ResponseError>();
 
@@ -27,7 +27,7 @@ internal static class QueryValidation
         AtrSeverity? filter = null;
         if (severity is not null)
         {
-            filter = CursorSigner.TryParseSeverity(severity);
+            filter = RecordCursorCodec.TryParseSeverity(severity);
             if (filter is null)
             {
                 errors.Add(Error("UnknownValue", "severity", "severity is one of ok, info, attention, unreadable."));
@@ -42,7 +42,7 @@ internal static class QueryValidation
         RecordCursor? position = null;
         if (cursor is not null)
         {
-            position = signer.TryDecode(cursor);
+            position = cursors.TryDecode(cursor);
             if (position is null || position.Report != report
                 || (severity is not null && filter is not null && position.Severity != filter)
                 || (snapshot is not null && position.SnapshotId != snapshot))
