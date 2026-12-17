@@ -62,18 +62,39 @@ public sealed class ProjectReferenceTests
     private static bool IsIn(string directory, string assembly) => File.Exists(Path.Combine(directory, assembly + ".dll"));
 
     /// <summary>The projects of this repository ATR Eye is published with, itself among them, as the dependency file
-    /// its build writes lists them. The file names a project the host references even where no code uses it.</summary>
-    private static List<string> ProjectsOfAtrEye() => LibrariesOfAtrEye("project");
+    /// its build writes lists them, and the library's assemblies in either form. The file names a project the host
+    /// references even where no code uses it.</summary>
+    private static List<string> ProjectsOfAtrEye() =>
+        [.. LibrariesOfAtrEye("project").Concat(LibrariesOfAtrEye("package").Where(IsTheLibrarys)).Order(StringComparer.Ordinal)];
+
+    /// <summary>True for an assembly of <c>libs/atr-bindings</c>. It is counted with the projects whether ATR Eye
+    /// takes it as a project or, once a package replaces the directory, as a package of the same name, so the
+    /// tests over <see cref="ProjectsOfAtrEye"/> keep reading it after that change.</summary>
+    private static bool IsTheLibrarys(string library) => library.StartsWith("DagNodes.ATR.", StringComparison.Ordinal);
+
+    private static JsonDocument DependencyFileOfAtrEye() => JsonDocument.Parse(
+        File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, typeof(Program).Assembly.GetName().Name + ".deps.json")));
 
     /// <summary>The libraries of one type, <c>project</c> or <c>package</c>, in ATR Eye's dependency file, which
     /// lists what the host references and what each of those references in turn.</summary>
     private static List<string> LibrariesOfAtrEye(string type)
     {
-        using var document = JsonDocument.Parse(
-            File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, typeof(Program).Assembly.GetName().Name + ".deps.json")));
+        using var document = DependencyFileOfAtrEye();
         return [.. document.RootElement.GetProperty("libraries").EnumerateObject()
             .Where(library => library.Value.GetProperty("type").GetString() == type)
             .Select(library => library.Name[..library.Name.IndexOf('/', StringComparison.Ordinal)])
+            .Order(StringComparer.Ordinal)];
+    }
+
+    /// <summary>The assemblies ATR Eye is published with, by file name without <c>.dll</c>: the runtime assets of
+    /// every library in its dependency file. A package's name need not be the name of an assembly it carries.</summary>
+    private static List<string> RuntimeAssembliesOfAtrEye()
+    {
+        using var document = DependencyFileOfAtrEye();
+        return [.. document.RootElement.GetProperty("targets").EnumerateObject().Single().Value.EnumerateObject()
+            .Where(library => library.Value.TryGetProperty("runtime", out _))
+            .SelectMany(library => library.Value.GetProperty("runtime").EnumerateObject())
+            .Select(asset => Path.GetFileNameWithoutExtension(asset.Name))
             .Order(StringComparer.Ordinal)];
     }
 
@@ -182,11 +203,14 @@ public sealed class ProjectReferenceTests
     public void AtrEyeIsPublishedWithoutALibraryThatStartsCommands()
     {
         var packages = LibrariesOfAtrEye("package");
+        var assemblies = RuntimeAssembliesOfAtrEye();
         using (Assert.EnterMultipleScope())
         {
-            // The file lists the packages a package brings in, so a dependency of a dependency is read here too.
+            // The file lists the packages a package brings in, so a dependency of a dependency is read here too,
+            // and the assemblies each one carries, so a package of another name does not bring the bindings in.
             Assert.That(packages, Does.Contain("Serilog.AspNetCore").And.Contain("Serilog"));
-            Assert.That(packages.Concat(ProjectsOfAtrEye()).Where(StartsCommands), Is.Empty);
+            Assert.That(assemblies, Does.Contain("Serilog").And.Contain(Contracts).And.Contain(Platform));
+            Assert.That(packages.Concat(ProjectsOfAtrEye()).Concat(assemblies).Where(StartsCommands), Is.Empty);
             foreach (var project in ProjectsOfAtrEye())
             {
                 Assert.That(References(Assembly.Load(new AssemblyName(project))).Where(StartsCommands), Is.Empty, project);
