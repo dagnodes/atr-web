@@ -954,9 +954,9 @@ beside_state() {
     cat -- "${product}/other-app/state"
 }
 check "regroup_captures is found in install.sh" grep -qx 'regroup_captures() {' "${INSTALL}"
-check "install.sh calls it on the snapshot directory, after tmpfiles has made it" test "$(grep -n -E \
-    '^(systemd-tmpfiles --create|regroup_captures) ' "${INSTALL}" | cut -d: -f2 | cut -d' ' -f1,2 | tr '\n' ';')" = \
-    "systemd-tmpfiles --create;regroup_captures /var/lib/atr-web/snapshots;"
+check "install.sh calls it on the snapshot directory with the group of the units, after tmpfiles has made it" test "$(grep -n -E \
+    '^(systemd-tmpfiles --create|regroup_captures) ' "${INSTALL}" | cut -d: -f2 | cut -d' ' -f1-3 | tr '\n' ';')" = \
+    "systemd-tmpfiles --create /etc/tmpfiles.d/atr-web.conf;regroup_captures /var/lib/atr-web/snapshots atr-web-snapshots;"
 check "a tree that does not exist draws no change" regroup "${scratch}/no-captures" "${start_group}"
 ln -s "${captures}" "${scratch}/captures-link"
 check "a link in the tree's place fails the re-group" fails regroup "${scratch}/captures-link" "${start_group}"

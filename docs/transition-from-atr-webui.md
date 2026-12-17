@@ -13,10 +13,13 @@ line that fails.
 ```bash
 sudo systemctl disable --now atr-webui.socket atr-webui.service atr-webui-snapshot.timer
 sudo systemctl stop atr-webui-snapshot.service
+sudo readlink /var/lib/atr-webui/snapshots/current
 ```
 
 `atr-webui.socket` holds port 28626, which `atr-web-eye.socket` binds. The second line ends a collection that the
-timer started before it was disabled, so the collector is not writing the snapshot tree while the tree moves.
+timer started before it was disabled, so the collector is not writing the snapshot tree while the tree moves. The
+third prints `runs/<id>`, the snapshot the service showed last; block 4 looks for that id. On a host whose
+collector never finished a run the link is missing, the line fails, and block 4 has no id to compare.
 
 ## 2. Move the state and the drop-ins
 
@@ -49,14 +52,11 @@ The drop-ins hold the listener's addresses and the names the service answers to
 units start. A drop-in that names an earlier unit or path, such as `Snapshots__Root=/var/lib/atr-webui/snapshots`,
 takes the present name by hand.
 
-## 3. Install, check, then start the collector
+## 3. Install and start the listener
 
 ```bash
 sudo bash packaging/install.sh
 sudo systemctl start atr-web-eye.socket
-curl -s --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
-    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/overview
-sudo systemctl enable --now atr-web-eye.socket atr-web-collector.timer
 ```
 
 `install.sh` finds the certificate pair, the key file and the session key in place: it checks the pair and keeps the
@@ -65,10 +65,26 @@ secrets, so the root that clients trust and each browser session stay valid. It 
 prints one line that says so; it changes the group of each entry, the `current` link itself included, and does not
 change a mode or remove an entry. It reloads systemd, which reads the moved drop-ins.
 
-The `curl` line uses the name, the port and the root of an install without drop-ins; a host with another name or
-port, or with an operator's certificate, uses its own. The answer is the overview of the snapshot that moved, read
-with the key that moved. The last line comes after that answer: the collector's first run saves a new snapshot and
-makes it the current one.
+## 4. Read the moved snapshot with the moved key, then start the collector
+
+```bash
+curl -sf --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/overview \
+    | grep -o '"snapshotId":"[^"]*"'
+```
+
+The line prints `"snapshotId":"<id>"` with the id block 1 printed: the service read the snapshot that moved, with
+the key that moved. It does not print a line, and fails, where the service refused the key or answered with an error, since
+`-f` makes `curl` fail on such an answer, and where the service found no snapshot, since the overview then has no
+`snapshotId`. The name, the port and the root in the line are those of an install without drop-ins; a host with
+another name or port, or with an operator's certificate, uses its own.
+
+```bash
+sudo systemctl enable --now atr-web-eye.socket atr-web-collector.timer
+```
+
+This line comes after the id matched: the collector's first run saves a new snapshot and makes it the current one,
+after which the overview no longer shows the one that moved.
 
 ## What `install.sh` does on such a host
 
@@ -90,26 +106,46 @@ the file's path, and a root kept from here on is named `atr-web-eye-root_<node>_
 ## Go back
 
 Until the earlier install is removed, its build, units, account and group are on the host, and it returns with
-the moves of block 2 reversed:
+the moves of block 2 reversed. The earlier units start last, after their state and their drop-ins are back:
 
 ```bash
 sudo systemctl disable --now atr-web-eye.socket atr-web-eye.service atr-web-collector.timer
 sudo systemctl stop atr-web-collector.service
+[ ! -d /var/lib/atr-webui ] || sudo rmdir /var/lib/atr-webui/snapshots /var/lib/atr-webui
 sudo mv -T /etc/atr-web/eye /etc/atr-webui
 sudo mv -T /var/lib/atr-web /var/lib/atr-webui
-mv -T ~/.config/atr-web/eye ~/.config/atr-webui
 sudo chgrp -hR atr-webui /var/lib/atr-webui
+mv -T ~/.config/atr-web/eye ~/.config/atr-webui
+```
+
+The third line is for a host that was restarted after block 2: `/etc/tmpfiles.d/atr-webui.conf` is still
+installed, and at boot it creates `/var/lib/atr-webui` and its `snapshots` directory again, empty, which the move
+does not replace. `rmdir` removes the two only while they are empty. The `chgrp` line returns the snapshot tree to
+the group `atr-webui.service` reads it through. Each operator who moved an API key runs the last line.
+
+```bash
+sudo mv -T /etc/systemd/system/atr-web-eye.socket.d /etc/systemd/system/atr-webui.socket.d
+sudo mv -T /etc/systemd/system/atr-web-eye.service.d /etc/systemd/system/atr-webui.service.d
+sudo mv -T /etc/systemd/system/atr-web-collector.service.d /etc/systemd/system/atr-webui-snapshot.service.d
+sudo mv -T /etc/systemd/system/atr-web-collector.timer.d /etc/systemd/system/atr-webui-snapshot.timer.d
+sudo systemctl daemon-reload
+```
+
+Run the line of each drop-in directory that block 2 moved, and take back each edit made there by hand, before the
+reload. The earlier units then start with the addresses and names they had:
+
+```bash
+sudo systemctl start atr-webui.socket
+curl -sf --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem \
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) https://atr.localhost:28626/api/overview \
+    | grep -o '"snapshotId":"[^"]*"'
 sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer
 ```
 
-The `chgrp` line returns the snapshot tree to the group `atr-webui.service` reads it through. A drop-in directory
-that moved goes back to its earlier name the same way, followed by `sudo systemctl daemon-reload`.
-
 ## Remove the earlier install
 
-Remove it after the `curl` line of block 3 answers with the reports and `sudo systemctl start
-atr-web-collector.service` exits 0. The page and `/up` answer without reading a report, so they do not show that
-the key and the snapshots moved.
+Remove it after the line of block 4 printed the id and `sudo systemctl start atr-web-collector.service` exits 0.
+The page and `/up` answer without reading a report, so they do not show that the key and the snapshots moved.
 
 ```bash
 sudo rm /etc/systemd/system/atr-webui.socket /etc/systemd/system/atr-webui.service \
@@ -123,6 +159,7 @@ sudo userdel atr-webui
 
 The `find` line prints the files that still belong to the account or the group. A file keeps the numeric id after
 `userdel`, and an account or group created later can receive that id, so remove or re-own each printed path first:
-on a host where block 2 did not run, `/var/lib/atr-webui` holds the earlier snapshots under the group. `userdel`
-removes the group `atr-webui` with the account where `/etc/login.defs` sets `USERGROUPS_ENAB yes`, the EL default;
+on a host where block 2 did not run, `/var/lib/atr-webui` holds the earlier snapshots under the group, and on
+a host restarted after block 2 it is the empty directory `tmpfiles.d` created again. `userdel` removes the group
+`atr-webui` with the account where `/etc/login.defs` sets `USERGROUPS_ENAB yes`, the EL default;
 `sudo groupdel atr-webui` removes it on a host that sets `no`.
