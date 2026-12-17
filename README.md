@@ -24,7 +24,7 @@ of its own.
 
 | App | Serves | Host project | Units | Address |
 |---|---|---|---|---|
-| ATR Eye | the security state ATR reports, read-only | `src/ATR.Web.Eye` | `atr-webui.socket`, `atr-webui.service` | `https://atr.localhost:28626` |
+| ATR Eye | the security state ATR reports, read-only | `src/ATR.Web.Eye` | `atr-web-eye.socket`, `atr-web-eye.service` | `https://atr.localhost:28626` |
 
 ATR Eye reads report snapshots that a root timer saves from ATR, so it runs as an unprivileged account, listens on
 loopback with HTTPS alone, and does not run ATR itself. It answers a request for a report only with an API key or
@@ -50,8 +50,8 @@ files.
 
 ## Guides
 
-The guides describe ATR Eye as `packaging/install.sh` installs it: the `atr-webui` units and account,
-`/etc/atr-webui`, and port 28626.
+The guides describe ATR Eye as `packaging/install.sh` installs it: the `atr-web-eye` units and account,
+`/etc/atr-web/eye`, and port 28626.
 
 | Guide | Covers |
 |---|---|

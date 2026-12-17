@@ -32,7 +32,7 @@ public sealed class AccessTests
     public async Task StartAsync()
     {
         _time = new FakeTimeProvider(Start);
-        _webRoot = Directory.CreateTempSubdirectory("atr-webui-wwwroot-").FullName;
+        _webRoot = Directory.CreateTempSubdirectory("atr-web-wwwroot-").FullName;
         await File.WriteAllTextAsync(Path.Combine(_webRoot, "index.html"), "<!-- spa index -->").ConfigureAwait(false);
         _host = await TestHost.StartAsync("Production", app =>
         {

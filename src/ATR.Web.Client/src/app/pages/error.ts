@@ -2,7 +2,7 @@ import { Component, computed, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 const MESSAGES: Record<string, string> = {
-  '0': 'The service did not answer. Check that atr-webui is running.',
+  '0': 'The service did not answer. Check that atr-web-eye is running.',
   '404': 'There is no page at this address.',
   '500': 'The service failed while answering. The service log holds the details.',
   '503':

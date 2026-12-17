@@ -21,7 +21,7 @@ const MESSAGES: Record<number, string> = {
     <p class="mt-2 max-w-prose text-sm text-slate-700">
       The reports describe this host's security state, so reading them needs an API key.
       <code class="font-mono text-xs">install.sh</code> wrote yours to
-      <code class="font-mono text-xs">~/.config/atr-webui/api-key</code>.
+      <code class="font-mono text-xs">~/.config/atr-web/eye/api-key</code>.
     </p>
     <form class="mt-4 flex max-w-xl flex-wrap items-end gap-3" (submit)="submit($event, key)">
       <label class="grow text-sm font-medium text-slate-700" for="api-key">

@@ -25,7 +25,7 @@ inputs:
   `systemd-analyze verify` checks that each `ExecStart` stub in its scratch root is executable. The gate puts the
   scratch roots under `.scratch/` in the checkout, since `/tmp` is mounted `noexec` on the EL10 host; files there
   carry `ai_tools_project_t`, which `ai_tools_t` does not execute.
-- `tests/packaging/collector.sh` runs `packaging/atr-webui-snapshot.sh` and stub ATR commands from the same scratch
+- `tests/packaging/collector.sh` runs `packaging/atr-web-collector.sh` and stub ATR commands from the same scratch
   directory.
 
 Run as the operator, the gate needs no root: without it `units.sh` checks the tmpfiles modes and prints `skip` for
@@ -63,7 +63,7 @@ dir="$PWD/.scratch/credentials"
     printf 'dev %s %s\n' "${key:4:8}" "$(printf '%s' "$key" | sha256sum | cut -d' ' -f1)" > "$dir/api-keys"
     head -c 32 /dev/urandom > "$dir/session-key"
 )
-bash packaging/atr-webui-certificate.sh generate --credentials "$dir" \
+bash packaging/atr-web-certificate.sh generate --credentials "$dir" \
     --tls-org Dev --tls-unit DEV --tls-host atr-dev.localhost
 CREDENTIALS_DIRECTORY="$dir" dotnet run --project src/ATR.Web.Eye
 ```

@@ -22,32 +22,58 @@ sudo bash packaging/install.sh --tls-org DagNodes --tls-unit PROD
 generates ([HTTPS and certificates](https-and-certificates.md)); a later run does not need them. `install.sh` decides
 every step before it changes the host, and stops with nothing changed when `publish/wwwroot/index.html` is missing
 (the client build did not run before `dotnet publish`), when a first install lacks `--tls-org` or `--tls-unit`, or
-when `/etc/atr-webui` holds a file that its new mode would expose. It then loads the SELinux module `nginx_upstream`
-where the host lacks it and gives TCP port 28626 its type, `nginx_upstream_port_t`; generates the certificate, or
-checks the pair in place, before it touches the installed build, so a pair that fails the check leaves the previous
-build running; installs the backend in `/usr/local/lib/atr-webui`, the collector and the certificate script in
-`/usr/local/libexec/atr-webui`, the units, and the `sysusers.d` and `tmpfiles.d` files; creates the `atr-webui`
-account and the snapshot directory; creates the session key and, for the operator who ran `sudo`, an API key
-([API keys and sign-in](api-keys-and-sign-in.md)); restores the SELinux label of every path it installs; and reloads
-systemd. It runs again after every update and does not start a unit: it ends with the steps that remain, which on
-a first install are:
+when `/etc/atr-web` or `/etc/atr-web/eye` holds a file that its new mode would expose. It then loads the SELinux
+module `nginx_upstream` where the host lacks it and gives TCP port 28626 its type, `nginx_upstream_port_t`; generates
+the certificate, or checks the pair in place, before it touches the installed build, so a pair that fails the check
+leaves the previous build running; installs the backend in `/usr/local/lib/atr-web/eye`, the collector and the
+certificate script in `/usr/local/libexec/atr-web`, the units, and the `sysusers.d` and `tmpfiles.d` files; creates
+the `atr-web-eye` account, the group `atr-web-snapshots` and the snapshot directory; creates the session key and,
+for the operator who ran `sudo`, an API key ([API keys and sign-in](api-keys-and-sign-in.md)); restores the SELinux
+label of every path it installs; and reloads systemd. It runs again after every update and does not start a unit: it
+ends with the steps that remain, which on a first install are:
 
 ```bash
-sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer
-sudo systemctl start atr-webui-snapshot.service
-curl -s --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem https://atr.localhost:28626/up
-curl -s --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem \
-    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) https://atr.localhost:28626/api/overview
+sudo systemctl enable --now atr-web-eye.socket atr-web-collector.timer
+sudo systemctl start atr-web-collector.service
+curl -s --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr.localhost:28626/up
+curl -s --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/overview
 ```
 
-The timer saves a snapshot every 15 minutes into `/var/lib/atr-webui/snapshots`, and the second command saves
-the first one at once. The snapshot directory carries the setgid bit, so the files of every run the root collector
-writes there are readable by root and the `atr-webui` group alone. systemd starts the backend on the first connection
-to `127.0.0.1:28626` and passes it the open socket; the backend runs with `PrivateNetwork=yes` and does not open
-a connection of its own. `atr.localhost` resolves to the loopback address through `nss-myhostname` on EL10, and
-Firefox and Chrome resolve every `*.localhost` name to loopback themselves; `127.0.0.1 atr.localhost` in
-`/etc/hosts` pins the name where neither holds, and `install.sh` warns about a name of the certificate that does not
-resolve.
+The timer saves a snapshot every 15 minutes into `/var/lib/atr-web/snapshots`, and the second command saves
+the first one at once. systemd starts the backend on the first connection to `127.0.0.1:28626` and passes it the
+open socket; the backend runs with `PrivateNetwork=yes` and does not open a connection of its own. `atr.localhost`
+resolves to the loopback address through `nss-myhostname` on EL10, and Firefox and Chrome resolve every
+`*.localhost` name to loopback themselves; `127.0.0.1 atr.localhost` in `/etc/hosts` pins the name where neither
+holds, and `install.sh` warns about a name of the certificate that does not resolve.
+
+## Installed names
+
+What the apps of ATR Web share carries the product's name, `atr-web`, and what one app owns lies under it or
+carries the app's name:
+
+| Name | Holds |
+|---|---|
+| `atr-web-eye.socket`, `atr-web-eye.service` | ATR Eye's listener and backend, which runs as the account `atr-web-eye` |
+| `atr-web-collector.timer`, `atr-web-collector.service` | the root collector that saves the snapshots |
+| `/var/lib/atr-web/snapshots` | the snapshots, which the collector writes and each app reads |
+| `/etc/atr-web/eye` | ATR Eye's API keys, session key and certificate directory |
+| `/usr/local/lib/atr-web/eye` | ATR Eye's published build |
+| `/usr/local/libexec/atr-web` | the collector and the certificate script |
+| `~/.config/atr-web/eye/api-key` | the operator's API key for ATR Eye |
+| `/etc/sysusers.d/atr-web.conf`, `/etc/tmpfiles.d/atr-web.conf` | the account, the group and the snapshot directory |
+
+## The group that reads the snapshots
+
+The snapshot tree is `root:atr-web-snapshots`: `/var/lib/atr-web` is 0750, and `snapshots` is 2750, so its setgid
+bit gives every run the root collector writes there the group, as directories of 2750 and files of 0640. Root
+and the group read them, and no other account does.
+
+The group's one use is that read: a socket, a log directory or a credential does not belong to it. A unit holds it,
+and no account does. `atr-web-eye.service` states `SupplementaryGroups=atr-web-snapshots` and runs under the
+account's own group, `atr-web-eye`, which does not own a file. `sysusers.d` creates the group with a `g` line and
+has no `m` line, so a process started as `atr-web-eye` outside its unit (`sudo -u`, `runuser`) does not read the
+snapshots.
 
 ## The port's SELinux type
 

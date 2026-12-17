@@ -72,7 +72,7 @@ public static class Listen
     public static readonly TimeSpan KeepAliveTimeout = TimeSpan.FromSeconds(90);
 
     /// <summary>
-    /// Makes Kestrel's endpoints every socket systemd passes (<c>atr-webui.socket</c>, with the addresses its drop-ins
+    /// Makes Kestrel's endpoints every socket systemd passes (<c>atr-web-eye.socket</c>, with the addresses its drop-ins
     /// add), or, without one, the address <c>Listen:Url</c> names, which is validated on start either way. An endpoint
     /// configured through Kestrel itself would listen beside them without this check, so a <c>Kestrel:Endpoints</c>
     /// section fails validation; an endpoint configured in code replaces <c>Urls</c> and <c>ASPNETCORE_URLS</c>.
@@ -102,7 +102,7 @@ public static class Listen
             .BindConfiguration(ListenOptions.Section)
             .ValidateDataAnnotations()
             .Validate(_ => !kestrelEndpoints,
-                "Kestrel:Endpoints is not supported; set Listen:Url, or add a ListenStream in a drop-in of atr-webui.socket.")
+                "Kestrel:Endpoints is not supported; set Listen:Url, or add a ListenStream in a drop-in of atr-web-eye.socket.")
             .Validate(_ => !preferHostingUrls,
                 "preferHostingUrls is not supported: it would replace the HTTPS listeners with the hosting URLs.")
             .Validate(_ => !forwardedHeaders,

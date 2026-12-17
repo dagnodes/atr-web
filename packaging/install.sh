@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# install.sh: installs or updates ATR Web on an EL host from a checkout whose client and backend are built
-# (README.md). Run as root from the checkout:
+# install.sh: installs or updates ATR Eye, the read-only app of ATR Web, on an EL host from a checkout whose client and
+# backend are built (README.md). Run as root from the checkout:
 #
 #     sudo bash packaging/install.sh
 #
@@ -9,30 +9,30 @@
 #
 #   - sets the mode of every path it installs, and as root its owner, so the host's umask, a setgid parent or
 #     a default ACL does not decide them
-#   - replaces /usr/local/lib/atr-webui with publish/ in one atomic swap, so a file a previous build shipped and this
+#   - replaces /usr/local/lib/atr-web/eye with publish/ in one atomic swap, so a file a previous build shipped and this
 #     one does not is gone, and the path never lacks a build
-#   - installs the collector, the units, and the sysusers.d and tmpfiles.d files, then creates the atr-webui account
-#     and the snapshot directory from them
+#   - installs the collector, the units, and the sysusers.d and tmpfiles.d files, then creates the atr-web-eye
+#     account, the group atr-web-snapshots and the snapshot directory from them
 #   - gives TCP port 28626, the socket unit's ListenStream, the SELinux type nginx_upstream_port_t: nginx may connect
 #     to that type and an ATR agent session may not, where an unlabeled port in that range is unreserved_port_t,
 #     which ATR's localipc group opens to agent sessions. No Red Hat package defines the type, so the script first
 #     loads the module that declares it, selinux/policy/nginx_upstream.cil, where the host has no module of that
 #     name. Both are the first changes it makes: when either fails, the script stops before it installs a file
-#   - sets up the certificate directory, /etc/atr-webui/ws-certs.d, with packaging/atr-webui-certificate.sh, which it
+#   - sets up the certificate directory, /etc/atr-web/eye/ws-certs.d, with packaging/atr-web-certificate.sh, which it
 #     installs beside the collector. Where the directory does not exist (a first install, or the upgrade from a
 #     build without HTTPS) the script generates a root and a leaf, and needs --tls-org and --tls-unit for their
 #     subjects; where it holds a pair, the pair stays and is checked; where it holds no pair, the run stops and says
 #     how to put one there. A pair that fails the check stops the run before the application directory is
-#     exchanged, so the previous build and units stay in place. /etc/atr-webui becomes 0755, so that clients read
+#     exchanged, so the previous build and units stay in place. /etc/atr-web/eye becomes 0755, so that clients read
 #     the public files in place, after a check that every entry it holds while still 0700 is private by its own mode
-#   - creates the service's two secrets where /etc/atr-webui lacks them, and never replaces one that is there:
+#   - creates the service's two secrets where /etc/atr-web/eye lacks them, and never replaces one that is there:
 #       session-key  32 random bytes that sign the browser's session cookie. Replacing the file and restarting the
 #                    service signs every browser out.
 #       api-keys     one "name prefix sha256" line per API key. The key itself, atr.<prefix>.<48 random bytes in
-#                    base64url>, goes to ~/.config/atr-webui/api-key of the operator who ran sudo, mode 0600, written
+#                    base64url>, goes to ~/.config/atr-web/eye/api-key of the operator who ran sudo, mode 0600, written
 #                    as that operator; the script does not print it and root does not keep a copy. Removing a line and
 #                    restarting the service revokes that key.
-#     Both are root:root 0600; atr-webui.service receives them, and the certificate directory, through
+#     Both are root:root 0600; atr-web-eye.service receives them, and the certificate directory, through
 #     LoadCredential=
 #   - restores the SELinux label of every path it installs (restorecon -RF), since a copied file takes its directory's
 #     label and a file moved into place keeps the one it had
@@ -42,13 +42,16 @@
 # after every update of the checkout. It does not enable, start or restart a unit, and it ends with the steps that
 # remain for this host.
 #
+# What the apps of ATR Web share carries the product's name and what one app owns lies under it: /etc/atr-web/eye,
+# /usr/local/lib/atr-web/eye, /usr/local/libexec/atr-web, /var/lib/atr-web/snapshots.
+#
 # --root DIR installs the files under DIR and skips the steps that act on the running host (sysusers, tmpfiles,
 # semanage, restorecon, systemctl), so tests/packaging/install.sh runs it without root. --publish DIR names the
 # backend's publish directory; the default is the checkout's publish/. --no-port-label leaves the port's SELinux
 # type as the host has it and loads no module. --new-api-key gives the invoking operator a new API key: it replaces
 # the line of that operator's name in api-keys, so the operator's previous key stops working at the next restart,
 # and leaves every other operator's line. --tls-org, --tls-unit, --tls-node, --tls-host, --tls-ip and --tls-algorithm
-# go to atr-webui-certificate.sh generate on a run that generates the first set; on any other run they are reported
+# go to atr-web-certificate.sh generate on a run that generates the first set; on any other run they are reported
 # as not used. The script never keeps a root's key: --tls-keep-root is the certificate script's alone.
 set -euo pipefail
 # The script's own umask, whatever the host or the invoking shell sets; the modes that matter are set explicitly below.
@@ -57,8 +60,8 @@ umask 022
 checkout="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly checkout
 readonly PORT=28626 PORT_TYPE=nginx_upstream_port_t PORT_MODULE=nginx_upstream
-readonly UNITS=(atr-webui.socket atr-webui.service atr-webui-snapshot.service atr-webui-snapshot.timer)
-readonly CERT_SCRIPT="${checkout}/packaging/atr-webui-certificate.sh"
+readonly UNITS=(atr-web-eye.socket atr-web-eye.service atr-web-collector.service atr-web-collector.timer)
+readonly CERT_SCRIPT="${checkout}/packaging/atr-web-certificate.sh"
 
 die() {
     printf 'install.sh: %s\n' "$1" >&2
@@ -126,7 +129,7 @@ else
     [[ "${key_home}" == /* && -d "${key_home}" ]] \
         || die "the account ${KEY_OWNER} has no home directory to hold its API key; nothing was changed"
 fi
-readonly OPERATOR_KEY="${key_home}/.config/atr-webui/api-key"
+readonly OPERATOR_KEY="${key_home}/.config/atr-web/eye/api-key"
 
 # One install.sh at a time: two runs would each read api-keys and write it back, and the later write would drop the
 # line the earlier one added. The lock is taken before the first change and held until the script exits. A scratch
@@ -135,15 +138,15 @@ if [[ -n "${root}" ]]; then
     mkdir -p -- "${root}"
     exec 9< "${root}"
 else
-    exec 9> /run/lock/atr-webui-install.lock
+    exec 9> /run/lock/atr-web-install.lock
 fi
 flock -n 9 || die "another install.sh is running on this host; nothing was changed"
 
-# stop_after <step>: a scratch install stops here when ATR_WEBUI_INSTALL_STOP_AFTER names the step, as a run that
+# stop_after <step>: a scratch install stops here when ATR_WEB_INSTALL_STOP_AFTER names the step, as a run that
 # was interrupted there would; tests/packaging/install.sh then shows what the next run makes of it. A host install
 # does not read the variable.
 stop_after() {
-    if [[ -n "${root}" && "${ATR_WEBUI_INSTALL_STOP_AFTER:-}" == "$1" ]]; then
+    if [[ -n "${root}" && "${ATR_WEB_INSTALL_STOP_AFTER:-}" == "$1" ]]; then
         printf 'install.sh: stopped after %s, as the test asked\n' "$1" >&2
         exit 97
     fi
@@ -155,10 +158,12 @@ port_type() {
         $2 == "tcp" { for (i = 3; i <= NF; i++) { item = $i; sub(",", "", item); if (item == port) print $1 } }'
 }
 
-readonly ETC="${root}/etc/atr-webui"
-readonly CERT_DIR="${ETC}/ws-certs.d" INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-webui/atr-webui-certificate.sh
+# ETC_SHARED holds one directory per app; ETC is ATR Eye's.
+readonly ETC_SHARED="${root}/etc/atr-web"
+readonly ETC="${ETC_SHARED}/eye"
+readonly CERT_DIR="${ETC}/ws-certs.d" INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-web/atr-web-certificate.sh
 
-# cert <command> [argument...]: the checkout's atr-webui-certificate.sh on this install's tree. It takes over the lock
+# cert <command> [argument...]: the checkout's atr-web-certificate.sh on this install's tree. It takes over the lock
 # this script holds on descriptor 9: flock belongs to an open file description, and opening the lock file again
 # would wait for this script.
 cert_scope=()
@@ -204,11 +209,12 @@ public_certificate_file() {
     ((status == 1))
 }
 
-# exposed_by_the_move: the entries of /etc/atr-webui that are private through its 0700 alone, one per line. An entry
-# stays private in a 0755 directory when it is private by its own mode; in ws-certs.d, whose files the move opens with
-# it, a .cert or a -ca.pem that holds no private key is public on purpose, and every other entry, a subdirectory
-# included, is listed: systemd loads a subdirectory's files as credentials too. ws-certs.new and ws-certs.previous are
-# the certificate script's 0700 directories. The script does not correct a file it did not create.
+# exposed_by_the_move: the entries of /etc/atr-web/eye that are private through a directory's mode alone, its own or
+# that of /etc/atr-web above it, one per line. An entry stays private in a 0755 directory when it is private by its
+# own mode; in ws-certs.d, whose files the move opens with it, a .cert or a -ca.pem that holds no private key is
+# public on purpose, and every other entry, a subdirectory included, is listed: systemd loads a subdirectory's files
+# as credentials too. ws-certs.new and ws-certs.previous are the certificate script's 0700 directories. The script
+# does not correct a file it did not create.
 exposed_by_the_move() {
     local entry name inner
     for entry in "${ETC}"/* "${ETC}"/.[!.]* "${ETC}"/..?*; do
@@ -231,9 +237,29 @@ exposed_by_the_move() {
     done
 }
 
-# Before the first change: /etc/atr-webui becomes 0755 below, so that clients read the certificates in place, and
-# every entry it holds while it is still private is checked first.
+# Before the first change: /etc/atr-web and /etc/atr-web/eye become 0755 below, the first as the path to each app's
+# directory, the second so that clients read the certificates in place. What either holds while it has another mode
+# may be private through that mode alone, so it is checked first: beside ATR Eye's directory an entry stays private
+# only by a mode of its own, a file's 0600 or a directory's 0700, and ATR Eye's directory is read entry by entry,
+# also where its own mode is 0755 already and the mode above it is what kept others out.
+etc_opens=no
+if [[ -d "${ETC_SHARED}" && "$(stat -c '%a' -- "${ETC_SHARED}")" != 755 ]]; then
+    etc_opens=yes
+    exposed=()
+    for entry in "${ETC_SHARED}"/* "${ETC_SHARED}"/.[!.]* "${ETC_SHARED}"/..?*; do
+        [[ -e "${entry}" || -L "${entry}" ]] || continue
+        [[ "${entry}" != "${ETC}" ]] || continue
+        private_by_its_mode "${entry}" || exposed+=("${entry##*/}")
+    done
+    ((${#exposed[@]} == 0)) || die "${ETC_SHARED} becomes 0755, as the path to each app's directory, and these entries
+  are private through its mode alone: ${exposed[*]}. An entry stays when it is a regular file of mode 0600 or
+  a directory of mode 0700, owned by root, that no ACL entry opens; move the others out of ${ETC_SHARED} or make them
+  so. Nothing was changed"
+fi
 if [[ -d "${ETC}" && "$(stat -c '%a' -- "${ETC}")" != 755 ]]; then
+    etc_opens=yes
+fi
+if [[ -d "${ETC}" && "${etc_opens}" == yes ]]; then
     mapfile -t exposed < <(exposed_by_the_move)
     ((${#exposed[@]} == 0)) || die "${ETC} becomes 0755 so that clients read the certificates in place, and these
   entries are private through its mode alone: ${exposed[*]}. An entry stays when it is a regular file of mode 0600,
@@ -242,7 +268,7 @@ fi
 
 # Before the first change too: the certificate step, decided by what the certificate directory holds once a stopped
 # publication is finished or undone, which the certificate script's state command reads without changing anything.
-cert_state="$(cert state 2>&1)" || die "atr-webui-certificate.sh state: ${cert_state}
+cert_state="$(cert state 2>&1)" || die "atr-web-certificate.sh state: ${cert_state}
   Nothing was changed"
 case "${cert_state%%$'\n'*}" in
     absent)
@@ -277,7 +303,7 @@ case "${cert_state%%$'\n'*}" in
   those files out, then ${INSTALLED_CERT_SCRIPT} generate --tls-org ORG --tls-unit UNIT, or put an
   operator's pair there; then run install.sh again. Nothing was changed"
         ;;
-    *) die "atr-webui-certificate.sh state printed ${cert_state%%$'\n'*}; nothing was changed" ;;
+    *) die "atr-web-certificate.sh state printed ${cert_state%%$'\n'*}; nothing was changed" ;;
 esac
 readonly certificate_step
 
@@ -309,8 +335,10 @@ if [[ -z "${root}" && "${label_port}" == yes ]]; then
     esac
 fi
 
-readonly APP="${root}/usr/local/lib/atr-webui"
-readonly LIBEXEC="${root}/usr/local/libexec/atr-webui"
+# APP_SHARED holds one build per app; APP is ATR Eye's.
+readonly APP_SHARED="${root}/usr/local/lib/atr-web"
+readonly APP="${APP_SHARED}/eye"
+readonly LIBEXEC="${root}/usr/local/libexec/atr-web"
 readonly UNIT_DIR="${root}/etc/systemd/system"
 
 # Every mode and owner below is set, not inherited: the host's umask, a setgid parent directory, a default ACL or the
@@ -342,9 +370,11 @@ install_file() {
     install "${owner[@]}" -m "$1" -- "$2" "$3"
 }
 
-# /etc/atr-webui becomes 0755: clients read the public files of the certificate directory in place, and api-keys and
-# session-key are 0600 of their own. The entries it held while 0700 were checked before the first change.
+# /etc/atr-web and /etc/atr-web/eye become 0755: clients read the public files of the certificate directory in place,
+# and api-keys and session-key are 0600 of their own. The entries either held under another mode were checked before
+# the first change.
 host_dir "${root}/etc"
+own_dir "${ETC_SHARED}" 0755
 own_dir "${ETC}" 0755
 
 # The certificate step comes before the application directory is exchanged, so a pair that fails its check stops the
@@ -352,17 +382,19 @@ own_dir "${ETC}" 0755
 # does the same before it draws a set.
 if [[ "${certificate_step}" == generate ]]; then
     cert generate "${tls_args[@]}" \
-        || die "atr-webui-certificate.sh generate failed; the previous build and units are in place"
+        || die "atr-web-certificate.sh generate failed; the previous build and units are in place"
 fi
-cert check || die "the selected pair fails atr-webui-certificate.sh check above, so the previous build and units stay
+cert check || die "the selected pair fails atr-web-certificate.sh check above, so the previous build and units stay
   in place; correct or replace the pair, then run install.sh again"
 
 # The application directory is rebuilt beside the installed one and swapped in, so a failed copy leaves the
 # previous build in place. `mv --exchange` swaps the two names in one rename (renameat2 RENAME_EXCHANGE), so the
 # path always holds a whole build: a running service that loads an assembly during the update finds the old build or
-# the new one, never a missing directory. The staging name then holds the old build, which the trap removes.
+# the new one, never a missing directory. The staging name then holds the old build, which the trap removes. The
+# staging directory lies beside the build, in the directory of this install, so the exchange stays on one file system.
 host_dir "${root}/usr/local/lib"
-staging="$(mktemp -d "${root}/usr/local/lib/.atr-webui.XXXXXX")"
+own_dir "${APP_SHARED}"
+staging="$(mktemp -d "${APP_SHARED}/.eye.XXXXXX")"
 trap 'rm -rf -- "${staging}"' EXIT
 cp -R --no-preserve=all -- "${publish}/." "${staging}/"
 find "${staging}" -type d -exec chmod 00755 {} +
@@ -380,8 +412,8 @@ trap - EXIT
 
 host_dir "${root}/usr/local/libexec"
 own_dir "${LIBEXEC}"
-install_file 0755 "${checkout}/packaging/atr-webui-snapshot.sh" "${LIBEXEC}/atr-webui-snapshot.sh"
-install_file 0755 "${CERT_SCRIPT}" "${LIBEXEC}/atr-webui-certificate.sh"
+install_file 0755 "${checkout}/packaging/atr-web-collector.sh" "${LIBEXEC}/atr-web-collector.sh"
+install_file 0755 "${CERT_SCRIPT}" "${LIBEXEC}/atr-web-certificate.sh"
 host_dir "${UNIT_DIR}"
 for unit in "${UNITS[@]}"; do
     install_file 0644 "${checkout}/packaging/${unit}" "${UNIT_DIR}/${unit}"
@@ -389,8 +421,8 @@ done
 # EL10 does not ship /etc/sysusers.d, so it is created here.
 host_dir "${root}/etc/sysusers.d"
 host_dir "${root}/etc/tmpfiles.d"
-install_file 0644 "${checkout}/packaging/sysusers.d/atr-webui.conf" "${root}/etc/sysusers.d/atr-webui.conf"
-install_file 0644 "${checkout}/packaging/tmpfiles.d/atr-webui.conf" "${root}/etc/tmpfiles.d/atr-webui.conf"
+install_file 0644 "${checkout}/packaging/sysusers.d/atr-web.conf" "${root}/etc/sysusers.d/atr-web.conf"
+install_file 0644 "${checkout}/packaging/tmpfiles.d/atr-web.conf" "${root}/etc/tmpfiles.d/atr-web.conf"
 
 # The secrets come after the steps that depend on the host's policy and after the files, so a run that stops
 # earlier has created none.
@@ -535,11 +567,11 @@ if [[ -n "${root}" ]]; then
     exit 0
 fi
 
-systemd-sysusers /etc/sysusers.d/atr-webui.conf
-systemd-tmpfiles --create /etc/tmpfiles.d/atr-webui.conf
+systemd-sysusers /etc/sysusers.d/atr-web.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/atr-web.conf
 
-restorecon -RF -- "${APP}" "${LIBEXEC}" "${ETC}" /etc/sysusers.d/atr-webui.conf /etc/tmpfiles.d/atr-webui.conf \
-    /var/lib/atr-webui
+restorecon -RF -- "${APP_SHARED}" "${LIBEXEC}" "${ETC_SHARED}" /etc/sysusers.d/atr-web.conf \
+    /etc/tmpfiles.d/atr-web.conf /var/lib/atr-web
 for unit in "${UNITS[@]}"; do
     restorecon -F -- "${UNIT_DIR}/${unit}"
 done
@@ -573,31 +605,27 @@ remaining_steps() {
             "${PORT}" "${PORT}"
         printf '   unreserved_port_t, which an ATR agent session may connect to)\n'
     fi
-    # A build from before socket activation enabled the service at boot; the socket starts it now.
-    if [[ -L /etc/systemd/system/multi-user.target.wants/atr-webui.service ]]; then
-        printf '  sudo systemctl disable atr-webui.service\n'
-    fi
-    printf '  sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer\n'
-    if systemctl is-active --quiet atr-webui.service; then
-        printf '  sudo systemctl restart atr-webui.service  # loads this build, the keys and the certificates in %s\n' \
+    printf '  sudo systemctl enable --now atr-web-eye.socket atr-web-collector.timer\n'
+    if systemctl is-active --quiet atr-web-eye.service; then
+        printf '  sudo systemctl restart atr-web-eye.service  # loads this build, the keys and the certificates in %s\n' \
             "${ETC}"
     fi
-    if [[ ! -e /var/lib/atr-webui/snapshots/current ]]; then
-        printf '  sudo systemctl start atr-webui-snapshot.service  # the first snapshot\n'
+    if [[ ! -e /var/lib/atr-web/snapshots/current ]]; then
+        printf '  sudo systemctl start atr-web-collector.service  # the first snapshot\n'
     fi
     printf '\nThen check the host run:\n'
     printf '  curl -s %shttps://atr.localhost:%s/up\n' "${cacert}" "${PORT}"
     # The key reaches curl as a header file on a file descriptor: a key in curl's arguments would be readable by other
     # accounts while curl runs.
-    printf "  curl -s %s-H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) https://atr.localhost:%s/api/overview\n" \
+    printf "  curl -s %s-H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:%s/api/overview\n" \
         "${cacert}" "${PORT}"
     printf '                                                 # as the operator, not root: the reports, and 401 without the header\n'
     printf '  sudo %s check   # the pair, and an openssl s_client line that verifies the connection\n' \
         "${INSTALLED_CERT_SCRIPT}"
-    printf '  systemd-analyze security atr-webui.service    # the exposure rating, about 0.5\n'
-    printf '  sudo journalctl -b -p warning -u atr-webui.socket -u atr-webui.service -u atr-webui-snapshot.service\n'
+    printf '  systemd-analyze security atr-web-eye.service  # the exposure rating, about 0.6\n'
+    printf '  sudo journalctl -b -p warning -u atr-web-eye.socket -u atr-web-eye.service -u atr-web-collector.service\n'
     printf '                                                 # nothing at warning or above, no EPERM\n'
     # The audit log also holds "granted" records, which an auditallow rule writes for an access it permits.
-    printf '  sudo ausearch -m AVC -ts recent | grep denied  # no line that names dotnet or atr-webui\n'
+    printf '  sudo ausearch -m AVC -ts recent | grep denied  # no line that names dotnet or atr-web\n'
 }
 remaining_steps

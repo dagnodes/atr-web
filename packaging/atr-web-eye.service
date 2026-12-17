@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
-# ATR Web backend: serves the saved snapshots and the SPA as the unprivileged atr-webui account, on the socket
-# atr-webui.socket passes it.
-# It only reads /var/lib/atr-webui/snapshots and its credentials; every other path is read-only or hidden.
+# ATR Eye's backend: serves the saved snapshots and the SPA as the unprivileged atr-web-eye account, on the socket
+# atr-web-eye.socket passes it.
+# It only reads /var/lib/atr-web/snapshots and its credentials; every other path is read-only or hidden.
 # Configuration overrides go in a drop-in as Environment= lines (README.md); the addresses are the socket unit's
 # ListenStream lines, every one of which the service serves with HTTPS.
 #
@@ -14,17 +14,23 @@
 # MemoryDenyWriteExecute is not set: the .NET JIT creates executable mappings at run time, which that filter refuses.
 # ProcSubset=pid is not set: the runtime reads /proc/meminfo for the GC's memory figures.
 [Unit]
-Description=ATR Web: read-only web view of ATR's reports
+Description=ATR Eye: read-only web view of ATR's reports
 Documentation=https://github.com/dagnodes/atr-web
-Requires=atr-webui.socket
-After=atr-webui.socket
+Requires=atr-web-eye.socket
+After=atr-web-eye.socket
 
 [Service]
 Type=exec
-User=atr-webui
-Group=atr-webui
-WorkingDirectory=/usr/local/lib/atr-webui
-ExecStart=/usr/bin/dotnet /usr/local/lib/atr-webui/ATR.Web.Eye.dll
+User=atr-web-eye
+Group=atr-web-eye
+# The one grant of atr-web-snapshots is to read the captures, which are root:atr-web-snapshots 0750 and 0640
+# (tmpfiles.d/atr-web.conf). The unit holds the group here and the account is no member of it (sysusers.d/atr-web.conf),
+# so a process of the account outside this unit does not read them. PrivateUsers=yes keeps that access on EL9 and
+# EL10, where the group shows as 65534 inside the unit; PrivateUsers=identity does not belong in this unit, since
+# systemd 252 (EL9) ignores the value.
+SupplementaryGroups=atr-web-snapshots
+WorkingDirectory=/usr/local/lib/atr-web/eye
+ExecStart=/usr/bin/dotnet /usr/local/lib/atr-web/eye/ATR.Web.Eye.dll
 # DOTNET_EnableDiagnostics=0 removes the runtime's diagnostic IPC socket in /tmp, so no process attaches a debugger,
 # a profiler or a dump writer to the one that holds the cursor key. DOTNET_gcServer=0 selects the workstation GC,
 # whose thread count does not grow with the host's cores, for MemoryMax and TasksMax.
@@ -32,17 +38,17 @@ Environment=ASPNETCORE_ENVIRONMENT=Production DOTNET_NOLOGO=1 DOTNET_CLI_TELEMET
 Environment=DOTNET_gcServer=0
 Restart=on-failure
 # The API keys' hashes and the key that signs session cookies, both root:root 0600 from install.sh. systemd copies
-# them into a directory this unit alone reads and names it in CREDENTIALS_DIRECTORY; the atr-webui account cannot
-# read either file in /etc/atr-webui, and the unit does not start while either is missing. The backend reads every
+# them into a directory this unit alone reads and names it in CREDENTIALS_DIRECTORY; the atr-web-eye account cannot
+# read either file in /etc/atr-web/eye, and the unit does not start while either is missing. The backend reads every
 # credential once, at start, so a changed file takes effect with a restart.
-LoadCredential=api-keys:/etc/atr-webui/api-keys
-LoadCredential=session-key:/etc/atr-webui/session-key
+LoadCredential=api-keys:/etc/atr-web/eye/api-keys
+LoadCredential=session-key:/etc/atr-web/eye/session-key
 # The certificate directory: every file of ws-certs.d becomes the credential tls_<file name>, copied when the service
 # starts, so a replaced certificate reaches the service at its next restart. systemd loads the directory recursively
-# and ignores a symbolic link, so atr-webui-certificate.sh check refuses a subdirectory, whose files would reach the
+# and ignores a symbolic link, so atr-web-certificate.sh check refuses a subdirectory, whose files would reach the
 # service beside the selected pair. The service presents the .cert last in byte order with the .key of its name, and
 # does not start when that pair fails its checks.
-LoadCredential=tls:/etc/atr-webui/ws-certs.d
+LoadCredential=tls:/etc/atr-web/eye/ws-certs.d
 
 # Privileges
 CapabilityBoundingSet=
@@ -53,7 +59,7 @@ LimitCORE=0
 # Files
 ProtectSystem=strict
 ProtectHome=yes
-ReadOnlyPaths=/var/lib/atr-webui/snapshots
+ReadOnlyPaths=/var/lib/atr-web/snapshots
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectProc=invisible

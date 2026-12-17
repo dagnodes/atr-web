@@ -36,7 +36,7 @@ public static partial class Tls
     /// and the root where there is one: a warning inside the last <see cref="ServerCertificates.WarningDays"/> days,
     /// an error from the end on. The service goes on presenting what it loaded, which clients refuse after the end:
     /// a new set reaches it at a restart. The check knows the loaded set, not the files, and logs only while the
-    /// service runs; <c>atr-webui-certificate.sh check</c> reports the files at any time. A certificate drawn at
+    /// service runs; <c>atr-web-certificate.sh check</c> reports the files at any time. A certificate drawn at
     /// start is not watched.
     /// </summary>
     internal sealed partial class CertificateExpiryWatch(ServerCertificate certificate, TimeProvider time,

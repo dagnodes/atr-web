@@ -5,7 +5,7 @@ namespace ATR.Web.PlatformModel;
 /// <summary><c>POST /api/session</c>: exchanges an API key for the browser's session cookie.</summary>
 public sealed class CreateSession
 {
-    /// <summary>The key as <c>install.sh</c> wrote it to the operator's <c>~/.config/atr-webui/api-key</c>.</summary>
+    /// <summary>The key as <c>install.sh</c> wrote it to the operator's <c>~/.config/atr-web/eye/api-key</c>.</summary>
     public required string ApiKey { get; set; }
 }
 

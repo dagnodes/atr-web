@@ -1,8 +1,8 @@
 # API keys and sign-in
 
 ```bash
-curl -s --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem \
-    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) https://atr.localhost:28626/api/reports/layout
+curl -s --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/reports/layout
 ```
 
 Every `/api` route answers 401 without an API key or a session; `/up` and the pages themselves need neither, since
@@ -25,25 +25,25 @@ name, so a cookie set under `127.0.0.1` would go to every other program that lis
 it as `https://atr.localhost:<its port>`: do not open such an address while signed in. An API key in `X-Api-Key` is
 accepted under every name in `AllowedHosts`.
 
-`install.sh` creates both secrets on its first run, in `/etc/atr-webui` (`root:root`, mode 0755), and keeps them
+`install.sh` creates both secrets on its first run, in `/etc/atr-web/eye` (`root:root`, mode 0755), and keeps them
 on every later run:
 
 | File | Holds | Replace or remove it to |
 |---|---|---|
-| `/etc/atr-webui/api-keys` | one `name prefix sha256` line per key, the name the operator's account; 0600 | revoke a key: delete its line |
-| `/etc/atr-webui/session-key` | 32 random bytes that sign the session cookie; 0600 | sign every browser out: `sudo rm /etc/atr-webui/session-key`, then `install.sh` |
-| `~/.config/atr-webui/api-key` | the operator's key, `atr.<prefix>.<secret>`, mode 0600 | — |
+| `/etc/atr-web/eye/api-keys` | one `name prefix sha256` line per key, the name the operator's account; 0600 | revoke a key: delete its line |
+| `/etc/atr-web/eye/session-key` | 32 random bytes that sign the session cookie; 0600 | sign every browser out: `sudo rm /etc/atr-web/eye/session-key`, then `install.sh` |
+| `~/.config/atr-web/eye/api-key` | the operator's key, `atr.<prefix>.<secret>`, mode 0600 | — |
 
 The key file holds hashes, so root does not keep a copy of a key, and `install.sh` does not print one. The service reads
-both files when it starts, so each change takes effect with `sudo systemctl restart atr-webui.service`. A certificate
+both files when it starts, so each change takes effect with `sudo systemctl restart atr-web-eye.service`. A certificate
 change does not touch either file, so it signs no browser out.
 
 ```bash
 sudo bash packaging/install.sh --new-api-key      # a new key for the operator who runs it
-sudo systemctl restart atr-webui.service
+sudo systemctl restart atr-web-eye.service
 ```
 
-`--new-api-key` writes a new key to the invoking operator's `~/.config/atr-webui/api-key` and replaces that
+`--new-api-key` writes a new key to the invoking operator's `~/.config/atr-web/eye/api-key` and replaces that
 operator's line in `api-keys`, so the previous key stops working at the restart; another operator's line stays.
 A second operator gets a key the same way. `install.sh` runs one at a time on a host, and a run that was stopped
 between the two files is finished by that operator's next run, which prints what it did.

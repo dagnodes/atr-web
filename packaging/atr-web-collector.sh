@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Saves one run of ATR's reports for ATR Web, as root under atr-webui-snapshot.service (no controlling tty, as
+# Saves one run of ATR's reports for ATR Web, as root under atr-web-collector.service (no controlling tty, as
 # ai-tools-records(5), A BACKEND CONSUMER, requires). A run is the layout Records/SnapshotReader.cs reads: `current`
 # linking to `runs/<id>`, and in the run `meta` plus `<report>.cmd`, `.stdout`, `.stderr` and `.exit`.
 #
-#   atr-webui-snapshot.sh
+#   atr-web-collector.sh
 #
 # Each report's command runs with stdin from /dev/null; its stdout, stderr and exit status are saved as data, so an
 # exit of 4 or 5 (findings, unreadable) is a successful run. `meta` is written last, through a rename, and only then is
@@ -14,14 +14,14 @@
 # Prune: the newest KEEP_RUNS runs stay, and so does every run younger than KEEP_SECONDS, so a reader that resolved
 # `current` before a swap can finish reading the run it chose. A run without `meta` is pruned by the same rule.
 #
-# Test hooks (environment): ATR_WEBUI_ADMIN and ATR_WEBUI_CLI replace the ATR commands, ATR_WEBUI_ROOT the snapshot
-# root, ATR_WEBUI_NOW (seconds since the epoch) the clock the prune reads.
+# Test hooks (environment): ATR_WEB_ADMIN and ATR_WEB_CLI replace the ATR commands, ATR_WEB_ROOT the snapshot
+# root, ATR_WEB_NOW (seconds since the epoch) the clock the prune reads.
 set -euo pipefail
 umask 027
 
-readonly ADMIN="${ATR_WEBUI_ADMIN:-/usr/local/libexec/ai-tools/ai-tools-admin}"
-readonly CLI="${ATR_WEBUI_CLI:-/usr/local/bin/ai-tools}"
-readonly ROOT="${ATR_WEBUI_ROOT:-/var/lib/atr-webui/snapshots}"
+readonly ADMIN="${ATR_WEB_ADMIN:-/usr/local/libexec/ai-tools/ai-tools-admin}"
+readonly CLI="${ATR_WEB_CLI:-/usr/local/bin/ai-tools}"
+readonly ROOT="${ATR_WEB_ROOT:-/var/lib/atr-web/snapshots}"
 readonly COLLECTOR_VERSION=1
 readonly KEEP_RUNS=3
 readonly KEEP_SECONDS=3600
@@ -34,7 +34,7 @@ readonly DIR_MODE=2750 FILE_MODE=0640
 
 # ensure_dir_mode <dir>: gives the directory DIR_MODE where it has another mode, and leaves one that has it alone.
 # A directory made under the setgid snapshot root with the umask above has it already. The check is what lets
-# the script run in atr-webui-snapshot.service: RestrictSUIDSGID=yes refuses a chmod that carries the set-group-ID
+# the script run in atr-web-collector.service: RestrictSUIDSGID=yes refuses a chmod that carries the set-group-ID
 # bit, also one that only keeps the bit a directory has, so an unconditional chmod ends every run with EPERM.
 ensure_dir_mode() {
     [[ "$(stat -c '%a' -- "$1")" == "${DIR_MODE}" ]] || chmod "${DIR_MODE}" -- "$1"
@@ -113,7 +113,7 @@ main() {
     ln -sfn "runs/${id}" "${ROOT}/.current.tmp"
     mv -T -- "${ROOT}/.current.tmp" "${ROOT}/current"
 
-    prune "${ATR_WEBUI_NOW:-$(date -u +%s)}" "${id}"
+    prune "${ATR_WEB_NOW:-$(date -u +%s)}" "${id}"
 }
 
 main "$@"

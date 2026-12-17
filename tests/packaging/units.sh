@@ -3,13 +3,17 @@
 # Checks packaging/'s systemd files with systemd's own tools, inside a scratch root that holds the host's unit
 # directory and executable stubs at each ExecStart path: `systemd-analyze verify` over the units, beside a broken unit
 # it has to reject; `systemd-sysusers --dry-run` over sysusers.d; `systemd-tmpfiles --create` over tmpfiles.d, whose
-# modes it then reads back, with their owner when run as root. Changes nothing outside the scratch root.
+# modes it then reads back, with their owner when run as root. It also reads which unit holds the group of the
+# captures, atr-web-snapshots, and that no account is made a member of it. Changes nothing outside the scratch root.
 #
 #   tests/packaging/units.sh
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly PACKAGING="${here}/../../packaging"
-readonly UNITS=(atr-webui-snapshot.service atr-webui-snapshot.timer atr-webui.socket atr-webui.service)
+readonly UNITS=(atr-web-collector.service atr-web-collector.timer atr-web-eye.socket atr-web-eye.service)
+# The units that read the captures, and the group through which they do.
+readonly READERS=(atr-web-eye.service)
+readonly SNAPSHOT_GROUP=atr-web-snapshots
 root="$(mktemp -d)"
 readonly root
 trap 'rm -rf -- "${root}"' EXIT
@@ -42,7 +46,7 @@ for unit in "${UNITS[@]}"; do
     cp "${PACKAGING}/${unit}" "${root}/etc/systemd/system/"
 done
 # Stubs where the units' ExecStart lines point, since verify requires an executable there.
-for path in /usr/local/libexec/atr-webui/atr-webui-snapshot.sh /usr/bin/dotnet; do
+for path in /usr/local/libexec/atr-web/atr-web-collector.sh /usr/bin/dotnet; do
     install -D -m 755 /bin/true "${root}${path}"
 done
 
@@ -58,11 +62,15 @@ verify_clean() {
 
 # The output is read whole before grep: `grep -q` in a pipe exits at the first match, and the SIGPIPE it leaves
 # systemd-sysusers fails the pipeline under pipefail.
-sysusers_creates_account() {
+# sysusers_creates <line>: the dry run prints the line.
+sysusers_creates() {
     local output
     output="$(systemd-sysusers --dry-run --root="${root}" 2>&1)" || return 1
-    grep -q "Creating user 'atr-webui'" <<< "${output}"
+    grep -q -- "$1" <<< "${output}"
 }
+
+# settings <file>: the file without its comments and empty lines.
+settings() { grep -v -e '^#' -e '^$' -- "$1"; }
 
 printf '[Service]\nType=oneshot\nExecStart=/usr/local/bin/absent\nProtectSystem=sometimes\n' \
     > "${root}/etc/systemd/system/broken.service"
@@ -88,31 +96,60 @@ if exposure_within unsandboxed.service "${WEB_CEILING}"; then
 else
     printf 'ok    control: an unsandboxed unit rates above the ceiling\n'
 fi
-check "atr-webui.service exposure is at most ${WEB_CEILING}" exposure_within atr-webui.service "${WEB_CEILING}"
-check "atr-webui-snapshot.service exposure is at most ${SNAPSHOT_CEILING}" \
-    exposure_within atr-webui-snapshot.service "${SNAPSHOT_CEILING}"
+check "atr-web-eye.service exposure is at most ${WEB_CEILING}" exposure_within atr-web-eye.service "${WEB_CEILING}"
+check "atr-web-collector.service exposure is at most ${SNAPSHOT_CEILING}" \
+    exposure_within atr-web-collector.service "${SNAPSHOT_CEILING}"
 
-cp "${PACKAGING}/sysusers.d/atr-webui.conf" "${root}/etc/sysusers.d/"
-check "systemd-sysusers creates the atr-webui account" sysusers_creates_account
+cp "${PACKAGING}/sysusers.d/atr-web.conf" "${root}/etc/sysusers.d/"
+check "systemd-sysusers creates the atr-web-eye account" sysusers_creates "Creating user 'atr-web-eye'"
+check "systemd-sysusers creates the group atr-web-snapshots" sysusers_creates "Creating group '${SNAPSHOT_GROUP}'"
+# The dry run does not print a membership, so the file is read: the account, the group, and no other line. An m line
+# would give the account the group in every process, where the unit alone is meant to hold it.
+check "sysusers.d holds the account's line and the group's line, and no m line" test "$(settings \
+    "${PACKAGING}/sysusers.d/atr-web.conf" | tr -s ' ' | cut -d' ' -f1,2 | tr '\n' ';')" = \
+    "u atr-web-eye;g ${SNAPSHOT_GROUP};"
 
-readonly TMPFILES="${root}/etc/tmpfiles.d/atr-webui.conf"
+# The group's one grant is to read the captures, so one setting in one unit names it: SupplementaryGroups= of each
+# unit that reads them. No other setting of a unit or a socket does (Group=, SocketGroup=, a path's group), and the
+# reading unit keeps the account's own group as its primary one.
+for unit in "${READERS[@]}"; do
+    check "${unit} holds ${SNAPSHOT_GROUP} through SupplementaryGroups=" \
+        grep -qx "SupplementaryGroups=${SNAPSHOT_GROUP}" "${PACKAGING}/${unit}"
+    check "${unit} names the group in that setting alone" \
+        test "$(settings "${PACKAGING}/${unit}" | grep -c -- "${SNAPSHOT_GROUP}")" = 1
+    check "${unit} runs under the account's own group" grep -qx "Group=${unit%.service}" "${PACKAGING}/${unit}"
+done
+for unit in "${UNITS[@]}"; do
+    [[ " ${READERS[*]} " != *" ${unit} "* ]] || continue
+    check "${unit} names the group in no setting" \
+        test "$(settings "${PACKAGING}/${unit}" | grep -c -- "${SNAPSHOT_GROUP}")" = 0
+done
+# systemd 252 (EL9) ignores PrivateUsers=identity and runs the unit without a user namespace, so a unit both run
+# does not carry the value.
+check "no unit sets PrivateUsers=identity" \
+    test -z "$(for unit in "${UNITS[@]}"; do settings "${PACKAGING}/${unit}"; done | grep -i '^PrivateUsers=identity' || true)"
+
+check "tmpfiles.d gives both directories to root and ${SNAPSHOT_GROUP}" test "$(settings \
+    "${PACKAGING}/tmpfiles.d/atr-web.conf" | tr -s ' ' | tr '\n' ';')" = \
+    "d /var/lib/atr-web 0750 root ${SNAPSHOT_GROUP} -;d /var/lib/atr-web/snapshots 2750 root ${SNAPSHOT_GROUP} -;"
+readonly TMPFILES="${root}/etc/tmpfiles.d/atr-web.conf"
 if ((EUID == 0)); then
-    cp "${PACKAGING}/tmpfiles.d/atr-webui.conf" "${TMPFILES}"
+    cp "${PACKAGING}/tmpfiles.d/atr-web.conf" "${TMPFILES}"
     # tmpfiles resolves the group in the scratch root's own group file.
-    printf 'root:x:0:\natr-webui:x:990:\n' > "${root}/etc/group"
+    printf 'root:x:0:\n%s:x:990:\n' "${SNAPSHOT_GROUP}" > "${root}/etc/group"
     systemd-tmpfiles --root="${root}" --create "${TMPFILES}"
-    check "/var/lib/atr-webui is 0750 root:atr-webui" \
-        test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-webui")" = "750 0:990"
-    check "/var/lib/atr-webui/snapshots is 2750 root:atr-webui" \
-        test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-webui/snapshots")" = "2750 0:990"
+    check "/var/lib/atr-web is 0750 root:${SNAPSHOT_GROUP}" \
+        test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-web")" = "750 0:990"
+    check "/var/lib/atr-web/snapshots is 2750 root:${SNAPSHOT_GROUP}" \
+        test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-web/snapshots")" = "2750 0:990"
 else
-    # Only root can give a directory to root:atr-webui. Without it the copy's owner and group become "-", the invoking
-    # user's, and the modes are checked alone.
-    awk '$1 == "d" { $4 = "-"; $5 = "-" } { print }' "${PACKAGING}/tmpfiles.d/atr-webui.conf" > "${TMPFILES}"
+    # Only root can give a directory to root:atr-web-snapshots. Without it the copy's owner and group become "-", the
+    # invoking user's, and the modes are checked alone.
+    awk '$1 == "d" { $4 = "-"; $5 = "-" } { print }' "${PACKAGING}/tmpfiles.d/atr-web.conf" > "${TMPFILES}"
     systemd-tmpfiles --root="${root}" --create "${TMPFILES}"
-    check "/var/lib/atr-webui is 0750" test "$(stat -c '%a' "${root}/var/lib/atr-webui")" = "750"
-    check "/var/lib/atr-webui/snapshots is 2750" test "$(stat -c '%a' "${root}/var/lib/atr-webui/snapshots")" = "2750"
-    printf 'skip  owner check (root:atr-webui) of the scratch directories: expected without root; sudo ./verify.sh packaging runs it\n'
+    check "/var/lib/atr-web is 0750" test "$(stat -c '%a' "${root}/var/lib/atr-web")" = "750"
+    check "/var/lib/atr-web/snapshots is 2750" test "$(stat -c '%a' "${root}/var/lib/atr-web/snapshots")" = "2750"
+    printf 'skip  owner check (root:atr-web-snapshots) of the scratch directories: expected without root; sudo ./verify.sh packaging runs it\n'
 fi
 
 if ((failures > 0)); then

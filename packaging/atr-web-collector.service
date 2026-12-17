@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
-# Saves one run of ATR's reports into /var/lib/atr-webui/snapshots for the unprivileged atr-webui service.
+# Saves one run of ATR's reports into /var/lib/atr-web/snapshots for the units that read them through the group
+# atr-web-snapshots (atr-web-eye.service). The unit itself does not name the group: the collector is root, and its
+# files take the group from the setgid snapshot directory.
 # Runs as root, as ATR's report commands require, without a controlling tty. ProtectSystem=full keeps /var
 # writable: `rpm -Vv` may take the RPM database lock, and `ai-tools-admin assets list` appends to
 # /var/log/ai-tools/assets.log. ProtectHome is not set: the layout check reads each operator's ~/.config/ai-tools.
@@ -7,7 +9,7 @@
 # report command would stop every later run. TimeoutStartSec stops the run instead: it fails without `meta`, and
 # `current` stays on the previous run.
 #
-# The sandbox is narrower than atr-webui.service's because the report commands are ATR's: they switch users with sudo
+# The sandbox is narrower than atr-web-eye.service's because the report commands are ATR's: they switch users with sudo
 # and runuser, transition into rpm's and semodule's SELinux domains, and the entrypoint check fetches a release
 # manifest with curl. NoNewPrivileges, a capability bounding set, a system-call filter or an address restriction would
 # turn one of those into a report that fails, so the unit sets only protections those commands do not use.
@@ -23,7 +25,7 @@ After=local-fs.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/libexec/atr-webui/atr-webui-snapshot.sh
+ExecStart=/usr/local/libexec/atr-web/atr-web-collector.sh
 TimeoutStartSec=10min
 UMask=0027
 ProtectSystem=full
