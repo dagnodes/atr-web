@@ -1,7 +1,6 @@
-using System.Buffers.Text;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ATR.Web.Platform.Paging;
 using ATR.Web.ServiceModel.Types;
 
 namespace ATR.Web.ServiceInterface.Records;
@@ -11,17 +10,13 @@ namespace ATR.Web.ServiceInterface.Records;
 public sealed record RecordCursor(string Report, string SnapshotId, int Position, AtrSeverity? Severity);
 
 /// <summary>
-/// Writes and checks the opaque <c>cursor</c> of <c>/api/reports/{report}/records</c>:
-/// <c>base64url(json) "." base64url(HMAC-SHA256(json))</c>. The key is 32 random bytes drawn when the process
-/// starts and held in memory alone, so there is no secret to provision, and a restart turns every outstanding cursor
-/// into a rejected one. The JSON is parsed only after the signature matches, and each field is checked again after
-/// that, so a cursor is accepted only in a form this process wrote.
+/// Writes and reads the payload of the <c>cursor</c> of <c>/api/reports/{report}/records</c>: the JSON of a
+/// <see cref="RecordCursor"/>, which a <see cref="CursorCodec"/> of this signer's own signs and checks. The JSON is
+/// parsed only after the signature matches, and each field is checked again after that, so a cursor is accepted
+/// only in a form this process wrote.
 /// </summary>
 public sealed class CursorSigner
 {
-    /// <summary>The longest cursor accepted; checked before any decoding.</summary>
-    public const int MaxLength = 256;
-
     private const int Version = 1;
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
@@ -30,15 +25,15 @@ public sealed class CursorSigner
         NumberHandling = JsonNumberHandling.Strict,
     };
 
-    private readonly byte[] _key;
+    private readonly CursorCodec _codec;
 
     public CursorSigner()
-        : this(RandomNumberGenerator.GetBytes(32))
+        : this(new CursorCodec())
     {
     }
 
-    /// <summary>A signer with a fixed key, for tests that sign a payload of their own.</summary>
-    internal CursorSigner(byte[] key) => _key = key;
+    /// <summary>A signer over a codec with a fixed key, for tests that sign a payload of their own.</summary>
+    internal CursorSigner(CursorCodec codec) => _codec = codec;
 
     public string Encode(RecordCursor cursor)
     {
@@ -51,7 +46,7 @@ public sealed class CursorSigner
             P = cursor.Position,
             F = cursor.Severity is { } severity ? SeverityToken(severity) : null,
         }, SerializerOptions);
-        return Base64Url.EncodeToString(payload) + "." + Base64Url.EncodeToString(HMACSHA256.HashData(_key, payload));
+        return _codec.Encode(payload);
     }
 
     /// <summary>Returns the cursor <paramref name="text"/> encodes, or null for one that is too long, malformed,
@@ -59,8 +54,7 @@ public sealed class CursorSigner
     public RecordCursor? TryDecode(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var dot = text.IndexOf('.', StringComparison.Ordinal);
-        if (text.Length > MaxLength || dot < 1 || dot == text.Length - 1)
+        if (_codec.TryDecode(text) is not { } bytes)
         {
             return null;
         }
@@ -68,16 +62,9 @@ public sealed class CursorSigner
         CursorPayload? payload;
         try
         {
-            var bytes = Base64Url.DecodeFromChars(text.AsSpan(0, dot));
-            var signature = Base64Url.DecodeFromChars(text.AsSpan(dot + 1));
-            if (!CryptographicOperations.FixedTimeEquals(signature, HMACSHA256.HashData(_key, bytes)))
-            {
-                return null;
-            }
-
             payload = JsonSerializer.Deserialize<CursorPayload>(bytes, SerializerOptions);
         }
-        catch (Exception exception) when (exception is FormatException or JsonException)
+        catch (JsonException)
         {
             return null;
         }
@@ -123,7 +110,7 @@ public sealed class CursorSigner
         _ => null,
     };
 
-    /// <summary>Short member names keep a cursor well under <see cref="MaxLength"/>.</summary>
+    /// <summary>Short member names keep a cursor well under <see cref="CursorCodec.MaxLength"/>.</summary>
     private sealed class CursorPayload
     {
         [JsonPropertyName("v")]

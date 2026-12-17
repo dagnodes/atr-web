@@ -492,21 +492,37 @@
       "atr.web.eye": {
         "type": "Project",
         "dependencies": {
+          "ATR.Web.Platform": "[1.0.0, )",
           "ATR.Web.ServiceInterface": "[1.0.0, )",
           "ATR.Web.ServiceModel": "[1.0.0, )",
+          "Serilog.AspNetCore": "[10.0.0, )"
+        }
+      },
+      "atr.web.platform": {
+        "type": "Project",
+        "dependencies": {
+          "ATR.Web.PlatformModel": "[1.0.0, )",
           "Microsoft.AspNetCore.OpenApi": "[10.0.16, )",
           "Serilog.AspNetCore": "[10.0.0, )"
         }
       },
+      "atr.web.platformmodel": {
+        "type": "Project"
+      },
       "atr.web.serviceinterface": {
         "type": "Project",
         "dependencies": {
+          "ATR.Web.Platform": "[1.0.0, )",
+          "ATR.Web.PlatformModel": "[1.0.0, )",
           "ATR.Web.ServiceModel": "[1.0.0, )",
           "Microsoft.AspNetCore.OpenApi": "[10.0.16, )"
         }
       },
       "atr.web.servicemodel": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "ATR.Web.PlatformModel": "[1.0.0, )"
+        }
       },
       "Microsoft.AspNetCore.OpenApi": {
         "type": "CentralTransitive",

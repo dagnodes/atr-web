@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text.Json;
-using ATR.Web.ServiceInterface.Access;
+using ATR.Web.Platform.Access;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;

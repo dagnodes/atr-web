@@ -1,5 +1,7 @@
-using ATR.Web.ServiceInterface.Endpoints;
-using ATR.Web.ServiceInterface.Errors;
+using ATR.Web.Platform.Endpoints;
+using ATR.Web.Platform.Errors;
+using ATR.Web.PlatformModel.Types;
+using ATR.Web.ServiceInterface.Records;
 using ATR.Web.ServiceModel.Types;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;

@@ -1,4 +1,3 @@
-using ATR.Web.ServiceInterface.Errors;
 using ATR.Web.ServiceInterface.Records;
 using ATR.Web.ServiceModel.Types;
 using Microsoft.Extensions.Logging.Abstractions;

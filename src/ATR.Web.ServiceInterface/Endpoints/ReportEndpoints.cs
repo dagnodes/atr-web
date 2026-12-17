@@ -1,5 +1,6 @@
-using System.Text.Json.Nodes;
-using ATR.Web.ServiceInterface.Errors;
+using ATR.Web.Platform.Endpoints;
+using ATR.Web.Platform.Errors;
+using ATR.Web.Platform.Paging;
 using ATR.Web.ServiceInterface.Records;
 using ATR.Web.ServiceModel;
 using ATR.Web.ServiceModel.Types;
@@ -138,16 +139,9 @@ public static class ReportEndpoints
         {
             parameter.Schema = parameter.Name switch
             {
-                "limit" => new OpenApiSchema
-                {
-                    Type = JsonSchemaType.Integer,
-                    Format = "int32",
-                    Minimum = "1",
-                    Maximum = QueryValidation.MaxLimit.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    Default = JsonValue.Create(QueryValidation.DefaultLimit),
-                },
+                "limit" => PageParameters.LimitSchema(),
                 "severity" => new OpenApiSchemaReference(nameof(AtrSeverity), context.Document),
-                "cursor" => new OpenApiSchema { Type = JsonSchemaType.String, MaxLength = CursorSigner.MaxLength },
+                "cursor" => PageParameters.CursorSchema(),
                 "snapshot" => new OpenApiSchema { Type = JsonSchemaType.String, Pattern = "^[0-9]{8}T[0-9]{6}Z$" },
                 _ => parameter.Schema,
             };

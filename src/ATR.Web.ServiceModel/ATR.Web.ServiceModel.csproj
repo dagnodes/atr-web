@@ -1,3 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Request, payload and envelope types only. References nothing, so the REST contract cannot depend on server code. -->
+  <!-- Request, payload and envelope types only. References ATR.Web.PlatformModel, for the envelope's types, and no
+       other project, so the REST contract cannot depend on server code. -->
+  <ItemGroup>
+    <ProjectReference Include="..\ATR.Web.PlatformModel\ATR.Web.PlatformModel.csproj" />
+  </ItemGroup>
 </Project>

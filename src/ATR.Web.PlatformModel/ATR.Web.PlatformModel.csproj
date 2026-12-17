@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The envelope types and the session requests and payloads. References nothing, so the REST contract cannot
+       depend on server code, and holds no type of an ATR report. -->
+</Project>

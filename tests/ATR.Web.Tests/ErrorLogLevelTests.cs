@@ -1,4 +1,4 @@
-using ATR.Web.ServiceInterface.Errors;
+using ATR.Web.Platform.Errors;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;

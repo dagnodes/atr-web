@@ -1,7 +1,7 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
-using ATR.Web.ServiceInterface.Access;
+using ATR.Web.Platform.Access;
 
 namespace ATR.Web.Tests;
 

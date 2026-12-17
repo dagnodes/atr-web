@@ -1,6 +1,6 @@
 using System.Net;
 using ATR.Web.Eye;
-using ATR.Web.Eye.Configure;
+using ATR.Web.Platform.Configure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;

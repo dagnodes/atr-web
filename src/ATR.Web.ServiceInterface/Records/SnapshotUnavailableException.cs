@@ -1,0 +1,30 @@
+using ATR.Web.Platform.Errors;
+
+namespace ATR.Web.ServiceInterface.Records;
+
+/// <summary>
+/// The snapshot directory could not be read after the reader resolved <c>current</c> a second time, or <c>current</c>
+/// is not a link to a run. The message is written to the client; the inner exception, which names a path, goes to the
+/// log alone.
+/// </summary>
+public sealed class SnapshotUnavailableException : Exception, IHasStatusCode, IHasErrorCode
+{
+    public SnapshotUnavailableException()
+        : this(null)
+    {
+    }
+
+    public SnapshotUnavailableException(Exception? innerException)
+        : base("The report snapshot could not be read.", innerException)
+    {
+    }
+
+    public SnapshotUnavailableException(string message, Exception? innerException)
+        : base(message, innerException)
+    {
+    }
+
+    public int StatusCode => 503;
+
+    public string ErrorCode => "SnapshotUnavailable";
+}

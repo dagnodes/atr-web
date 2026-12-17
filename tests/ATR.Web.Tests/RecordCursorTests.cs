@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
+using ATR.Web.Platform.Paging;
 using ATR.Web.ServiceInterface.Records;
 using ATR.Web.ServiceModel.Types;
 
@@ -28,7 +29,7 @@ public sealed class RecordCursorTests
         {
             Assert.That(signer.TryDecode(text), Is.EqualTo(Cursor));
             Assert.That(signer.TryDecode(signer.Encode(Cursor with { Severity = null })), Is.EqualTo(Cursor with { Severity = null }));
-            Assert.That(text, Has.Length.LessThanOrEqualTo(CursorSigner.MaxLength));
+            Assert.That(text, Has.Length.LessThanOrEqualTo(CursorCodec.MaxLength));
             Assert.That(text, Does.Match("^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"), "URL-safe without escaping");
         }
     }
@@ -40,7 +41,7 @@ public sealed class RecordCursorTests
     [Test]
     public void AChangedPayloadOrSignatureByteIsRejected()
     {
-        var signer = new CursorSigner(Key);
+        var signer = new CursorSigner(new CursorCodec(Key));
         var text = signer.Encode(Cursor);
         var dot = text.IndexOf('.', StringComparison.Ordinal);
         string Flip(int index) => text[..index] + (text[index] == 'A' ? 'B' : 'A') + text[(index + 1)..];
@@ -59,16 +60,16 @@ public sealed class RecordCursorTests
     [TestCase(".abc")]
     [TestCase("a+b.c/d")]
     [TestCase("abc=.def")]
-    public void AStringOutsideTheFormIsRejected(string text) => Assert.That(new CursorSigner(Key).TryDecode(text), Is.Null);
+    public void AStringOutsideTheFormIsRejected(string text) => Assert.That(new CursorSigner(new CursorCodec(Key)).TryDecode(text), Is.Null);
 
     [Test]
     public void AnOversizedCursorIsRejectedBeforeDecoding()
     {
-        var signer = new CursorSigner(Key);
+        var signer = new CursorSigner(new CursorCodec(Key));
         var padded = Sign("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":0" + new string(' ', 200) + "}");
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(padded, Has.Length.GreaterThan(CursorSigner.MaxLength));
+            Assert.That(padded, Has.Length.GreaterThan(CursorCodec.MaxLength));
             Assert.That(signer.TryDecode(padded), Is.Null);
         }
     }
@@ -85,5 +86,5 @@ public sealed class RecordCursorTests
     [TestCase("[1]", false)]
     [TestCase("not json", false)]
     public void ASignedPayloadIsCheckedFieldByField(string json, bool accepted) =>
-        Assert.That(new CursorSigner(Key).TryDecode(Sign(json)) is not null, Is.EqualTo(accepted));
+        Assert.That(new CursorSigner(new CursorCodec(Key)).TryDecode(Sign(json)) is not null, Is.EqualTo(accepted));
 }
