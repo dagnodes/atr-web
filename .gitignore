@@ -7,7 +7,7 @@ TestResults/
 node_modules/
 .angular/
 # Angular build output; the client's public/ is the source for everything under it.
-ATR.WebUI/wwwroot/
+src/ATR.Web.Eye/wwwroot/
 # dotnet publish output, as the README builds it.
 publish/
 # Scratch directories of ./verify.sh packaging, which cannot use a noexec /tmp.

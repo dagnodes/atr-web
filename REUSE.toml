@@ -1,7 +1,7 @@
 # REUSE (https://reuse.software) licensing and copyright fallbacks. A file's own SPDX header takes priority.
 version = 1
-SPDX-PackageName = "atr-webui"
-SPDX-PackageDownloadLocation = "https://github.com/dagnodes/atr-webui"
+SPDX-PackageName = "atr-web"
+SPDX-PackageDownloadLocation = "https://github.com/dagnodes/atr-web"
 
 [[annotations]]
 path = "**"

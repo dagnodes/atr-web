@@ -4,14 +4,14 @@ A read-only web page on the local host that shows the security state Agent Tools
 
 ```bash
 ./verify.sh all
-dotnet run --project ATR.WebUI
+dotnet run --project src/ATR.Web.Eye
 ```
 
 The first command builds and tests the backend and the client; the second serves both on
-`https://atr-dev.localhost:38610`, the development name and port `ATR.WebUI/Properties/launchSettings.json` sets,
+`https://atr-dev.localhost:38610`, the development name and port `src/ATR.Web.Eye/Properties/launchSettings.json` sets,
 once `CREDENTIALS_DIRECTORY` names a directory with an API key file, a session key and a development certificate
 ([docs/development.md](docs/development.md) creates all three). For client development, run
-`npm start --prefix ATR.WebUI.Client` beside it.
+`npm start --prefix src/ATR.Web.Client` beside it.
 
 The backend reads report snapshots that a root timer saves from ATR, so it runs as an unprivileged account, listens on
 loopback with HTTPS alone, and does not run ATR itself. It answers a request for a report only with an API key or
@@ -26,12 +26,15 @@ Build on a machine with the SDK, then install as root on the host, which needs t
 (`dnf install aspnetcore-runtime-10.0`):
 
 ```bash
-npm ci --prefix ATR.WebUI.Client && npm run --prefix ATR.WebUI.Client build
+npm ci --prefix src/ATR.Web.Client && npm run --prefix src/ATR.Web.Client build
 ```
 
 ```bash
-dotnet publish ATR.WebUI -c Release -o publish
+rm -rf publish && dotnet publish src/ATR.Web.Eye -c Release -o publish
 ```
+
+`dotnet publish` adds to a directory and removes nothing from it, and `install.sh` installs all of `publish/`, so
+a directory that a build under another name filled (`ATR.WebUI.dll`) would carry its files onto the host.
 
 ```bash
 sudo bash packaging/install.sh --tls-org DagNodes --tls-unit PROD

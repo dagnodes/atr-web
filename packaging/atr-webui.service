@@ -15,7 +15,7 @@
 # ProcSubset=pid is not set: the runtime reads /proc/meminfo for the GC's memory figures.
 [Unit]
 Description=ATR Web: read-only web view of ATR's reports
-Documentation=https://github.com/dagnodes/atr-webui
+Documentation=https://github.com/dagnodes/atr-web
 Requires=atr-webui.socket
 After=atr-webui.socket
 
@@ -24,7 +24,7 @@ Type=exec
 User=atr-webui
 Group=atr-webui
 WorkingDirectory=/usr/local/lib/atr-webui
-ExecStart=/usr/bin/dotnet /usr/local/lib/atr-webui/ATR.WebUI.dll
+ExecStart=/usr/bin/dotnet /usr/local/lib/atr-webui/ATR.Web.Eye.dll
 # DOTNET_EnableDiagnostics=0 removes the runtime's diagnostic IPC socket in /tmp, so no process attaches a debugger,
 # a profiler or a dump writer to the one that holds the cursor key. DOTNET_gcServer=0 selects the workstation GC,
 # whose thread count does not grow with the host's cores, for MemoryMax and TasksMax.

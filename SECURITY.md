@@ -13,7 +13,7 @@ latest tagged release is the supported version.
 
 Report a suspected vulnerability privately:
 
-- through [GitHub private vulnerability reporting](https://github.com/dagnodes/atr-webui/security/advisories/new), or
+- through [GitHub private vulnerability reporting](https://github.com/dagnodes/atr-web/security/advisories/new), or
 - by email to **[tools@dagnodes.org](mailto:tools@dagnodes.org)** with the subject prefix `[SECURITY]`.
 
 Do not put the details of a vulnerability into a public issue or pull request.
