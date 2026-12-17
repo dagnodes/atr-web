@@ -4,5 +4,4 @@
 import { AtrReportSummary } from '../models/atr-report-summary';
 export interface ListAtrReportsResponse {
   items: Array<AtrReportSummary>;
-  snapshotId?: (string | null);
 }

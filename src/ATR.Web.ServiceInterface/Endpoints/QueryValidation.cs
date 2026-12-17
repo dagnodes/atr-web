@@ -5,8 +5,8 @@ using ATR.Web.ServiceModel.Types;
 
 namespace ATR.Web.ServiceInterface.Endpoints;
 
-/// <summary>A validated <c>/records</c> query: the page size, the severity filter, the run a page is read from (null:
-/// the run <c>current</c> links to) and the position the page starts at.</summary>
+/// <summary>A validated <c>/records</c> query: the page size, the severity filter, the id of the report's capture
+/// a page is read from (null: the capture <c>current</c> links to) and the position the page starts at.</summary>
 internal sealed record RecordQuery(int Limit, AtrSeverity? Severity, string? SnapshotId, int Position);
 
 /// <summary>
@@ -34,7 +34,7 @@ internal static class QueryValidation
             }
         }
 
-        if (snapshot is not null && !SnapshotReader.IsRunId(snapshot))
+        if (snapshot is not null && !SnapshotIds.IsValid(snapshot))
         {
             errors.Add(Error("InvalidSnapshot", "snapshot", "snapshot is a snapshotId this service returned."));
         }

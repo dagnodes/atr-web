@@ -3,9 +3,9 @@ using ATR.Web.Platform.Errors;
 namespace ATR.Web.ServiceInterface.Records;
 
 /// <summary>
-/// The snapshot directory could not be read after the reader resolved <c>current</c> a second time, or <c>current</c>
-/// is not a link to a run. The message is written to the client; the inner exception, which names a path, goes to the
-/// log alone.
+/// A report's capture could not be read after the reader resolved its <c>current</c> a second time, the snapshot root
+/// is missing, or an entry of the tree is not in the form the collector writes. The message is written to the client;
+/// the inner exception, which names a path, goes to the log alone.
 /// </summary>
 public sealed class SnapshotUnavailableException : Exception, IHasStatusCode, IHasErrorCode
 {

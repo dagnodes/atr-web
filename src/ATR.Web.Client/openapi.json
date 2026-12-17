@@ -773,12 +773,24 @@
           "kind": {
             "$ref": "#/components/schemas/AtrReportKind"
           },
+          "snapshotId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "collectedAt": {
             "type": [
               "null",
               "string"
             ],
             "format": "date-time"
+          },
+          "atrVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "exitCode": {
             "type": [
@@ -804,12 +816,6 @@
             ]
           },
           "errorCode": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "snapshotId": {
             "type": [
               "null",
               "string"
@@ -855,12 +861,24 @@
           "kind": {
             "$ref": "#/components/schemas/AtrReportKind"
           },
+          "snapshotId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "collectedAt": {
             "type": [
               "null",
               "string"
             ],
             "format": "date-time"
+          },
+          "atrVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "exitCode": {
             "type": [
@@ -1015,25 +1033,6 @@
         ],
         "type": "object",
         "properties": {
-          "snapshotId": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "collectedAt": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "date-time"
-          },
-          "atrVersion": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
           "reports": {
             "type": "array",
             "items": {
@@ -1109,12 +1108,6 @@
         ],
         "type": "object",
         "properties": {
-          "snapshotId": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
           "items": {
             "type": "array",
             "items": {
@@ -1157,12 +1150,6 @@
         ],
         "type": "object",
         "properties": {
-          "snapshotId": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
           "report": {
             "$ref": "#/components/schemas/AtrReportSummary"
           },

@@ -1,3 +1,5 @@
+using System.Runtime.Versioning;
+using ATR.Web.Platform.Paging;
 using ATR.Web.ServiceInterface.Records;
 using ATR.Web.ServiceModel.Types;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -5,86 +7,126 @@ using Microsoft.Extensions.Options;
 
 namespace ATR.Web.Tests;
 
-/// <summary>The reader over the run directories tests/fixtures/snapshots/generate.sh writes.</summary>
+/// <summary>The reader over the captures tests/fixtures/snapshots/generate.sh writes, and over temporary roots that the
+/// tests publish and prune as the collector does.</summary>
 [TestFixture]
 public sealed class SnapshotReaderTests
 {
-    private const string RunId = "20261105T120000Z";
-    private static readonly DateTimeOffset StartedAt = new(2026, 11, 5, 12, 0, 0, TimeSpan.Zero);
+    private const string Version = "ai-tools-admin 1.42.0";
+    private const string LayoutId = "20261105T120000Z";
+    private const string LaterId = "20261105T121500Z";
 
-    private static SnapshotReader Reader(string root, Action<int>? afterResolve = null) =>
+    // The ids and starts generate.sh gives one run's captures.
+    private static readonly (string Report, string Id, DateTimeOffset Start)[] RunCaptures =
+    [
+        ("layout", LayoutId, At(12, 0, 0)),
+        ("post-upgrade", "20261105T120010Z", At(12, 0, 10)),
+        ("assets", "20261105T120011Z", At(12, 0, 11)),
+        ("status", "20261105T120012Z", At(12, 0, 12)),
+        ("audit", "20261105T120016Z", At(12, 0, 16)),
+    ];
+
+    private static DateTimeOffset At(int hour, int minute, int second) => new(2026, 11, 5, hour, minute, second, TimeSpan.Zero);
+
+    private static SnapshotReader Reader(string root, Action<string, int>? afterResolve = null,
+        Action<string>? beforeFile = null) =>
         new(Options.Create(new SnapshotsOptions { Root = root }), NullLogger<SnapshotReader>.Instance)
         {
             AfterResolve = afterResolve,
+            BeforeFile = beforeFile,
         };
 
-    private static Task<Snapshot> ReadFixtureAsync(string name) => Reader(RepositoryPaths.Fixture(name)).ReadAsync(default);
+    private static ReportDefinition Definition(string name) => ReportNames.All.Single(r => r.Name == name);
 
-    private static ReportReading Report(Snapshot snapshot, string name) => snapshot.Reports.Single(r => r.Report.Name == name);
+    private static Task<IReadOnlyList<ReportReading>> ReadFixtureAsync(string name) =>
+        Reader(RepositoryPaths.Fixture(name)).ReadAllAsync(default);
 
-    private static (AtrVerdict, string?, int?) Outcome(Snapshot snapshot, string name)
+    private static ReportReading Report(IReadOnlyList<ReportReading> readings, string name) =>
+        readings.Single(r => r.Report.Name == name);
+
+    private static (AtrVerdict, string?, int?) Outcome(IReadOnlyList<ReportReading> readings, string name)
     {
-        var reading = Report(snapshot, name);
+        var reading = Report(readings, name);
         return (reading.Outcome.Verdict, reading.Outcome.ErrorCode, reading.ExitCode);
     }
 
+    private static (string?, DateTimeOffset?, string?) Capture(ReportReading reading) =>
+        (reading.SnapshotId, reading.CollectedAt, reading.AtrVersion);
+
     [Test]
-    public async Task ACleanRunReadsEveryReportWithTheRunMetadata()
+    public async Task EachReportIsReadFromItsOwnCapture()
     {
-        var snapshot = await ReadFixtureAsync("clean").ConfigureAwait(false);
-        var layout = Report(snapshot, "layout");
-        var status = Report(snapshot, "status");
+        var readings = await ReadFixtureAsync("clean").ConfigureAwait(false);
+        var layout = Report(readings, "layout");
+        var status = Report(readings, "status");
         using (Assert.EnterMultipleScope())
         {
-            Assert.That((snapshot.SnapshotId, snapshot.CollectedAt, snapshot.AtrVersion),
-                Is.EqualTo((RunId, (DateTimeOffset?)StartedAt, "ai-tools-admin 1.42.0")));
-            Assert.That(snapshot.Reports.Select(r => r.Report), Is.EqualTo(ReportNames.All));
-            Assert.That(snapshot.Reports.Select(r => r.Outcome.Verdict), Is.All.EqualTo(AtrVerdict.Clean));
-            Assert.That(snapshot.Reports.Select(r => r.CollectedAt), Is.All.EqualTo(StartedAt));
+            Assert.That(readings.Select(r => r.Report), Is.EqualTo(ReportNames.All));
+            Assert.That(readings.Select(Capture),
+                Is.EqualTo(RunCaptures.Select(c => ((string?)c.Id, (DateTimeOffset?)c.Start, (string?)Version))));
+            Assert.That(readings.Select(r => r.Outcome.Verdict), Is.All.EqualTo(AtrVerdict.Clean));
             Assert.That(layout.Records, Has.Count.EqualTo(2));
             Assert.That(layout.Outcome.Counts!.Ok, Is.EqualTo(2));
             Assert.That(layout.Command, Is.EqualTo(
                 "/usr/local/libexec/ai-tools/ai-tools-admin system layout --check --all --format tsv"));
             Assert.That(layout.Stderr, Is.Null, "an empty standard error reads as none");
-            Assert.That(Report(snapshot, "assets").Outcome.Counts!.Ok, Is.Zero, "a 0-byte stream is the clean result");
+            Assert.That(Report(readings, "assets").Outcome.Counts!.Ok, Is.Zero, "a 0-byte stream is the clean result");
             Assert.That(status.Text, Does.StartWith("Agent Tools Restricted — host status\n"));
             Assert.That((status.Records, status.Outcome.Counts), Is.EqualTo(((IReadOnlyList<AtrRecordInfo>?)null, (AtrSeverityCounts?)null)));
         }
     }
 
     [Test]
+    public async Task CapturesOfDifferentRunsKeepTheirOwnTimeAndVersion()
+    {
+        var readings = await ReadFixtureAsync("mixed").ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Capture(Report(readings, "layout")), Is.EqualTo(((string?)LayoutId, (DateTimeOffset?)At(12, 0, 0), (string?)Version)));
+            Assert.That(Capture(Report(readings, "post-upgrade")),
+                Is.EqualTo(((string?)"20261105T103010Z", (DateTimeOffset?)At(10, 30, 10), (string?)"ai-tools-admin 1.41.0")));
+            Assert.That(Capture(Report(readings, "assets")),
+                Is.EqualTo(((string?)"20261105T120011Z", (DateTimeOffset?)At(12, 0, 11), (string?)null)), "an empty version line is none");
+            Assert.That(Report(readings, "status").Outcome, Is.EqualTo(Verdicts.NotCollected));
+            Assert.That(Capture(Report(readings, "status")), Is.EqualTo(((string?)null, (DateTimeOffset?)null, (string?)null)),
+                "a report without a capture borrows no other report's");
+            Assert.That(Capture(Report(readings, "audit")).Item2, Is.EqualTo(At(12, 15, 16)));
+        }
+    }
+
+    [Test]
     public async Task FindingsCarryTheirCountsAndRawBytes()
     {
-        var snapshot = await ReadFixtureAsync("findings").ConfigureAwait(false);
-        var layout = Report(snapshot, "layout");
+        var readings = await ReadFixtureAsync("findings").ConfigureAwait(false);
+        var layout = Report(readings, "layout");
         var advisory = layout.Records!.Single(r => r.SeverityRaw is not null);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Outcome(snapshot, "layout"), Is.EqualTo((AtrVerdict.Attention, (string?)null, (int?)4)));
+            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrVerdict.Attention, (string?)null, (int?)4)));
             Assert.That((layout.Outcome.Counts!.Attention, layout.Outcome.Counts.Ok), Is.EqualTo((3, 1)),
                 "the unknown severity counts as attention");
             Assert.That((advisory.Severity, advisory.SeverityRaw), Is.EqualTo((AtrSeverity.Attention, "advisory")));
             Assert.That(advisory.Operator!.RawBase64, Is.Not.Null);
             Assert.That(advisory.Subject.Text, Is.EqualTo("/srv/a\tb"));
             Assert.That(layout.Records![1].Subject.RawBase64, Is.Not.Null);
-            Assert.That(Report(snapshot, "post-upgrade").Records![0].Item.Select(c => c.Text),
+            Assert.That(Report(readings, "post-upgrade").Records![0].Item.Select(c => c.Text),
                 Is.EqualTo(new[] { "hooks", "PostToolUse" }));
-            Assert.That(Outcome(snapshot, "status"), Is.EqualTo((AtrVerdict.Attention, (string?)null, (int?)4)));
+            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrVerdict.Attention, (string?)null, (int?)4)));
         }
     }
 
     [Test]
-    public async Task AnUnreadableRunKeepsItsVerdictsAndStandardError()
+    public async Task AnUnreadableCaptureKeepsItsVerdictAndStandardError()
     {
-        var snapshot = await ReadFixtureAsync("unreadable").ConfigureAwait(false);
-        var postUpgrade = Report(snapshot, "post-upgrade");
-        var audit = Report(snapshot, "audit");
+        var readings = await ReadFixtureAsync("unreadable").ConfigureAwait(false);
+        var postUpgrade = Report(readings, "post-upgrade");
+        var audit = Report(readings, "audit");
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Outcome(snapshot, "layout"), Is.EqualTo((AtrVerdict.Unreadable, (string?)null, (int?)5)));
+            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrVerdict.Unreadable, (string?)null, (int?)5)));
             Assert.That(postUpgrade.Outcome.Verdict, Is.EqualTo(AtrVerdict.Unreadable), "exit 5 without a row");
             Assert.That(postUpgrade.Outcome.Counts!.Unreadable, Is.Zero);
-            Assert.That(Outcome(snapshot, "assets"), Is.EqualTo((AtrVerdict.Unreadable, (string?)null, (int?)5)));
+            Assert.That(Outcome(readings, "assets"), Is.EqualTo((AtrVerdict.Unreadable, (string?)null, (int?)5)));
             Assert.That((audit.Outcome.Verdict, audit.ExitCode, audit.Outcome.Counts),
                 Is.EqualTo((AtrVerdict.Failed, (int?)1, (AtrSeverityCounts?)null)));
             Assert.That(audit.Stderr, Is.EqualTo("ai-tools audit: the audit trail could not be read\n"));
@@ -94,184 +136,380 @@ public sealed class SnapshotReaderTests
     [Test]
     public async Task EachBrokenFileIsAMalformedReportAndTheRestAreRead()
     {
-        var snapshot = await ReadFixtureAsync("malformed").ConfigureAwait(false);
+        var readings = await ReadFixtureAsync("malformed").ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Outcome(snapshot, "layout"),
+            Assert.That(Outcome(readings, "layout"),
                 Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.StreamMalformed, (int?)0)), "a CR in the header");
-            Assert.That(Outcome(snapshot, "post-upgrade"),
+            Assert.That(Outcome(readings, "post-upgrade"),
                 Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitUnreadable, (int?)null)), "an exit file of 'four'");
-            Assert.That(Outcome(snapshot, "assets"),
+            Assert.That(Outcome(readings, "assets"),
                 Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.StreamMalformed, (int?)0)), "no standard output file");
-            Assert.That(Outcome(snapshot, "status"), Is.EqualTo((AtrVerdict.Clean, (string?)null, (int?)0)));
-            Assert.That(Outcome(snapshot, "audit"), Is.EqualTo((AtrVerdict.NotCollected, (string?)null, (int?)null)),
-                "a report without any file");
-            Assert.That(snapshot.Reports.Where(r => r.Outcome.Verdict == AtrVerdict.Malformed).Select(r => r.Outcome.Counts),
+            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrVerdict.Clean, (string?)null, (int?)0)));
+            Assert.That(Outcome(readings, "audit"), Is.EqualTo((AtrVerdict.NotCollected, (string?)null, (int?)null)),
+                "a report without a capture");
+            Assert.That(readings.Where(r => r.Outcome.Verdict == AtrVerdict.Malformed).Select(r => r.Outcome.Counts),
                 Is.All.Null);
+            Assert.That(Capture(Report(readings, "layout")), Is.EqualTo(((string?)LayoutId, (DateTimeOffset?)At(12, 0, 0), (string?)Version)),
+                "a malformed stream keeps its capture's id and time");
         }
     }
 
     [Test]
     public async Task ARowStreamThatDisagreesWithItsExitIsMalformed()
     {
-        var snapshot = await ReadFixtureAsync("exit-mismatch").ConfigureAwait(false);
+        var readings = await ReadFixtureAsync("exit-mismatch").ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Outcome(snapshot, "layout"),
+            Assert.That(Outcome(readings, "layout"),
                 Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitFoldMismatch, (int?)0)));
-            Assert.That(Outcome(snapshot, "post-upgrade"),
+            Assert.That(Outcome(readings, "post-upgrade"),
                 Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitFoldMismatch, (int?)4)));
-            Assert.That(Outcome(snapshot, "assets"), Is.EqualTo((AtrVerdict.Attention, (string?)null, (int?)4)),
+            Assert.That(Outcome(readings, "assets"), Is.EqualTo((AtrVerdict.Attention, (string?)null, (int?)4)),
                 "exit 4 without a row");
-            Assert.That(Report(snapshot, "layout").Records, Is.Null);
+            Assert.That(Report(readings, "layout").Records, Is.Null);
         }
     }
 
     [Test]
     public async Task AHeaderOnlyStreamIsAReadingWithoutRows()
     {
-        var snapshot = await ReadFixtureAsync("header-only").ConfigureAwait(false);
+        var readings = await ReadFixtureAsync("header-only").ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Outcome(snapshot, "layout"), Is.EqualTo((AtrVerdict.Clean, (string?)null, (int?)0)));
-            Assert.That(Outcome(snapshot, "post-upgrade"), Is.EqualTo((AtrVerdict.Attention, (string?)null, (int?)4)));
-            Assert.That(Report(snapshot, "layout").Records, Is.Empty);
-            Assert.That(Report(snapshot, "layout").Outcome.Counts, Is.Not.Null);
+            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrVerdict.Clean, (string?)null, (int?)0)));
+            Assert.That(Outcome(readings, "post-upgrade"), Is.EqualTo((AtrVerdict.Attention, (string?)null, (int?)4)));
+            Assert.That(Report(readings, "layout").Records, Is.Empty);
+            Assert.That(Report(readings, "layout").Outcome.Counts, Is.Not.Null);
         }
     }
 
     [Test]
-    public async Task ARunWithoutMetaMakesEveryReportMalformed()
+    public async Task ACaptureWithoutMetaIsMalformedAndKeepsItsIdAlone()
     {
-        var snapshot = await ReadFixtureAsync("meta-missing").ConfigureAwait(false);
+        var readings = await ReadFixtureAsync("meta-missing").ConfigureAwait(false);
+        var layout = Report(readings, "layout");
         using (Assert.EnterMultipleScope())
         {
-            Assert.That((snapshot.SnapshotId, snapshot.CollectedAt), Is.EqualTo((RunId, (DateTimeOffset?)null)));
-            Assert.That(snapshot.Reports.Select(r => (r.Outcome.Verdict, r.Outcome.ErrorCode)),
-                Is.All.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.MetaMissing)));
+            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.MetaMissing, (int?)null)));
+            Assert.That(Capture(layout), Is.EqualTo(((string?)LayoutId, (DateTimeOffset?)null, (string?)null)));
+            Assert.That((layout.Command, layout.Stderr, layout.Records), Is.EqualTo(((string?)null, (string?)null, (IReadOnlyList<AtrRecordInfo>?)null)));
+            Assert.That(Outcome(readings, "post-upgrade"),
+                Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitUnreadable, (int?)null)), "a capture of meta alone");
+            Assert.That(Report(readings, "post-upgrade").CollectedAt, Is.EqualTo(At(12, 0, 10)));
+            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrVerdict.Clean, (string?)null, (int?)0)),
+                "the report beside it is read");
         }
     }
 
     [Test]
-    public async Task WithoutCurrentEveryReportIsNotCollected()
+    public async Task ACaptureThatWasNeverPublishedIsNotRead()
     {
-        var snapshot = await ReadFixtureAsync("never-collected").ConfigureAwait(false);
+        var root = RepositoryPaths.Fixture("never-collected");
+        var readings = await ReadFixtureAsync("never-collected").ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Directory.Exists(Path.Combine(RepositoryPaths.Fixture("never-collected"), "runs", RunId)),
-                Is.True, "the fixture holds an incomplete run");
-            Assert.That((snapshot.SnapshotId, snapshot.CollectedAt, snapshot.AtrVersion),
-                Is.EqualTo(((string?)null, (DateTimeOffset?)null, (string?)null)));
-            Assert.That(snapshot.Reports.Select(r => r.Outcome), Is.All.EqualTo(Verdicts.NotCollected));
+            Assert.That(Directory.Exists(Path.Combine(root, "reports", "layout", ".partial-" + LayoutId)), Is.True,
+                "the fixture holds a capture being written");
+            Assert.That(Directory.Exists(Path.Combine(root, "reports", "post-upgrade", "20261105T120010Z")), Is.True,
+                "and a complete one renamed into place without a current");
+            Assert.That(readings.Select(r => r.Outcome), Is.All.EqualTo(Verdicts.NotCollected));
+            Assert.That(readings.Select(Capture), Is.All.EqualTo(((string?)null, (DateTimeOffset?)null, (string?)null)));
         }
     }
 
     [Test]
-    public async Task ACurrentLinkToAVanishedRunIsUnavailableAfterTheSecondResolve()
+    public async Task ATimedOutCaptureIsFailedWithItsCode()
     {
-        var attempts = new List<int>();
-        var reader = Reader(RepositoryPaths.Fixture("vanished"), attempts.Add);
-        Assert.That(File.ResolveLinkTarget(Path.Combine(RepositoryPaths.Fixture("vanished"), "current"), false),
+        var readings = await ReadFixtureAsync("timed-out").ConfigureAwait(false);
+        var layout = Report(readings, "layout");
+        var status = Report(readings, "status");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrVerdict.Failed, ReportErrorCodes.TimedOut, (int?)137)));
+            Assert.That((layout.Records, layout.Outcome.Counts), Is.EqualTo(((IReadOnlyList<AtrRecordInfo>?)null, (AtrSeverityCounts?)null)),
+                "a stream cut off at its timeout is not a reading");
+            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrVerdict.Failed, ReportErrorCodes.TimedOut, (int?)124)));
+            Assert.That(status.Text, Is.EqualTo("Agent Tools Restricted — host status\n"), "what a text report wrote is shown");
+            Assert.That(Outcome(readings, "post-upgrade"), Is.EqualTo((AtrVerdict.Clean, (string?)null, (int?)0)),
+                "the report after it was published");
+        }
+    }
+
+    [Test]
+    public async Task AReportsDanglingCurrentIsUnavailableAfterTheSecondResolveAndTheOthersAreRead()
+    {
+        var root = RepositoryPaths.Fixture("vanished");
+        var attempts = new List<(string, int)>();
+        var reader = Reader(root, (report, attempt) => attempts.Add((report, attempt)));
+        Assert.That(File.ResolveLinkTarget(Path.Combine(root, "reports", "layout", "current"), false),
             Is.Not.Null, "the fixture's current is a link");
 
-        var thrown = await Assert.ThrowsAsync<SnapshotUnavailableException>(() => reader.ReadAsync(default))
+        var thrown = await Assert.ThrowsAsync<SnapshotUnavailableException>(() => reader.ReadAsync(Definition("layout"), default))
             .ConfigureAwait(false);
+        var status = await reader.ReadAsync(Definition("status"), default).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(attempts, Is.EqualTo(new[] { 1, 2 }));
+            Assert.That(attempts, Is.EqualTo(new[] { ("layout", 1), ("layout", 2), ("status", 1) }));
             Assert.That(thrown!.InnerException, Is.InstanceOf<IOException>());
             Assert.That(thrown.StatusCode, Is.EqualTo(503));
+            Assert.That(status.Outcome.Verdict, Is.EqualTo(AtrVerdict.Clean));
         }
+
+        await Assert.ThrowsAsync<SnapshotUnavailableException>(() => reader.ReadAllAsync(default), "the list needs every report")
+            .ConfigureAwait(false);
     }
 
     [Test]
-    public async Task ARunPrunedAfterTheFirstResolveIsReadFromTheRunCurrentNowNames()
+    public async Task ACapturePrunedAfterTheResolveIsReadFromTheCaptureCurrentNowNames()
     {
         using var root = new TemporaryRoot();
-        const string replacement = "20261105T121500Z";
-        root.CopyRun("clean", RunId);
-        root.CopyRun("findings", replacement);
-        root.PointCurrentAt(RunId);
-        var reader = Reader(root.Path, attempt =>
+        root.CopyCapture("clean", "layout", LayoutId);
+        root.CopyCapture("findings", "layout", LaterId);
+        root.Publish("layout", LayoutId);
+        var reader = Reader(root.Path, (_, attempt) =>
         {
             if (attempt == 1)
             {
                 // The collector's swap and prune, between the reader's resolve and its read.
-                root.PointCurrentAt(replacement);
-                Directory.Delete(System.IO.Path.Combine(root.Path, "runs", RunId), recursive: true);
+                root.Publish("layout", LaterId);
+                root.Prune("layout", LayoutId);
             }
         });
 
-        var snapshot = await reader.ReadAsync(default).ConfigureAwait(false);
+        var reading = await reader.ReadAsync(Definition("layout"), default).ConfigureAwait(false);
 
-        Assert.That((snapshot.SnapshotId, Outcome(snapshot, "layout").Item1), Is.EqualTo((replacement, AtrVerdict.Attention)));
+        Assert.That((reading.SnapshotId, reading.Outcome.Verdict), Is.EqualTo(((string?)LaterId, AtrVerdict.Attention)));
     }
 
     [Test]
-    public async Task AMissingRootIsUnavailable()
+    public async Task ACapturePrunedBetweenTwoOfItsFilesIsReadAgainFromTheNewOne()
     {
         using var root = new TemporaryRoot();
-        await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
-            Reader(System.IO.Path.Combine(root.Path, "absent")).ReadAsync(default)).ConfigureAwait(false);
+        root.CopyCapture("clean", "layout", LayoutId);
+        root.CopyCapture("findings", "layout", LaterId);
+        root.Publish("layout", LayoutId);
+        var pruned = false;
+        var reader = Reader(root.Path, beforeFile: name =>
+        {
+            if (name == "layout.stdout" && !pruned)
+            {
+                pruned = true;
+                root.Publish("layout", LaterId);
+                root.Prune("layout", LayoutId);
+            }
+        });
+
+        var reading = await reader.ReadAsync(Definition("layout"), default).ConfigureAwait(false);
+
+        Assert.That((reading.SnapshotId, reading.Outcome.Verdict), Is.EqualTo(((string?)LaterId, AtrVerdict.Attention)),
+            "meta and the exit were read from the first capture, and the read starts again rather than mixing them");
     }
 
-    [TestCase("../clean/runs/20261105T120000Z")]
-    [TestCase("/etc")]
-    [TestCase("runs/latest")]
-    [TestCase("runs/20261105T120000Z/")]
-    public async Task ACurrentLinkOutsideRunsIsUnavailableWithoutAnotherAttempt(string target)
+    [Test]
+    public async Task AMissingRootIsUnavailableAndAMissingReportsDirectoryIsNotCollected()
     {
         using var root = new TemporaryRoot();
-        root.CopyRun("clean", RunId);
-        File.CreateSymbolicLink(System.IO.Path.Combine(root.Path, "current"), target);
-        var attempts = new List<int>();
+        Directory.Delete(Path.Combine(root.Path, "reports"));
 
-        await Assert.ThrowsAsync<SnapshotUnavailableException>(() => Reader(root.Path, attempts.Add).ReadAsync(default))
+        var readings = await Reader(root.Path).ReadAllAsync(default).ConfigureAwait(false);
+
+        Assert.That(readings.Select(r => r.Outcome), Is.All.EqualTo(Verdicts.NotCollected));
+        await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
+            Reader(Path.Combine(root.Path, "absent")).ReadAllAsync(default)).ConfigureAwait(false);
+    }
+
+    [TestCase("../layout/" + LayoutId)]
+    [TestCase("./" + LayoutId)]
+    [TestCase("/etc")]
+    [TestCase("latest")]
+    [TestCase(LayoutId + "/")]
+    [TestCase(LayoutId + "\n")]
+    [TestCase("../../../clean/reports/layout/" + LayoutId)]
+    public async Task ACurrentLinkWithAnotherTextIsUnavailableWithoutAnotherAttempt(string target)
+    {
+        using var root = new TemporaryRoot();
+        root.CopyCapture("clean", "layout", LayoutId);
+        File.CreateSymbolicLink(Path.Combine(root.ReportDirectory("layout"), "current"), target);
+        var attempts = new List<(string, int)>();
+
+        await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
+            Reader(root.Path, (report, attempt) => attempts.Add((report, attempt))).ReadAsync(Definition("layout"), default))
             .ConfigureAwait(false);
         Assert.That(attempts, Is.Empty);
     }
 
-    [TestCase("layout.stdout")]
-    [TestCase("meta")]
-    public async Task AFileInARunThatIsASymbolicLinkIsUnavailable(string name)
+    [TestCase("reports")]
+    [TestCase("reports/layout")]
+    [TestCase("reports/layout/" + LayoutId)]
+    [TestCase("reports/layout/" + LayoutId + "/layout.stdout")]
+    [TestCase("reports/layout/" + LayoutId + "/meta")]
+    public async Task ALinkAtAnotherLevelIsUnavailable(string entry)
     {
         using var root = new TemporaryRoot();
-        root.CopyRun("clean", RunId);
-        root.PointCurrentAt(RunId);
-        await Reader(root.Path).ReadAsync(default).ConfigureAwait(false);
-        var path = System.IO.Path.Combine(root.Path, "runs", RunId, name);
-        File.Move(path, path + ".real");
+        root.CopyCapture("clean", "layout", LayoutId);
+        root.Publish("layout", LayoutId);
+        var control = await Reader(root.Path).ReadAsync(Definition("layout"), default).ConfigureAwait(false);
+        var path = Path.Combine(root.Path, entry);
+        Directory.Move(path, path + ".real");
         File.CreateSymbolicLink(path, path + ".real");
 
-        await Assert.ThrowsAsync<SnapshotUnavailableException>(() => Reader(root.Path).ReadAsync(default))
-            .ConfigureAwait(false);
+        Assert.That(control.Outcome.Verdict, Is.EqualTo(AtrVerdict.Clean), "control: the same tree without the link");
+        await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
+            Reader(root.Path).ReadAsync(Definition("layout"), default)).ConfigureAwait(false);
+    }
+
+    [TestCase("reports/layout/current", true)]
+    [TestCase("reports/layout/current", false)]
+    [TestCase("reports/layout/" + LayoutId, false)]
+    [TestCase("reports/layout/" + LayoutId + "/layout.exit", true)]
+    [TestCase("reports/layout", false)]
+    public async Task AnEntryOfAnotherKindIsUnavailable(string entry, bool directory)
+    {
+        using var root = new TemporaryRoot();
+        root.CopyCapture("clean", "layout", LayoutId);
+        root.Publish("layout", LayoutId);
+        var path = Path.Combine(root.Path, entry);
+        if (new FileInfo(path).LinkTarget is not null || File.Exists(path))
+        {
+            File.Delete(path);
+        }
+        else
+        {
+            Directory.Delete(path, recursive: true);
+        }
+
+        if (directory)
+        {
+            Directory.CreateDirectory(path);
+        }
+        else
+        {
+            await File.WriteAllTextAsync(path, "0\n").ConfigureAwait(false);
+        }
+
+        await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
+            Reader(root.Path).ReadAsync(Definition("layout"), default)).ConfigureAwait(false);
     }
 
     [Test]
-    public async Task ARunsDirectoryThatIsASymbolicLinkIsUnavailable()
+    [UnsupportedOSPlatform("windows")]
+    public async Task AReportDirectoryThatDoesNotOpenIsUnavailableAndNotAbsent()
     {
         using var root = new TemporaryRoot();
-        using var elsewhere = new TemporaryRoot();
-        elsewhere.CopyRun("clean", RunId);
-        Directory.Delete(System.IO.Path.Combine(root.Path, "runs"));
-        Directory.CreateSymbolicLink(System.IO.Path.Combine(root.Path, "runs"), System.IO.Path.Combine(elsewhere.Path, "runs"));
-        root.PointCurrentAt(RunId);
+        root.CopyCapture("findings", "layout", LayoutId);
+        root.Publish("layout", LayoutId);
+        var directory = root.ReportDirectory("layout");
+        File.SetUnixFileMode(directory, UnixFileMode.None);
+        try
+        {
+            try
+            {
+                _ = Directory.GetFileSystemEntries(directory);
+                Assert.Ignore("this account opens a directory of mode 000 (root)");
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
 
-        await Assert.ThrowsAsync<SnapshotUnavailableException>(() => Reader(root.Path).ReadAsync(default))
-            .ConfigureAwait(false);
-        Assert.That((await Reader(elsewhere.Path, null).ReadPinnedAsync(RunId, default).ConfigureAwait(false)).SnapshotId,
-            Is.EqualTo(RunId), "control: the same run read where it is");
+            var reader = Reader(root.Path);
+            await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
+                reader.ReadAsync(Definition("layout"), default)).ConfigureAwait(false);
+            await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
+                reader.ReadPinnedAsync(Definition("layout"), LayoutId, default)).ConfigureAwait(false);
+        }
+        finally
+        {
+            File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
     }
 
     [Test]
-    public async Task ACurrentThatIsADirectoryIsUnavailable()
+    public async Task APinReadsAPublishedCaptureCurrentNoLongerNames()
     {
         using var root = new TemporaryRoot();
-        root.CopyRun("clean", RunId);
-        Directory.CreateDirectory(System.IO.Path.Combine(root.Path, "current"));
+        root.CopyCapture("findings", "layout", LayoutId);
+        root.CopyCapture("clean", "layout", LaterId);
+        root.Publish("layout", LaterId);
 
-        await Assert.ThrowsAsync<SnapshotUnavailableException>(() => Reader(root.Path).ReadAsync(default))
+        var pinned = await Reader(root.Path).ReadPinnedAsync(Definition("layout"), LayoutId, default).ConfigureAwait(false);
+
+        Assert.That((pinned.SnapshotId, pinned.Outcome.Verdict), Is.EqualTo(((string?)LayoutId, AtrVerdict.Attention)));
+    }
+
+    [Test]
+    public async Task APinThatWasNeverPublishedIsGone()
+    {
+        using var root = new TemporaryRoot();
+        root.CopyCapture("findings", "layout", LayoutId);
+        root.CopyCapture("clean", "layout", LaterId);
+        root.Publish("layout", LayoutId);
+        root.CopyCapture("clean", "post-upgrade", LayoutId);
+
+        var reader = Reader(root.Path);
+        await Assert.ThrowsAsync<CursorExpiredException>(() =>
+            reader.ReadPinnedAsync(Definition("layout"), LaterId, default), "a capture newer than current").ConfigureAwait(false);
+        await Assert.ThrowsAsync<CursorExpiredException>(() =>
+            reader.ReadPinnedAsync(Definition("post-upgrade"), LayoutId, default), "a report without current").ConfigureAwait(false);
+        await Assert.ThrowsAsync<CursorExpiredException>(() =>
+            reader.ReadPinnedAsync(Definition("assets"), LayoutId, default), "a report without a directory").ConfigureAwait(false);
+        Assert.That((await reader.ReadAsync(Definition("layout"), default).ConfigureAwait(false)).SnapshotId,
+            Is.EqualTo(LayoutId), "control: current reads its capture");
+    }
+
+    [Test]
+    public async Task APinNamesACaptureOfItsOwnReport()
+    {
+        using var root = new TemporaryRoot();
+        root.CopyCapture("findings", "layout", LayoutId);
+        root.Publish("layout", LayoutId);
+        root.CopyCapture("clean", "post-upgrade", LaterId);
+        root.Publish("post-upgrade", LaterId);
+        root.CopyCapture("clean", "assets", LayoutId);
+        root.Publish("assets", LayoutId);
+
+        var reader = Reader(root.Path);
+        var assets = await reader.ReadPinnedAsync(Definition("assets"), LayoutId, default).ConfigureAwait(false);
+        var layout = await reader.ReadPinnedAsync(Definition("layout"), LayoutId, default).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((layout.Report.Name, layout.Outcome.Verdict), Is.EqualTo(("layout", AtrVerdict.Attention)));
+            Assert.That((assets.Report.Name, assets.Outcome.Verdict), Is.EqualTo(("assets", AtrVerdict.Clean)),
+                "one id in two reports names two captures");
+        }
+
+        await Assert.ThrowsAsync<CursorExpiredException>(() =>
+            reader.ReadPinnedAsync(Definition("post-upgrade"), LayoutId, default),
+            "an id another report holds is not searched for").ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task APinPrunedWhileItIsReadIsGone()
+    {
+        using var root = new TemporaryRoot();
+        root.CopyCapture("findings", "layout", LayoutId);
+        root.CopyCapture("clean", "layout", LaterId);
+        root.Publish("layout", LaterId);
+        var reader = Reader(root.Path, beforeFile: name =>
+        {
+            if (name == "layout.stdout")
+            {
+                root.Prune("layout", LayoutId);
+            }
+        });
+
+        await Assert.ThrowsAsync<CursorExpiredException>(() =>
+            reader.ReadPinnedAsync(Definition("layout"), LayoutId, default)).ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task APinUnderAMissingRootIsUnavailable()
+    {
+        using var root = new TemporaryRoot();
+        await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
+            Reader(Path.Combine(root.Path, "absent")).ReadPinnedAsync(Definition("layout"), LayoutId, default))
             .ConfigureAwait(false);
     }
 
@@ -282,16 +520,20 @@ public sealed class SnapshotReaderTests
     [TestCase("STARTED_AT=2026-11-05T12:00:00Z\r\nFINISHED_AT=2026-11-05T12:03:12Z\n")]
     [TestCase("started_at=2026-11-05T12:00:00Z\nFINISHED_AT=2026-11-05T12:03:12Z\n")]
     [TestCase("STARTED_AT=2026-11-05T12:00:00Z\nFINISHED_AT=2026-11-05T12:03:12Z\nAI_TOOLS_VERSION=café\n")]
+    [TestCase("STARTED_AT=2026-11-05T12:00:00Z\nFINISHED_AT=2026-11-05T12:03:12Z\nTIMED_OUT_AFTER=0\n")]
+    [TestCase("STARTED_AT=2026-11-05T12:00:00Z\nFINISHED_AT=2026-11-05T12:03:12Z\nTIMED_OUT_AFTER=\n")]
+    [TestCase("STARTED_AT=2026-11-05T12:00:00Z\nFINISHED_AT=2026-11-05T12:03:12Z\nTIMED_OUT_AFTER=90s\n")]
+    [TestCase("STARTED_AT=2026-11-05T12:00:00Z\nFINISHED_AT=2026-11-05T12:03:12Z\nTIMED_OUT_AFTER=100000\n")]
     public async Task AMetaFileOutsideItsFormIsMetaMissing(string meta)
     {
         using var root = new TemporaryRoot();
-        root.CopyRun("clean", RunId);
-        root.PointCurrentAt(RunId);
-        await File.WriteAllTextAsync(System.IO.Path.Combine(root.Path, "runs", RunId, "meta"), meta).ConfigureAwait(false);
+        root.CopyCapture("clean", "layout", LayoutId);
+        root.Publish("layout", LayoutId);
+        await File.WriteAllTextAsync(Path.Combine(root.Capture("layout", LayoutId), "meta"), meta).ConfigureAwait(false);
 
-        var snapshot = await Reader(root.Path).ReadAsync(default).ConfigureAwait(false);
+        var reading = await Reader(root.Path).ReadAsync(Definition("layout"), default).ConfigureAwait(false);
 
-        Assert.That(snapshot.Reports.Select(r => r.Outcome.ErrorCode), Is.All.EqualTo(ReportErrorCodes.MetaMissing));
+        Assert.That((reading.Outcome.ErrorCode, reading.SnapshotId), Is.EqualTo((ReportErrorCodes.MetaMissing, (string?)LayoutId)));
     }
 
     [TestCase("0")]
@@ -303,13 +545,14 @@ public sealed class SnapshotReaderTests
     public async Task AnExitFileOutsideItsFormIsExitUnreadable(string exit)
     {
         using var root = new TemporaryRoot();
-        root.CopyRun("clean", RunId);
-        root.PointCurrentAt(RunId);
-        await File.WriteAllTextAsync(System.IO.Path.Combine(root.Path, "runs", RunId, "layout.exit"), exit)
+        root.CopyCapture("clean", "layout", LayoutId);
+        root.Publish("layout", LayoutId);
+        await File.WriteAllTextAsync(Path.Combine(root.Capture("layout", LayoutId), "layout.exit"), exit)
             .ConfigureAwait(false);
 
-        var snapshot = await Reader(root.Path).ReadAsync(default).ConfigureAwait(false);
+        var reading = await Reader(root.Path).ReadAsync(Definition("layout"), default).ConfigureAwait(false);
 
-        Assert.That(Outcome(snapshot, "layout"), Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitUnreadable, (int?)null)));
+        Assert.That((reading.Outcome.Verdict, reading.Outcome.ErrorCode, reading.ExitCode),
+            Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitUnreadable, (int?)null)));
     }
 }

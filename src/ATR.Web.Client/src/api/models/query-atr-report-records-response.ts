@@ -9,5 +9,4 @@ export interface QueryAtrReportRecordsResponse {
   limit: number;
   nextCursor?: (string | null);
   report: AtrReportSummary;
-  snapshotId?: (string | null);
 }

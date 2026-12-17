@@ -44,8 +44,8 @@ curl -s --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
     -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/overview
 ```
 
-The timer saves a snapshot every 15 minutes into `/var/lib/atr-web/snapshots`, and the second command saves
-the first one at once. systemd starts the backend on the first connection to `127.0.0.1:28626` and passes it the
+The timer saves a capture of each report every 15 minutes into `/var/lib/atr-web/snapshots`, and the second command
+saves the first ones at once. systemd starts the backend on the first connection to `127.0.0.1:28626` and passes it the
 open socket; the backend runs with `PrivateNetwork=yes` and does not open a connection of its own. `atr.localhost`
 resolves to the loopback address through `nss-myhostname` on EL10, and Firefox and Chrome resolve every
 `*.localhost` name to loopback themselves; `127.0.0.1 atr.localhost` in `/etc/hosts` pins the name where neither
@@ -70,7 +70,7 @@ carries the app's name:
 ## The group that reads the snapshots
 
 The snapshot tree is `root:atr-web-snapshots`: `/var/lib/atr-web` is 0750, and `snapshots` is 2750, so its setgid
-bit gives every run the root collector writes there the group, as directories of 2750 and files of 0640. Root
+bit gives every capture the root collector writes there the group, as directories of 2750 and files of 0640. Root
 and the group read them, and no other account does.
 
 The group's one use is that read: a socket, a log directory or a credential does not belong to it. A unit holds it,

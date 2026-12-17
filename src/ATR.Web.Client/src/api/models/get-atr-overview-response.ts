@@ -3,8 +3,5 @@
 
 import { AtrReportSummary } from '../models/atr-report-summary';
 export interface GetAtrOverviewResponse {
-  atrVersion?: (string | null);
-  collectedAt?: (string | null);
   reports: Array<AtrReportSummary>;
-  snapshotId?: (string | null);
 }

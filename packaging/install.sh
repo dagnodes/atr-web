@@ -762,6 +762,16 @@ for unit in "${UNITS[@]}"; do
 done
 systemctl daemon-reload
 
+# uncollected_report <snapshot root>: true while a report has no published capture, `reports/<report>/current`
+# resolving to it, so the closing lines offer the first collection until each report has one.
+uncollected_report() {
+    local report
+    for report in layout post-upgrade assets status audit; do
+        [[ -e "$1/reports/${report}/current" ]] || return 0
+    done
+    return 1
+}
+
 # remaining_steps: what a host install prints last, the commands that remain and the ones that check the run. It
 # does not change a file or start a unit. It is a function so that tests/packaging/install.sh, where no case runs
 # a host install to its end, calls it against a scratch certificate directory.
@@ -797,8 +807,8 @@ remaining_steps() {
         printf '  sudo systemctl restart atr-web-eye.service  # loads this build, the keys and the certificates in %s\n' \
             "${ETC}"
     fi
-    if [[ ! -e /var/lib/atr-web/snapshots/current ]]; then
-        printf '  sudo systemctl start atr-web-collector.service  # the first snapshot\n'
+    if uncollected_report /var/lib/atr-web/snapshots; then
+        printf '  sudo systemctl start atr-web-collector.service  # the first capture of each report\n'
     fi
     printf '\nThen check the host run:\n'
     printf '  curl -s %shttps://atr.localhost:%s/up\n' "${cacert}" "${PORT}"

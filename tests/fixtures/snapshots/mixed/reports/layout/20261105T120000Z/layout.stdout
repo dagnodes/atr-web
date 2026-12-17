@@ -1,0 +1,2 @@
+observed-at	occurred-at	code	record-id	severity	finding	subject-type	operator	item	subject	detail
+2026-11-05T12:00:04Z		MSG-P7W4	5d1a61659bb35d4c	ok	ok	directory			/opt/ai-tools	matches the layout table
