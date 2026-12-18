@@ -1,0 +1,102 @@
+observed-at	occurred-at	code	record-id	severity	finding	subject-type	operator	item	subject	detail
+2026-11-05T12:00:04Z		MSG-A7Z4	806e49ef71f69f63	attention	mode-drift	file			/opt/ai-tools/paged/file-001	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	59f3751f0f97611a	ok	ok	file			/opt/ai-tools/paged/file-002	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	7fdc08a19d54005b	ok	ok	file			/opt/ai-tools/paged/file-003	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	9c7682fd4cb4f15c	attention	mode-drift	file			/opt/ai-tools/paged/file-004	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	92cd90bd2f92814d	ok	ok	file			/opt/ai-tools/paged/file-005	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	8ee1ebf031f6285f	ok	ok	file			/opt/ai-tools/paged/file-006	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	f66e87ec3b7e520d	attention	mode-drift	file			/opt/ai-tools/paged/file-007	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	a77a1965be4ec72d	ok	ok	file			/opt/ai-tools/paged/file-008	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	8ace627c48d99f97	ok	ok	file			/opt/ai-tools/paged/file-009	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	e726607e513422ed	attention	mode-drift	file			/opt/ai-tools/paged/file-010	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	a25bfd8e739cb2a2	ok	ok	file			/opt/ai-tools/paged/file-011	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	0bc316aa20cfa711	ok	ok	file			/opt/ai-tools/paged/file-012	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	76c14000479f18f6	attention	mode-drift	file			/opt/ai-tools/paged/file-013	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	8cfcd9b3a4f455ea	ok	ok	file			/opt/ai-tools/paged/file-014	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	1082cbe1b491685d	ok	ok	file			/opt/ai-tools/paged/file-015	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	3821cd2945ceb2e6	attention	mode-drift	file			/opt/ai-tools/paged/file-016	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	d24fe3f7c0a6a4f2	ok	ok	file			/opt/ai-tools/paged/file-017	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	ec501f7eca49de0f	ok	ok	file			/opt/ai-tools/paged/file-018	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	f4dbf646e073db75	attention	mode-drift	file			/opt/ai-tools/paged/file-019	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	0ca749fb33c1eb82	ok	ok	file			/opt/ai-tools/paged/file-020	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	37726d741c8e49f6	ok	ok	file			/opt/ai-tools/paged/file-021	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	c103701c12ae7cb4	attention	mode-drift	file			/opt/ai-tools/paged/file-022	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	d09d63067079ce36	ok	ok	file			/opt/ai-tools/paged/file-023	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	a4bb4e62ab6dce87	ok	ok	file			/opt/ai-tools/paged/file-024	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	65936b1b10923259	attention	mode-drift	file			/opt/ai-tools/paged/file-025	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	215c8a105382ef33	ok	ok	file			/opt/ai-tools/paged/file-026	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	f00ca45b2ff4c671	ok	ok	file			/opt/ai-tools/paged/file-027	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	cedf42f838ec7f4e	attention	mode-drift	file			/opt/ai-tools/paged/file-028	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	d9bb513ef672d43b	ok	ok	file			/opt/ai-tools/paged/file-029	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	d88ad051f12a76bd	ok	ok	file			/opt/ai-tools/paged/file-030	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	7ec8da3cf39efb33	attention	mode-drift	file			/opt/ai-tools/paged/file-031	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	aeabf690e568eca8	ok	ok	file			/opt/ai-tools/paged/file-032	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	809a830a00ae3089	ok	ok	file			/opt/ai-tools/paged/file-033	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	70a87ad2274b8f0f	attention	mode-drift	file			/opt/ai-tools/paged/file-034	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	610898837ad19b00	ok	ok	file			/opt/ai-tools/paged/file-035	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	764c7c5fecb86870	ok	ok	file			/opt/ai-tools/paged/file-036	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	ac593eca22593673	attention	mode-drift	file			/opt/ai-tools/paged/file-037	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	1dc37f9c249724cd	ok	ok	file			/opt/ai-tools/paged/file-038	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	8f0ec23c446652b9	ok	ok	file			/opt/ai-tools/paged/file-039	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	67d598176b2b6fb1	attention	mode-drift	file			/opt/ai-tools/paged/file-040	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	e8099a5b973079c2	ok	ok	file			/opt/ai-tools/paged/file-041	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	12457ac8ea5ed922	ok	ok	file			/opt/ai-tools/paged/file-042	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	3925b168f466156b	attention	mode-drift	file			/opt/ai-tools/paged/file-043	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	dace585b2d43966f	ok	ok	file			/opt/ai-tools/paged/file-044	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	1185c95de56ba754	ok	ok	file			/opt/ai-tools/paged/file-045	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	7642d9909befd1c7	attention	mode-drift	file			/opt/ai-tools/paged/file-046	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	0dababd44c577dda	ok	ok	file			/opt/ai-tools/paged/file-047	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	25683216fdccc9cf	ok	ok	file			/opt/ai-tools/paged/file-048	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	d844a9286ce669bd	attention	mode-drift	file			/opt/ai-tools/paged/file-049	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	2614f96daceeadaa	ok	ok	file			/opt/ai-tools/paged/file-050	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	f69947b2134b5340	ok	ok	file			/opt/ai-tools/paged/file-051	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	e1259288ceb0d34b	attention	mode-drift	file			/opt/ai-tools/paged/file-052	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	ce340420923747e4	ok	ok	file			/opt/ai-tools/paged/file-053	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	b37003336f97f282	ok	ok	file			/opt/ai-tools/paged/file-054	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	8da95cf959f72557	attention	mode-drift	file			/opt/ai-tools/paged/file-055	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	eb40759ac6fae239	ok	ok	file			/opt/ai-tools/paged/file-056	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	804c25a739b10daf	ok	ok	file			/opt/ai-tools/paged/file-057	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	6f1837bb1826ff38	attention	mode-drift	file			/opt/ai-tools/paged/file-058	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	241b161cf795d88f	ok	ok	file			/opt/ai-tools/paged/file-059	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	4e8488e8030f263b	ok	ok	file			/opt/ai-tools/paged/file-060	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	e471881324f38328	attention	mode-drift	file			/opt/ai-tools/paged/file-061	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	8bdd7c5c2db56510	ok	ok	file			/opt/ai-tools/paged/file-062	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	0e0d53147791af7c	ok	ok	file			/opt/ai-tools/paged/file-063	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	88ff87f22715dc75	attention	mode-drift	file			/opt/ai-tools/paged/file-064	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	5035ca321aaec869	ok	ok	file			/opt/ai-tools/paged/file-065	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	96b965dd70bae989	ok	ok	file			/opt/ai-tools/paged/file-066	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	611c32e90777bcb5	attention	mode-drift	file			/opt/ai-tools/paged/file-067	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	98b94c947093bf78	ok	ok	file			/opt/ai-tools/paged/file-068	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	12bdfbe721f422c1	ok	ok	file			/opt/ai-tools/paged/file-069	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	1f523f4c901049f6	attention	mode-drift	file			/opt/ai-tools/paged/file-070	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	3b2ea3dc248116d7	ok	ok	file			/opt/ai-tools/paged/file-071	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	473324a0621fa55a	ok	ok	file			/opt/ai-tools/paged/file-072	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	ef5dadd7c160f21e	attention	mode-drift	file			/opt/ai-tools/paged/file-073	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	457d554be7217298	ok	ok	file			/opt/ai-tools/paged/file-074	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	859c1ac267668d31	ok	ok	file			/opt/ai-tools/paged/file-075	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	4e329c970c3f260d	attention	mode-drift	file			/opt/ai-tools/paged/file-076	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	d9f873af07fa8f59	ok	ok	file			/opt/ai-tools/paged/file-077	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	2c0a743bca9f0428	ok	ok	file			/opt/ai-tools/paged/file-078	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	0a4be95e24d2b835	attention	mode-drift	file			/opt/ai-tools/paged/file-079	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	3b62cd854b57b81f	ok	ok	file			/opt/ai-tools/paged/file-080	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	2d3f3121b3e965ba	ok	ok	file			/opt/ai-tools/paged/file-081	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	b4cd6d4c6cdc7423	attention	mode-drift	file			/opt/ai-tools/paged/file-082	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	b17d65451a1ddd3a	ok	ok	file			/opt/ai-tools/paged/file-083	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	89fbc3808d7cb85c	ok	ok	file			/opt/ai-tools/paged/file-084	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	fbf3bcd569e942a4	attention	mode-drift	file			/opt/ai-tools/paged/file-085	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	44c77d1c9a29ee6c	ok	ok	file			/opt/ai-tools/paged/file-086	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	802c89a786d500a8	ok	ok	file			/opt/ai-tools/paged/file-087	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	2bf3c35c977e5349	attention	mode-drift	file			/opt/ai-tools/paged/file-088	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	03dcf7089cb00729	ok	ok	file			/opt/ai-tools/paged/file-089	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	6c9b523ab335a9e1	ok	ok	file			/opt/ai-tools/paged/file-090	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	f061348e9cfa174b	attention	mode-drift	file			/opt/ai-tools/paged/file-091	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	fce19f0c213549c3	ok	ok	file			/opt/ai-tools/paged/file-092	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	751d3208aaf2f1aa	ok	ok	file			/opt/ai-tools/paged/file-093	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	5cbb4fe80c6a2b86	attention	mode-drift	file			/opt/ai-tools/paged/file-094	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	656c3bda41c40a25	ok	ok	file			/opt/ai-tools/paged/file-095	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	0caac21a1777c981	ok	ok	file			/opt/ai-tools/paged/file-096	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	4db393a597156f30	attention	mode-drift	file			/opt/ai-tools/paged/file-097	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	1162c4f09d7401a6	ok	ok	file			/opt/ai-tools/paged/file-098	matches the layout table
+2026-11-05T12:00:04Z		MSG-P7W4	0f27ad11d20f035c	ok	ok	file			/opt/ai-tools/paged/file-099	matches the layout table
+2026-11-05T12:00:04Z		MSG-A7Z4	ebf7d5216aac7e7e	attention	mode-drift	file			/opt/ai-tools/paged/file-100	mode 0664, the table states 0644
+2026-11-05T12:00:04Z		MSG-P7W4	06341360b3b63936	ok	ok	file			/opt/ai-tools/paged/file-101	matches the layout table

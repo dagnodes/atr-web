@@ -247,6 +247,35 @@ public sealed class EndpointTests
         Assert.That((page.GetProperty("items").GetArrayLength(), page.GetProperty("hasMore").GetBoolean()), Is.EqualTo((4, false)));
     }
 
+    /// <summary>The walk the client makes over the <c>paged</c> fixture: pages of 50 pinned to the report's capture, and
+    /// a page read again with its cursor, as "previous" does.</summary>
+    [Test]
+    public async Task AWalkOfTheClientsPagesReadsTheHundredAndOneRecordsOfPagedInThreePages()
+    {
+        await using var host = await StartAsync(RepositoryPaths.Fixture("paged")).ConfigureAwait(false);
+        var first = "/api/reports/layout/records?limit=50&snapshot=" + LayoutId;
+        var pages = new List<JsonElement> { await ResultAsync(host, first).ConfigureAwait(false) };
+        var cursors = new List<string>();
+        while (Text(pages[^1], "nextCursor") is { } cursor)
+        {
+            cursors.Add(cursor);
+            pages.Add(await ResultAsync(host, first + "&cursor=" + Uri.EscapeDataString(cursor)).ConfigureAwait(false));
+        }
+        var again = await ResultAsync(host, first + "&cursor=" + Uri.EscapeDataString(cursors[0])).ConfigureAwait(false);
+        static string?[] Ids(JsonElement page) =>
+            page.GetProperty("items").EnumerateArray().Select(record => Text(record, "recordId")).ToArray();
+        var counts = pages[0].GetProperty("report").GetProperty("counts");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(pages.Select(page => page.GetProperty("items").GetArrayLength()), Is.EqualTo(new[] { 50, 50, 1 }));
+            Assert.That(pages.Select(page => page.GetProperty("hasMore").GetBoolean()), Is.EqualTo(new[] { true, true, false }));
+            Assert.That(pages.SelectMany(Ids).Distinct().Count(), Is.EqualTo(101), "every record has an identity of its own");
+            Assert.That(Ids(again), Is.EqualTo(Ids(pages[1])));
+            Assert.That((counts.GetProperty("attention").GetInt32(), counts.GetProperty("ok").GetInt32()), Is.EqualTo((34, 67)));
+            Assert.That(Text(pages[0].GetProperty("report"), "verdict"), Is.EqualTo("attention"));
+        }
+    }
+
     [Test]
     public async Task TheSeverityFilterHoldsAcrossTheWalkAndMatchesTheCounts()
     {

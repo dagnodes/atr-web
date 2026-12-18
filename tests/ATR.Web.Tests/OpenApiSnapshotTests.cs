@@ -4,8 +4,8 @@ namespace ATR.Web.Tests;
 
 /// <summary>
 /// The application's OpenAPI document is the committed <c>src/ATR.Web.Client/openapi.json</c>, from which
-/// <c>ng-openapi-gen</c> generates <c>src/api/</c>. With <c>UPDATE_OPENAPI=1</c> the test writes the file instead;
-/// <c>./verify.sh api</c> does that and regenerates the client.
+/// <c>ng-openapi-gen</c> generates each Angular library's <c>src/api/</c>. With <c>UPDATE_OPENAPI=1</c> the test writes
+/// the file instead; <c>./verify.sh api</c> does that and regenerates the clients.
 /// </summary>
 [TestFixture]
 [Category("Contract")]

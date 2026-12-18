@@ -12,7 +12,11 @@
     "experimentalDecorators": true,
     "importHelpers": true,
     "target": "ES2022",
-    "module": "preserve"
+    "module": "preserve",
+    "paths": {
+      "@dagnodes/atr-web-platform": ["./projects/platform/src/public-api.ts"],
+      "@dagnodes/atr-web-reports": ["./projects/reports/src/public-api.ts"]
+    }
   },
   "angularCompilerOptions": {
     "enableI18nLegacyMessageIdFormat": false,
@@ -22,7 +26,13 @@
   "files": [],
   "references": [
     {
-      "path": "./tsconfig.app.json"
+      "path": "./projects/eye/tsconfig.app.json"
+    },
+    {
+      "path": "./projects/platform/tsconfig.lib.json"
+    },
+    {
+      "path": "./projects/reports/tsconfig.lib.json"
     },
     {
       "path": "./tsconfig.spec.json"

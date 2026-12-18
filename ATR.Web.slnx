@@ -4,9 +4,12 @@
     <File Path="src/ATR.Web.Client/ng-openapi-gen.json" />
     <File Path="src/ATR.Web.Client/openapi.json" />
     <File Path="src/ATR.Web.Client/package.json" />
-    <File Path="src/ATR.Web.Client/proxy.conf.json" />
+    <File Path="src/ATR.Web.Client/projects/eye/proxy.conf.json" />
+    <File Path="src/ATR.Web.Client/projects/eye/tsconfig.app.json" />
+    <File Path="src/ATR.Web.Client/projects/platform/tsconfig.lib.json" />
+    <File Path="src/ATR.Web.Client/projects/reports/tsconfig.lib.json" />
+    <File Path="src/ATR.Web.Client/scripts/derive-openapi.mjs" />
     <File Path="src/ATR.Web.Client/tsconfig.json" />
-    <File Path="src/ATR.Web.Client/tsconfig.app.json" />
     <File Path="src/ATR.Web.Client/tsconfig.spec.json" />
   </Folder>
   <Folder Name="/libs/atr-bindings/">

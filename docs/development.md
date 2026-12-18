@@ -41,8 +41,8 @@ which `src/ATR.Web.Eye/Properties/launchSettings.json` sets with `Listen__Url`, 
 Development has a name of its own because a cookie and an HSTS policy belong to a host name on every port: a
 development session under `atr.localhost` would receive the installed service's cookie. `ng serve` serves
 `https://atr-dev.localhost:4200` and forwards `/api` and `/up` to the backend with the page's `Host`
-(`src/ATR.Web.Client/proxy.conf.json`, `secure: false` for a loopback target under disposable keys), so the page's
-`Origin` is the scheme and `Host` the backend compares it with, and the `Secure` cookie is kept.
+(`src/ATR.Web.Client/projects/eye/proxy.conf.json`, `secure: false` for a loopback target under disposable keys), so
+the page's `Origin` is the scheme and `Host` the backend compares it with, and the `Secure` cookie is kept.
 
 `ai_tools_t` binds ephemeral ports alone, from 32768: a bind to an unlabeled port under 32768, such as 4200 or 28611,
 fails with `Permission denied`. In an agent session `ng serve --port 0` takes an ephemeral port. The installed
@@ -164,8 +164,9 @@ Error: …/lightningcss.linux-x64-gnu.node: failed to map segment from shared ob
 ATR's .NET layout module (`ai_tools_dotnet.te`) labels a new directory named `bin`, `obj` or `artifacts` inside
 a project `ai_tools_project_build_t`, and every other new directory inherits `ai_tools_project_t`. esbuild's program
 lies under `node_modules/@esbuild/linux-x64/bin/`, so it receives the build label and runs. The native addons
-(`*.node`) of `lightningcss-linux-x64-gnu`, `@lmdb/lmdb-linux-x64` and `@msgpackr-extract/msgpackr-extract-linux-x64`
-do not lie under a `bin` directory, so `ai_tools_t` cannot map them for execution.
+(`*.node`) of the other packages do not lie under a `bin` directory, so `ai_tools_t` cannot map them for execution:
+among them `lightningcss-linux-x64-gnu`, `@tailwindcss/oxide-linux-x64-gnu`, the `@rolldown/binding-linux-x64-gnu`
+of each rolldown version in the tree, `@lmdb/lmdb-linux-x64` and `@msgpackr-extract/msgpackr-extract-linux-x64`.
 
 **Workaround:** the operator relabels the installed tree:
 
@@ -181,7 +182,8 @@ changes. With `-R` it does not follow the symlinks in `node_modules/.bin`. The l
 - until `restorecon` or ATR's relabel of the project, which apply the policy's rules.
 
 Repeat the `chcon` after `npm ci`, `ng update`, `restorecon` or a relabel.
-With the label in place, `ng build` and `ng test` pass.
+With the label in place, `ng build` and `ng test` pass and `ng serve` starts; without it, `ng serve` stops with
+`Cannot find native binding`, rolldown's report of a binding that did not load.
 
 **Open:** a Node layout in ATR's policy replaces the workaround: a name-based type transition for a directory named
 `node_modules` to `ai_tools_project_build_t`, as `ai_tools_dotnet.te` declares for `bin`, and a manifest entry so

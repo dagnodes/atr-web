@@ -1,13 +1,13 @@
 {
-  "name": "atr-webui-client",
+  "name": "atr-web-client",
   "version": "0.0.0",
   "scripts": {
     "ng": "ng",
-    "start": "ng serve",
-    "build": "ng build",
-    "watch": "ng build --watch --configuration development",
-    "test": "ng test",
-    "api": "ng-openapi-gen"
+    "start": "ng serve eye",
+    "build": "ng build eye",
+    "watch": "ng build eye --watch --configuration development",
+    "test": "ng test eye",
+    "api": "node scripts/derive-openapi.mjs && ng-openapi-gen -i tmp/openapi/platform.json -o projects/platform/src/api && ng-openapi-gen -i tmp/openapi/reports.json -o projects/reports/src/api"
   },
   "private": true,
   "packageManager": "npm@10.9.9",

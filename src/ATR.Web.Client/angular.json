@@ -7,27 +7,27 @@
   },
   "newProjectRoot": "projects",
   "projects": {
-    "atr-webui-client": {
+    "eye": {
       "projectType": "application",
       "schematics": {},
-      "root": "",
-      "sourceRoot": "src",
+      "root": "projects/eye",
+      "sourceRoot": "projects/eye/src",
       "prefix": "app",
       "architect": {
         "build": {
           "builder": "@angular/build:application",
           "options": {
             "progress": false,
-            "browser": "src/main.ts",
-            "tsConfig": "tsconfig.app.json",
+            "browser": "projects/eye/src/main.ts",
+            "tsConfig": "projects/eye/tsconfig.app.json",
             "assets": [
               {
                 "glob": "**/*",
-                "input": "public"
+                "input": "projects/eye/public"
               }
             ],
             "styles": [
-              "src/styles.css"
+              "projects/eye/src/styles.css"
             ],
             "outputPath": {
               "base": "../ATR.Web.Eye/wwwroot",
@@ -70,15 +70,15 @@
           "builder": "@angular/build:dev-server",
           "configurations": {
             "production": {
-              "buildTarget": "atr-webui-client:build:production"
+              "buildTarget": "eye:build:production"
             },
             "development": {
-              "buildTarget": "atr-webui-client:build:development"
+              "buildTarget": "eye:build:development"
             }
           },
           "defaultConfiguration": "development",
           "options": {
-            "proxyConfig": "proxy.conf.json",
+            "proxyConfig": "projects/eye/proxy.conf.json",
             "host": "atr-dev.localhost",
             "ssl": true,
             "sslCert": "../../.scratch/credentials/tls_0-self-signed.cert",
@@ -86,9 +86,29 @@
           }
         },
         "test": {
-          "builder": "@angular/build:unit-test"
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "tsconfig.spec.json",
+            "include": [
+              "**/*.spec.ts",
+              "../../platform/src/**/*.spec.ts",
+              "../../reports/src/**/*.spec.ts"
+            ]
+          }
         }
       }
+    },
+    "platform": {
+      "projectType": "library",
+      "root": "projects/platform",
+      "sourceRoot": "projects/platform/src",
+      "prefix": "app"
+    },
+    "reports": {
+      "projectType": "library",
+      "root": "projects/reports",
+      "sourceRoot": "projects/reports/src",
+      "prefix": "app"
     }
   }
 }

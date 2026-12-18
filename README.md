@@ -42,7 +42,7 @@ files.
 | `src/ATR.Web.PlatformModel` | the API's envelope types and the session's request and payload types |
 | `src/ATR.Web.ServiceInterface` | the reports feature: its endpoints, and the snapshot reader and the verdicts (`Records/`) |
 | `src/ATR.Web.ServiceModel` | the reports' request, payload and envelope types |
-| `src/ATR.Web.Client` | the Angular client, which builds into `src/ATR.Web.Eye/wwwroot`; its `src/api/` is generated from `openapi.json` |
+| `src/ATR.Web.Client` | the Angular workspace: the platform library (`projects/platform`: sign-in, sign-out, errors and paging, with no ATR type), the reports library (`projects/reports`: the overview and report pages) and the `eye` application, which builds into `src/ATR.Web.Eye/wwwroot`; each library's `src/api/` is generated from `openapi.json` |
 | `tests/ATR.Web.Tests` | the backend's NUnit tests; `tests/fixtures/` holds the snapshots they read |
 | `libs/atr-bindings` | a library kept apart, which a package is meant to replace: `DagNodes.ATR.Contracts`, the strict decoder of `ai-tools-records(5)` with its severities and the exit fold, which references .NET alone, and its tests with the vectors they replay |
 | `packaging/` | the systemd units, the collector that saves the snapshots, the certificate script and `install.sh`; `tests/packaging/` holds their shell tests |

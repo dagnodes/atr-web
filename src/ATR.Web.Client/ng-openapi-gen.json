@@ -1,7 +1,5 @@
 {
   "$schema": "node_modules/ng-openapi-gen/ng-openapi-gen-schema.json",
-  "input": "openapi.json",
-  "output": "src/api",
   "camelizeModelNames": false,
   "ignoreUnusedModels": false,
   "removeStaleFiles": true,

@@ -1,0 +1,14 @@
+/* The platform library on its own. `verify.sh client` compiles it with this file: `paths` names no library of the
+   workspace and `rootDir` is the library's source, so an import of the reports library, by its name or by a relative
+   path, fails the gate. The library is reusable outside this repository while it holds no ATR type. */
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "paths": {},
+    "types": [],
+    "noEmit": true
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.spec.ts"]
+}

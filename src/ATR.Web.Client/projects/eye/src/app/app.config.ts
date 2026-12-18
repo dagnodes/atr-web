@@ -1,0 +1,26 @@
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core';
+import { provideRouter, withComponentInputBinding } from '@angular/router';
+import { PLATFORM_TEXTS, PlatformTexts, errorInterceptor } from '@dagnodes/atr-web-platform';
+import { routes } from './app.routes';
+
+/** What the platform's pages say of ATR Eye: its name, its key, its unit and the snapshot it reads. */
+const TEXTS: PlatformTexts = {
+  application: 'ATR Web',
+  keyPurpose: "The reports describe this host's security state, so reading them needs an API key.",
+  keyFile: { writtenBy: 'install.sh', path: '~/.config/atr-web/eye/api-key' },
+  errors: {
+    '0': 'The service did not answer. Check that atr-web-eye is running.',
+    '503':
+      'The report snapshot could not be read. Check the snapshot timer and the snapshot directory.',
+  },
+};
+
+export const appConfig: ApplicationConfig = {
+  providers: [
+    provideBrowserGlobalErrorListeners(),
+    provideRouter(routes, withComponentInputBinding()),
+    provideHttpClient(withInterceptors([errorInterceptor])),
+    { provide: PLATFORM_TEXTS, useValue: TEXTS },
+  ],
+};
