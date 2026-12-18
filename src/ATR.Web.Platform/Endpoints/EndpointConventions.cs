@@ -1,7 +1,13 @@
+using System.Text.Json;
+using ATR.Web.Platform.Errors;
 using ATR.Web.PlatformModel.Types;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace ATR.Web.Platform.Endpoints;
 
@@ -27,18 +33,63 @@ public static class EndpointConventions
         StatusCodes.Status503ServiceUnavailable,
     ];
 
-    /// <summary>Declares <typeparamref name="TEnvelope"/> as the body of every status the endpoint returns, in OpenAPI
-    /// and to <c>EnvelopeErrorWriter</c>.</summary>
+    /// <summary>
+    /// Declares <typeparamref name="TEnvelope"/> as the body of every status the endpoint returns, in OpenAPI
+    /// and to <c>EnvelopeErrorWriter</c>, and writes the endpoint's success whole or not at all
+    /// (<see cref="WriteWholeAsync{TEnvelope}"/>).
+    /// </summary>
     public static RouteHandlerBuilder ProducesEnvelope<TEnvelope>(this RouteHandlerBuilder builder)
         where TEnvelope : class, IHasResponseStatus, new()
     {
-        builder.WithMetadata(new EnvelopeMetadata(typeof(TEnvelope)));
+        builder.WithMetadata(new EnvelopeMetadata(typeof(TEnvelope)), new ConventionMark(typeof(TEnvelope)));
+        builder.AddEndpointFilter(WriteWholeAsync<TEnvelope>);
         foreach (var statusCode in ResponseStatusCodes)
         {
             builder.Produces<TEnvelope>(statusCode, "application/json");
         }
 
         return builder;
+    }
+
+    /// <summary>
+    /// Serializes a success completely, once, with the HTTP JSON options, before any byte of it is sent. A result
+    /// that writes its value to the response as it serializes it cannot take back what it wrote: an exception from
+    /// a getter or a converter part-way reached a client as a 500 whose body began with the success, or as a 200
+    /// that ended mid-body. Here such an exception is thrown before the first byte, so the error pipeline answers
+    /// with its ordinary 500 envelope.
+    /// </summary>
+    /// <remarks>
+    /// <para>A handler returns <c>Ok&lt;TEnvelope&gt;</c>, a <c>Results&lt;…&gt;</c> union that holds one, or an
+    /// <see cref="EnvelopeErrorResult"/>, which stays on its own writer. Any other result is refused with an
+    /// exception before it runs, since it would write to the response by itself.</para>
+    /// <para>Not covered: a connection that ends while the bytes are sent, the error writer, which serializes the
+    /// declared envelope itself, and a handler that writes to the response before it returns.</para>
+    /// </remarks>
+    private static async ValueTask<object?> WriteWholeAsync<TEnvelope>(EndpointFilterInvocationContext context,
+        EndpointFilterDelegate next)
+        where TEnvelope : class, IHasResponseStatus, new()
+    {
+        var result = await next(context).ConfigureAwait(false);
+        if (result is INestedHttpResult union)
+        {
+            result = union.Result;
+        }
+
+        switch (result)
+        {
+            case Ok<TEnvelope> { Value: { } envelope }:
+                var options = context.HttpContext.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value;
+                return new WholeEnvelopeResult(JsonSerializer.SerializeToUtf8Bytes(envelope, options.SerializerOptions));
+            case EnvelopeErrorResult:
+                return result;
+            // A parameter that did not bind: the handler was not called, and the status pages write the envelope.
+            case EmptyHttpResult when context.HttpContext.Response.StatusCode >= StatusCodes.Status400BadRequest:
+                return result;
+            default:
+                throw new InvalidOperationException(
+                    $"An endpoint that declares {typeof(TEnvelope).Name} returned {result?.GetType().Name ?? "null"}; "
+                    + $"it returns Ok<{typeof(TEnvelope).Name}> or an EnvelopeErrorResult.");
+        }
     }
 
     /// <summary>Lets the endpoint answer a request that carries no API key and no session: the sign-in, which
@@ -49,7 +100,10 @@ public static class EndpointConventions
     /// <summary>
     /// Throws <see cref="InvalidOperationException"/> naming every endpoint under <c>/api</c> that lacks
     /// <see cref="ProducesEnvelope{TEnvelope}"/> or <c>WithName</c>. <c>Program</c> calls it after the last endpoint is
-    /// mapped, so the host does not start with an endpoint whose errors would fall back to a framework body.
+    /// mapped, so the host does not start with an endpoint whose errors would fall back to a framework body or
+    /// whose success is written as it is serialized. The call is known by <see cref="ConventionMark"/>, which no
+    /// other code can build: an <see cref="EnvelopeMetadata"/> a caller adds by itself declares a body and installs
+    /// nothing. The mark shows that the convention ran, not what the handler does with the response.
     /// </summary>
     public static void VerifyApiEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -58,7 +112,8 @@ public static class EndpointConventions
             .SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>()
             .Where(endpoint => IsApiRoute(endpoint.RoutePattern.RawText))
-            .Where(endpoint => endpoint.Metadata.GetMetadata<EnvelopeMetadata>() is null
+            .Where(endpoint => endpoint.Metadata.GetMetadata<ConventionMark>() is not { } mark
+                               || endpoint.Metadata.GetMetadata<EnvelopeMetadata>()?.EnvelopeType != mark.EnvelopeType
                                || endpoint.Metadata.GetMetadata<IEndpointNameMetadata>() is null)
             .Select(endpoint => endpoint.DisplayName ?? endpoint.RoutePattern.RawText)
             .ToList();
@@ -68,6 +123,10 @@ public static class EndpointConventions
                 "These /api endpoints lack ProducesEnvelope<T>() or WithName(): " + string.Join(", ", offenders));
         }
     }
+
+    /// <summary>What <see cref="ProducesEnvelope{TEnvelope}"/> alone leaves on an endpoint, beside the filter it
+    /// installs, which an endpoint does not show.</summary>
+    private sealed record ConventionMark(Type EnvelopeType);
 
     private static bool IsApiRoute(string? pattern)
     {

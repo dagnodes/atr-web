@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using ATR.Web.Platform.Endpoints;
 using ATR.Web.Platform.Errors;
+using ATR.Web.PlatformModel.Types;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -178,6 +179,33 @@ public sealed class EnvelopeStartupCheckTests
             TestHost.Build("Production", app => app.MapGet("/api/anonymous", () => TypedResults.Ok(new GetProbeResponseDTO()))
                 .ProducesEnvelope<GetProbeResponseDTO>()));
         Assert.That(thrown!.Message, Does.Contain("/api/anonymous"));
+    }
+
+    /// <summary>The metadata is public, so a route can carry it without the convention that installs the whole
+    /// write beside it: such a route answered 200 with a plain-text body. The start reads the convention's own
+    /// mark.</summary>
+    [Test]
+    public void AnApiEndpointWithTheEnvelopeMetadataAloneStopsTheBuild()
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/api/marked", () => "x")
+                .WithMetadata(new EnvelopeMetadata(typeof(GetProbeResponseDTO)))
+                .Produces<GetProbeResponseDTO>(StatusCodes.Status200OK, "application/json")
+                .WithName("GetMarked")));
+        Assert.That(thrown!.Message, Does.Contain("/api/marked"));
+    }
+
+    /// <summary>The error writer reads the last metadata of an endpoint: a second one, of another envelope, would
+    /// have it write an envelope the convention did not declare.</summary>
+    [Test]
+    public void AnApiEndpointWhoseEnvelopeMetadataIsNotTheConventionsStopsTheBuild()
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/api/remarked", () => TypedResults.Ok(new GetProbeResponseDTO()))
+                .ProducesEnvelope<GetProbeResponseDTO>()
+                .WithMetadata(new EnvelopeMetadata(typeof(ErrorResponse)))
+                .WithName("GetRemarked")));
+        Assert.That(thrown!.Message, Does.Contain("/api/remarked"));
     }
 
     [Test]

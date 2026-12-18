@@ -33,7 +33,7 @@ public sealed class TlsTests
     private static readonly TestPair Leaf = TestPki.Leaf(Intermediate, AtrLocalhost);
     private static readonly TlsFiles Chain = TestPki.TlsFilesOf(TestPki.Files("50-operator", Leaf, [Intermediate], Root));
 
-    private sealed record Listener(WebApplication App, IReadOnlyList<int> Ports) : IAsyncDisposable
+    internal sealed record Listener(WebApplication App, IReadOnlyList<int> Ports) : IAsyncDisposable
     {
         public ValueTask DisposeAsync() => App.DisposeAsync();
     }
@@ -49,15 +49,17 @@ public sealed class TlsTests
     /// <summary>Starts the application on Kestrel with <paramref name="sockets"/> passed, or on an ephemeral port of
     /// <c>Listen:Url</c> without them. The sockets' descriptors pass to Kestrel, which closes them: their handles are
     /// marked invalid and the sockets are never disposed, since a dispose shuts a socket down through its
-    /// descriptor whatever the handle's state.</summary>
-    private static async Task<Listener> StartAsync(int sockets = 0, TlsFiles? tls = null,
-        Action<WebApplication>? mapEndpoints = null)
+    /// descriptor whatever the handle's state. <paramref name="configure"/> runs before <c>Program.Build</c>, as
+    /// <see cref="TestHost"/>'s does.</summary>
+    internal static async Task<Listener> StartAsync(int sockets = 0, TlsFiles? tls = null,
+        Action<WebApplication>? mapEndpoints = null, Action<WebApplicationBuilder>? configure = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.Configuration["Snapshots:Root"] = RepositoryPaths.Fixture("clean");
         builder.Configuration["CREDENTIALS_DIRECTORY"] = TestCredentials.Directory;
         builder.Configuration["Listen:Url"] = "https://127.0.0.1:0";
         builder.Services.AddSingleton(tls ?? Chain);
+        configure?.Invoke(builder);
         var ports = new List<int>();
         if (sockets > 0)
         {
@@ -98,7 +100,7 @@ public sealed class TlsTests
 
     /// <summary>A client that trusts <see cref="Root"/> alone, with no network, that reaches
     /// <c>https://atr.localhost:&lt;port&gt;</c> on the loopback address.</summary>
-    private static HttpClient ClientFor(int port)
+    internal static HttpClient ClientFor(int port)
     {
         var handler = new SocketsHttpHandler
         {
