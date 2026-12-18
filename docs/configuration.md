@@ -28,9 +28,11 @@ No proxy stands in front of the service, so it reads no forwarding header, and
 
 ## The collector's timeouts
 
-`atr-web-collector.service` runs the reports one at a time, each under a timeout of its own. A report still running
-at its timeout is ended, with SIGTERM and then SIGKILL to its process group, and is published as `failed` with the
-error code `timed-out`; the next report runs. A drop-in of the unit sets a timeout as an `Environment=` line, in whole
+`atr-web-collector.service` runs the reports one at a time, each in a process group of its own and under a timeout
+of its own. A report still running at its timeout is ended, with SIGTERM and then SIGKILL to its process group, and
+is published as `failed` with the error code `timed-out`; the next report runs. What a command leaves running in its
+group when it exits is ended the same way, and a capture is published only once its group is gone, so nothing of the
+command writes to it afterwards. A drop-in of the unit sets a timeout as an `Environment=` line, in whole
 seconds from 1 to 99999. A value outside that form stops the run before its first report, and the journal names the
 variable.
 
@@ -42,11 +44,11 @@ variable.
 | `ATR_WEB_TIMEOUT_STATUS` | `60` | `ai-tools-admin status` |
 | `ATR_WEB_TIMEOUT_AUDIT` | `120` | `ai-tools audit` |
 | `ATR_WEB_TIMEOUT_VERSION` | `10` | `ai-tools-admin --version`, read once per run |
-| `ATR_WEB_TIMEOUT_KILL_AFTER` | `10` | the time from SIGTERM to SIGKILL, once per command |
+| `ATR_WEB_TIMEOUT_KILL_AFTER` | `10` | the time from SIGTERM to SIGKILL, once per command; a group still there a second after its SIGKILL fails the capture, and the report keeps its previous one |
 
-The timeouts fit the unit, and the unit fits the timer: the five reports' timeouts, the version's, the kill-after
-time of each of the six commands and a minute for the writes stay under `TimeoutStartSec` (10 minutes), which stays
-under the timer's interval (15 minutes). The defaults come to 580 of the 600 seconds. A host whose reports take longer
+The timeouts fit the unit, and the unit fits the timer: the five reports' timeouts, the version's, for each of the
+six commands the kill-after time and a second more, and a minute for the writes stay under `TimeoutStartSec`
+(10 minutes), which stays under the timer's interval (15 minutes). The defaults come to 586 of the 600 seconds. A host whose reports take longer
 raises a timeout together with `TimeoutStartSec`, and the interval as well where the sum passes it:
 
 ```ini

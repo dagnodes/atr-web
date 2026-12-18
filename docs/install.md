@@ -87,6 +87,21 @@ lists. A directory service can leave members out of a group's record and account
 that takes accounts from one, confirm with the directory that no account has the group, as a member or as its
 primary group.
 
+## A report the collector refuses
+
+Each report has its directory in `/var/lib/atr-web/snapshots/reports`, and its `current` links to its latest
+capture. The collector publishes over that form alone. It refuses a report whose directory holds captures and no
+`current`, or a `current` that is not a link to one of them, and leaves the captures as they are. The journal names the
+directory (`sudo journalctl -u atr-web-collector.service`), and the closing lines of `install.sh` name the report.
+Move the directory aside, which keeps its captures for inspection, and the next collection starts the report again:
+
+```bash
+sudo mv -T /var/lib/atr-web/snapshots/reports/audit /var/lib/atr-web/set-aside-audit
+sudo systemctl start atr-web-collector.service
+```
+
+Removing `current` alone does not restore a report: the collector then refuses its captures too.
+
 ## The port's SELinux type
 
 `nginx_upstream_port_t` is not part of Red Hat's policy: the module `selinux/policy/nginx_upstream.cil` declares

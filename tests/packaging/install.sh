@@ -806,7 +806,7 @@ closing() {
     # The variables and the three stubs are read by the function the eval defines, which ShellCheck does not see.
     # shellcheck disable=SC2034,SC2317
     (
-        eval "$(sed -n -e '/^uncollected_report() {$/,/^}$/p' -e '/^remaining_steps() {$/,/^}$/p' "${INSTALL}")"
+        eval "$(sed -n -e '/^get_collection_state() {$/,/^}$/p' -e '/^remaining_steps() {$/,/^}$/p' "${INSTALL}")"
         # Transition: remaining_steps calls the step that names the units of an install under the atr-webui names.
         eval "$(sed -n -e '/^earlier_units() {$/,/^}$/p' -e '/^earlier_units_step() {$/,/^}$/p' "${INSTALL}")"
         eval "$(grep -E '^readonly (EARLIER_UNITS|TRANSITION_DOC)=' "${INSTALL}")"
@@ -844,26 +844,36 @@ check "the closing lines print for a pair without a root" closing "${scratch}/ro
 check "curl is given no root the pair lacks" fails grep -q -- '--cacert' "${scratch}/closing"
 check "and still both curl lines" test "$(grep -c '^  curl -s ' "${scratch}/closing")" = 2
 
-# The line that offers the first collection prints while a report has no published capture. remaining_steps reads the
-# host's snapshot tree, so uncollected_report is taken from the script and called on scratch trees.
-eval "$(sed -n '/^uncollected_report() {$/,/^}$/p' "${INSTALL}")"
+# The line that offers the first collection prints while a report has no capture, and a report the collector refuses
+# is named apart. remaining_steps reads the host's snapshot tree, so get_collection_state is taken from the script and
+# called on scratch trees.
+eval "$(sed -n '/^get_collection_state() {$/,/^}$/p' "${INSTALL}")"
+state_is() { test "$(get_collection_state "$1" "$2")" = "$3"; }
 captures_tree="${scratch}/first-collection"
 mkdir -p "${captures_tree}"
-check "a tree without reports/ offers the first collection" uncollected_report "${captures_tree}"
+check "a tree without reports/ is uncollected" state_is "${captures_tree}" layout uncollected
 for report in layout post-upgrade assets status; do
     mkdir -p "${captures_tree}/reports/${report}/20261105T120000Z"
     ln -s 20261105T120000Z "${captures_tree}/reports/${report}/current"
 done
-check "a tree where one report has no capture still offers it" uncollected_report "${captures_tree}"
+check "a report with a current that resolves to a capture is collected" state_is "${captures_tree}" layout collected
+check "a report beside them without a directory is uncollected" state_is "${captures_tree}" audit uncollected
+mkdir -p "${captures_tree}/reports/audit/.partial-20261105T120016Z"
+check "a report with nothing but a partial capture is uncollected" state_is "${captures_tree}" audit uncollected
 mkdir -p "${captures_tree}/reports/audit/20261105T120016Z"
+check "a report with a capture and no current is damaged" state_is "${captures_tree}" audit damaged
 ln -s 20261105T120016Z "${captures_tree}/reports/audit/current"
-check "a tree where every report has a capture does not" fails uncollected_report "${captures_tree}"
+check "once it has a current it is collected" state_is "${captures_tree}" audit collected
 ln -sfn 20261105T110000Z "${captures_tree}/reports/audit/current"
-check "a current that names no capture offers it again" uncollected_report "${captures_tree}"
+check "a current that names no capture is damaged" state_is "${captures_tree}" audit damaged
+rm "${captures_tree}/reports/assets/current"
+printf '20261105T120000Z\n' > "${captures_tree}/reports/assets/current"
+check "a file named current is damaged" state_is "${captures_tree}" assets damaged
 earlier_tree="${scratch}/earlier-layout"
 mkdir -p "${earlier_tree}/runs/20261105T120000Z"
 ln -s runs/20261105T120000Z "${earlier_tree}/current"
-check "a current of the layout before one capture per report is no capture" uncollected_report "${earlier_tree}"
+check "a current of the layout before one capture per report leaves the report uncollected" \
+    state_is "${earlier_tree}" layout uncollected
 
 # Some lines depend on the host's own paths (the first collection) and do not print above, so
 # every printed command is also read from the script: a command begins two spaces in, and a comment or the second

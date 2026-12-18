@@ -762,14 +762,21 @@ for unit in "${UNITS[@]}"; do
 done
 systemctl daemon-reload
 
-# uncollected_report <snapshot root>: true while a report has no published capture, `reports/<report>/current`
-# resolving to it, so the closing lines offer the first collection until each report has one.
-uncollected_report() {
-    local report
-    for report in layout post-upgrade assets status audit; do
-        [[ -e "$1/reports/${report}/current" ]] || return 0
-    done
-    return 1
+# get_collection_state <snapshot root> <report>: `collected` where reports/<report>/current is a link that resolves to
+# a capture directory; `uncollected` where the report has no current and no capture, so the collector starts it;
+# `damaged` otherwise, a current that is not such a link or captures without one, which atr-web-collector.sh refuses
+# to publish over and leaves for the operator.
+get_collection_state() {
+    local dir="$1/reports/$2"
+    if [[ -L "${dir}/current" && -d "${dir}/current" ]]; then
+        printf 'collected\n'
+    elif [[ ! -e "${dir}/current" && ! -L "${dir}/current" ]] && ! { [[ -d "${dir}" ]] \
+        && find "${dir}" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]{8}T[0-9]{6}Z' \
+            -print -quit | grep -q .; }; then
+        printf 'uncollected\n'
+    else
+        printf 'damaged\n'
+    fi
 }
 
 # remaining_steps: what a host install prints last, the commands that remain and the ones that check the run. It
@@ -794,6 +801,20 @@ remaining_steps() {
     # The operator pastes the lines below into a shell of their own account, so each command that needs root carries
     # sudo, as README.md has it. journalctl is one of them: for an account outside the journal's groups it prints that
     # account's entries alone, which reads as "no warning" when the units logged one.
+    # A report the collector refuses is named here, with the move that keeps its captures; the next collection then
+    # starts it again.
+    local report uncollected=no
+    for report in layout post-upgrade assets status audit; do
+        case "$(get_collection_state /var/lib/atr-web/snapshots "${report}")" in
+            uncollected) uncollected=yes ;;
+            damaged)
+                printf 'install.sh: the collector does not publish over /var/lib/atr-web/snapshots/reports/%s (captures without a current, or a current that names none);\n' \
+                    "${report}"
+                printf '            sudo mv -T /var/lib/atr-web/snapshots/reports/%s /var/lib/atr-web/set-aside-%s keeps them, and the next collection starts the report again\n' \
+                    "${report}" "${report}"
+                ;;
+        esac
+    done
     printf '\nInstalled. Remaining steps:\n'
     if [[ "${label_port}" == no ]]; then
         printf '  (tcp/%s was not labelled: sudo semanage port -l | grep -w %s shows its type, and no line means\n' \
@@ -807,7 +828,7 @@ remaining_steps() {
         printf '  sudo systemctl restart atr-web-eye.service  # loads this build, the keys and the certificates in %s\n' \
             "${ETC}"
     fi
-    if uncollected_report /var/lib/atr-web/snapshots; then
+    if [[ "${uncollected}" == yes ]]; then
         printf '  sudo systemctl start atr-web-collector.service  # the first capture of each report\n'
     fi
     printf '\nThen check the host run:\n'
