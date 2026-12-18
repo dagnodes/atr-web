@@ -42,7 +42,12 @@ public static class EndpointConventions
         where TEnvelope : class, IHasResponseStatus, new()
     {
         builder.WithMetadata(new EnvelopeMetadata(typeof(TEnvelope)), new ConventionMark(typeof(TEnvelope)));
-        builder.AddEndpointFilter(WriteWholeAsync<TEnvelope>);
+        // Placed first, not added: the filters of the endpoint's groups and those the endpoint took before this
+        // call are in the list already, and one added later is appended. So this filter is outside every other,
+        // and a filter that answers in the handler's place, or replaces its result, returns to this one and not
+        // to the response. A finally convention would run after the request delegate is built from the list.
+        builder.Add(endpoint => endpoint.FilterFactories.Insert(0,
+            (_, next) => context => WriteWholeAsync<TEnvelope>(context, next)));
         foreach (var statusCode in ResponseStatusCodes)
         {
             builder.Produces<TEnvelope>(statusCode, "application/json");
@@ -59,9 +64,12 @@ public static class EndpointConventions
     /// with its ordinary 500 envelope.
     /// </summary>
     /// <remarks>
-    /// <para>A handler returns <c>Ok&lt;TEnvelope&gt;</c>, a <c>Results&lt;…&gt;</c> union that holds one, or an
-    /// <see cref="EnvelopeErrorResult"/>, which stays on its own writer. Any other result is refused with an
-    /// exception before it runs, since it would write to the response by itself.</para>
+    /// <para>A handler, or a filter in its place, returns <c>Ok&lt;TEnvelope&gt;</c>, a <c>Results&lt;…&gt;</c> union
+    /// that holds one, or an <see cref="EnvelopeErrorResult"/>, which stays on its own writer. Any other result is
+    /// refused with an exception before it runs, since it would write to the response by itself.</para>
+    /// <para>An exception of the handler keeps what it declares (<see cref="IHasStatusCode"/>): a 410, a 503. One
+    /// thrown while the envelope is serialized does not: it is wrapped, so a getter that throws such an exception
+    /// is a 500 and its message stays in the log.</para>
     /// <para>Not covered: a connection that ends while the bytes are sent, the error writer, which serializes the
     /// declared envelope itself, and a handler that writes to the response before it returns.</para>
     /// </remarks>
@@ -69,6 +77,9 @@ public static class EndpointConventions
         EndpointFilterDelegate next)
         where TEnvelope : class, IHasResponseStatus, new()
     {
+        // The framework sets the status of a parameter that did not bind before the first filter runs, and then
+        // does not call the handler. A status the handler sets is read after it and is not this.
+        var unbound = context.HttpContext.Response.StatusCode >= StatusCodes.Status400BadRequest;
         var result = await next(context).ConfigureAwait(false);
         if (result is INestedHttpResult union)
         {
@@ -78,17 +89,32 @@ public static class EndpointConventions
         switch (result)
         {
             case Ok<TEnvelope> { Value: { } envelope }:
-                var options = context.HttpContext.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value;
-                return new WholeEnvelopeResult(JsonSerializer.SerializeToUtf8Bytes(envelope, options.SerializerOptions));
+                return new WholeEnvelopeResult(Serialize(envelope, context.HttpContext));
             case EnvelopeErrorResult:
                 return result;
-            // A parameter that did not bind: the handler was not called, and the status pages write the envelope.
-            case EmptyHttpResult when context.HttpContext.Response.StatusCode >= StatusCodes.Status400BadRequest:
+            // The status pages write the envelope of the 400.
+            case EmptyHttpResult when unbound:
                 return result;
             default:
                 throw new InvalidOperationException(
                     $"An endpoint that declares {typeof(TEnvelope).Name} returned {result?.GetType().Name ?? "null"}; "
                     + $"it returns Ok<{typeof(TEnvelope).Name}> or an EnvelopeErrorResult.");
+        }
+    }
+
+    private static byte[] Serialize<TEnvelope>(TEnvelope envelope, HttpContext context)
+    {
+        var options = context.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value;
+        try
+        {
+            return JsonSerializer.SerializeToUtf8Bytes(envelope, options.SerializerOptions);
+        }
+        catch (Exception exception)
+        {
+            // Whatever the exception is where a handler throws it, here a getter or a converter threw it: the
+            // wrapper declares no status, so the answer is the generic 500.
+            throw new InvalidOperationException($"The {typeof(TEnvelope).Name} of a success could not be serialized.",
+                exception);
         }
     }
 

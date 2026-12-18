@@ -104,9 +104,10 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
   refuses to start when one lacks either. An unknown `/api/*` route returns `ErrorResponse`. The routes read with
   GET; `POST` and `DELETE /api/session` are the ones that do not, and they change a cookie, not the host.
 - A success is written whole or not at all: `ProducesEnvelope` serializes the envelope once, completely, before
-  a byte of it is sent, so a failure while it is serialized is the ordinary 500 envelope. A handler returns
-  `Ok<TResponseDTO>`, a `Results<…>` that holds one, or an `EnvelopeErrorResult`; any other result is a 500, and
-  a handler does not write to the response itself (`WholeEnvelopeTests`).
+  a byte of it is sent, so a failure while it is serialized is the ordinary 500 envelope, whatever status the
+  exception declares where a handler throws it. A handler returns `Ok<TResponseDTO>`, a `Results<…>` that holds
+  one, or an `EnvelopeErrorResult`; any other result is a 500, from an endpoint filter of a group or of the
+  endpoint too, and a handler does not write to the response itself (`WholeEnvelopeTests`).
 - An ATR exit code describes the host, not the request: a report whose collection found problems is a 200 with
   its verdict in `Result`, and a fault of its capture's files is the report's `snapshotErrorCode`; `errorCode` is
   the envelope's alone. `EndpointTests`, `AccessTests` and `ErrorEnvelopeTests` assert the status codes.
