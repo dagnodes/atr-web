@@ -54,6 +54,9 @@ public static class EndpointConventions
         // the finally conventions run, so what is first here is what answers: anything else stops the build of
         // the endpoint, which the start runs. The lambda captures nothing, so a second call for the same envelope
         // inserts this same delegate, and it is counted.
+        // Not caught: a convention that puts a filter ahead of this one together with a finally convention,
+        // registered before this call, that takes that filter out of the list again. The delegate was built
+        // with it and this check reads a list without it. That takes two conventions written for the purpose.
         builder.Finally(endpoint =>
         {
             if (endpoint.FilterFactories.Count(factory => ReferenceEquals(factory, whole)) != 1
@@ -90,7 +93,9 @@ public static class EndpointConventions
     /// thrown while the envelope is serialized does not: it is wrapped, so a getter that throws such an exception
     /// is a 500 and its message stays in the log.</para>
     /// <para>Not covered: a connection that ends while the bytes are sent, the error writer, which serializes the
-    /// declared envelope itself, and a handler that writes to the response before it returns.</para>
+    /// declared envelope itself, a handler that writes to the response before it returns, and a filter that
+    /// a pair of conventions places outside this one and hides from the check of
+    /// <see cref="ProducesEnvelope{TEnvelope}"/>.</para>
     /// </remarks>
     private static async ValueTask<object?> WriteWholeAsync<TEnvelope>(EndpointFilterInvocationContext context,
         EndpointFilterDelegate next)
