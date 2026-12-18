@@ -7,7 +7,7 @@ namespace ATR.Web.ServiceInterface.Endpoints;
 
 /// <summary>A validated <c>/records</c> query: the page size, the severity filter, the id of the report's capture
 /// a page is read from (null: the capture <c>current</c> links to) and the position the page starts at.</summary>
-internal sealed record RecordQuery(int Limit, AtrSeverity? Severity, string? SnapshotId, int Position);
+internal sealed record RecordQuery(int Limit, AtrRecordSeverity? Severity, string? SnapshotId, int Position);
 
 /// <summary>
 /// Validates the query parameters of <c>/api/reports/{report}/records</c>: <c>limit</c> by the paging contract's
@@ -24,13 +24,13 @@ internal static class QueryValidation
 
         var pageSize = PageParameters.ReadLimit(limit, errors);
 
-        AtrSeverity? filter = null;
+        AtrRecordSeverity? filter = null;
         if (severity is not null)
         {
-            filter = RecordCursorCodec.TryParseSeverity(severity);
+            filter = AtrRecordSeverities.TryParse(severity);
             if (filter is null)
             {
-                errors.Add(Error("UnknownValue", "severity", "severity is one of ok, info, attention, unreadable."));
+                errors.Add(Error("UnknownValue", "severity", $"severity is one of {AtrRecordSeverities.TokenList}."));
             }
         }
 

@@ -12,7 +12,7 @@ public sealed class RecordCursorTests
 {
     private static readonly byte[] Key = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
 
-    private static readonly RecordCursor Cursor = new("layout", "20261105T120000Z", 50, AtrSeverity.Attention);
+    private static readonly RecordCursor Cursor = new("layout", "20261105T120000Z", 50, AtrRecordSeverity.Attention);
 
     private static string Sign(string json)
     {
@@ -55,7 +55,7 @@ public sealed class RecordCursorTests
         {
             foreach (var report in ReportNames.All)
             {
-                var largest = new RecordCursor(report.Name, "20261105T120000Z", int.MaxValue, AtrSeverity.Unreadable);
+                var largest = new RecordCursor(report.Name, "20261105T120000Z", int.MaxValue, AtrRecordSeverity.Unreadable);
                 Assert.That(codec.TryDecode(codec.Encode(largest)), Is.EqualTo(largest), report.Name);
             }
         }

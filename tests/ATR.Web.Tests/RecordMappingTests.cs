@@ -37,12 +37,12 @@ public sealed class RecordMappingTests
     [Test]
     public void AUtf8RowMapsWithoutCompanionValues()
     {
-        var info = RecordMapping.ToInfo(Row());
+        var info = RecordMapping.ToRecord(Row()).Record;
         using (Assert.EnterMultipleScope())
         {
             Assert.That(info.ObservedAt, Is.EqualTo(new DateTimeOffset(2026, 11, 5, 12, 0, 4, TimeSpan.Zero)));
             Assert.That(info.OccurredAt, Is.Null);
-            Assert.That(info.Severity, Is.EqualTo(AtrSeverity.Attention));
+            Assert.That(info.Severity, Is.EqualTo(AtrRecordSeverity.Attention));
             Assert.That(info.SeverityRaw, Is.Null);
             Assert.That(info.Operator, Is.Null, "an empty operator is a host-wide row");
             Assert.That(info.Item, Is.Empty);
@@ -54,8 +54,8 @@ public sealed class RecordMappingTests
     [Test]
     public void BytesThatAreNotUtf8TravelAsBase64BesideTheirLossyText()
     {
-        var info = RecordMapping.ToInfo(Row(("operator", @"null\xff.pointer"), ("item", @"caf\\xc3\tk"),
-            ("subject", @"/srv/caf\xe9")));
+        var info = RecordMapping.ToRecord(Row(("operator", @"null\xff.pointer"), ("item", @"caf\\xc3\tk"),
+            ("subject", @"/srv/caf\xe9"))).Record;
         using (Assert.EnterMultipleScope())
         {
             Assert.That(info.Operator!.Text, Is.EqualTo("null�.pointer"));
@@ -70,15 +70,21 @@ public sealed class RecordMappingTests
     [Test]
     public void AnUnknownSeverityReadsAsAttentionAndKeepsItsToken()
     {
-        var info = RecordMapping.ToInfo(Row(("severity", "advisory")));
-        Assert.That((info.Severity, info.SeverityRaw), Is.EqualTo((AtrSeverity.Attention, "advisory")));
+        var (info, severity) = RecordMapping.ToRecord(Row(("severity", "advisory")));
+        Assert.That((info.Severity, info.SeverityRaw, severity),
+            Is.EqualTo((AtrRecordSeverity.Attention, "advisory", RecordSeverity.Attention)));
     }
 
-    [Test]
-    public void EverySeverityOfTheStreamHasTheApiSeverityOfItsName()
+    [TestCase("ok", RecordSeverity.Ok, AtrRecordSeverity.Ok, null)]
+    [TestCase("info", RecordSeverity.Info, AtrRecordSeverity.Info, null)]
+    [TestCase("attention", RecordSeverity.Attention, AtrRecordSeverity.Attention, null)]
+    [TestCase("unreadable", RecordSeverity.Unreadable, AtrRecordSeverity.Unreadable, null)]
+    [TestCase("OK", RecordSeverity.Attention, AtrRecordSeverity.Attention, "OK")]
+    public void TheRecordAndTheFoldReadOneSeverityFromTheRow(string token, RecordSeverity stream, AtrRecordSeverity api,
+        string? raw)
     {
-        Assert.That(Enum.GetValues<RecordSeverity>().Select(severity => RecordMapping.ToSeverity(severity).ToString()),
-            Is.EqualTo(Enum.GetNames<AtrSeverity>()));
+        var (info, severity) = RecordMapping.ToRecord(Row(("severity", token)));
+        Assert.That((severity, info.Severity, info.SeverityRaw), Is.EqualTo((stream, api, raw)));
     }
 
     [TestCase("observed-at", "")]
@@ -88,6 +94,6 @@ public sealed class RecordMappingTests
     [TestCase("item", @"\t")]
     public void ARowTheWireFormatAcceptsAndTheMappingRejectsThrowsFormatException(string column, string wire)
     {
-        Assert.Throws<FormatException>(() => RecordMapping.ToInfo(Row((column, wire))));
+        Assert.Throws<FormatException>(() => RecordMapping.ToRecord(Row((column, wire))));
     }
 }

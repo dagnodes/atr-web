@@ -135,7 +135,7 @@ public static class ReportEndpoints
             parameter.Schema = parameter.Name switch
             {
                 "limit" => PageParameters.LimitSchema(),
-                "severity" => new OpenApiSchemaReference(nameof(AtrSeverity), context.Document),
+                "severity" => new OpenApiSchemaReference(nameof(AtrRecordSeverity), context.Document),
                 "cursor" => PageParameters.CursorSchema(),
                 "snapshot" => new OpenApiSchema { Type = JsonSchemaType.String, Pattern = SnapshotIds.Pattern },
                 _ => parameter.Schema,

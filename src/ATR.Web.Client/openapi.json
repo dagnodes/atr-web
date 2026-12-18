@@ -345,7 +345,7 @@
             "name": "severity",
             "in": "query",
             "schema": {
-              "$ref": "#/components/schemas/AtrSeverity"
+              "$ref": "#/components/schemas/AtrRecordSeverity"
             }
           },
           {
@@ -689,7 +689,7 @@
           }
         }
       },
-      "AtrRecordInfo": {
+      "AtrRecord": {
         "required": [
           "observedAt",
           "code",
@@ -721,7 +721,7 @@
             "type": "string"
           },
           "severity": {
-            "$ref": "#/components/schemas/AtrSeverity"
+            "$ref": "#/components/schemas/AtrRecordSeverity"
           },
           "severityRaw": {
             "type": [
@@ -759,11 +759,47 @@
           }
         }
       },
+      "AtrRecordSeverity": {
+        "enum": [
+          "ok",
+          "info",
+          "attention",
+          "unreadable"
+        ]
+      },
+      "AtrRecordSeverityCounts": {
+        "required": [
+          "ok",
+          "info",
+          "attention",
+          "unreadable"
+        ],
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "info": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "attention": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "unreadable": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "AtrReportDetail": {
         "required": [
           "name",
           "kind",
-          "verdict"
+          "verdict",
+          "stale"
         ],
         "type": "object",
         "properties": {
@@ -800,7 +836,7 @@
             "format": "int32"
           },
           "verdict": {
-            "$ref": "#/components/schemas/AtrVerdict"
+            "$ref": "#/components/schemas/AtrReportVerdict"
           },
           "stale": {
             "type": "boolean"
@@ -811,11 +847,11 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/AtrSeverityCounts"
+                "$ref": "#/components/schemas/AtrRecordSeverityCounts"
               }
             ]
           },
-          "errorCode": {
+          "snapshotErrorCode": {
             "type": [
               "null",
               "string"
@@ -851,7 +887,8 @@
         "required": [
           "name",
           "kind",
-          "verdict"
+          "verdict",
+          "stale"
         ],
         "type": "object",
         "properties": {
@@ -888,7 +925,7 @@
             "format": "int32"
           },
           "verdict": {
-            "$ref": "#/components/schemas/AtrVerdict"
+            "$ref": "#/components/schemas/AtrReportVerdict"
           },
           "stale": {
             "type": "boolean"
@@ -899,11 +936,11 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/AtrSeverityCounts"
+                "$ref": "#/components/schemas/AtrRecordSeverityCounts"
               }
             ]
           },
-          "errorCode": {
+          "snapshotErrorCode": {
             "type": [
               "null",
               "string"
@@ -911,41 +948,12 @@
           }
         }
       },
-      "AtrSeverity": {
-        "enum": [
-          "ok",
-          "info",
-          "attention",
-          "unreadable"
-        ]
-      },
-      "AtrSeverityCounts": {
-        "type": "object",
-        "properties": {
-          "ok": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "info": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "attention": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "unreadable": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
-      "AtrVerdict": {
+      "AtrReportVerdict": {
         "enum": [
           "clean",
           "attention",
           "unreadable",
-          "usage",
+          "usageError",
           "failed",
           "notCollected",
           "malformed"
@@ -1156,7 +1164,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AtrRecordInfo"
+              "$ref": "#/components/schemas/AtrRecord"
             }
           },
           "limit": {

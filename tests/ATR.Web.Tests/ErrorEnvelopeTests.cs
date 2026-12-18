@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using ATR.Web.Platform.Endpoints;
 using ATR.Web.Platform.Errors;
+using ATR.Web.PlatformModel.Types;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -178,6 +179,69 @@ public sealed class EnvelopeStartupCheckTests
             TestHost.Build("Production", app => app.MapGet("/api/anonymous", () => TypedResults.Ok(new GetProbeResponseDTO()))
                 .ProducesEnvelope<GetProbeResponseDTO>()));
         Assert.That(thrown!.Message, Does.Contain("/api/anonymous"));
+    }
+
+    /// <summary>The metadata is public, so a route can carry it without the convention that installs the whole
+    /// write beside it: such a route answered 200 with a plain-text body. The start reads the convention's own
+    /// mark.</summary>
+    [Test]
+    public void AnApiEndpointWithTheEnvelopeMetadataAloneStopsTheBuild()
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/api/marked", () => "x")
+                .WithMetadata(new EnvelopeMetadata(typeof(GetProbeResponseDTO)))
+                .Produces<GetProbeResponseDTO>(StatusCodes.Status200OK, "application/json")
+                .WithName("GetMarked")));
+        Assert.That(thrown!.Message, Does.Contain("/api/marked"));
+    }
+
+    /// <summary>The error writer reads the last metadata of an endpoint: a second one, of another envelope, would
+    /// have it write an envelope the convention did not declare.</summary>
+    [Test]
+    public void AnApiEndpointWhoseEnvelopeMetadataIsNotTheConventionsStopsTheBuild()
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/api/remarked", () => TypedResults.Ok(new GetProbeResponseDTO()))
+                .ProducesEnvelope<GetProbeResponseDTO>()
+                .WithMetadata(new EnvelopeMetadata(typeof(ErrorResponse)))
+                .WithName("GetRemarked")));
+        Assert.That(thrown!.Message, Does.Contain("/api/remarked"));
+    }
+
+    /// <summary>A convention after <c>ProducesEnvelope</c> that puts a filter at the head of the endpoint's list
+    /// would stand outside the whole write, which no <c>AddEndpointFilter</c> does. The endpoint is not built.</summary>
+    [Test]
+    public void AFilterPlacedAheadOfTheConventionsStopsTheBuild()
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/api/ahead", () => TypedResults.Ok(new GetProbeResponseDTO()))
+                .ProducesEnvelope<GetProbeResponseDTO>()
+                .WithName("GetAhead")
+                .Add(endpoint => endpoint.FilterFactories.Insert(0,
+                    (_, _) => _ => ValueTask.FromResult<object?>(TypedResults.Text("bypassed"))))));
+        Assert.That(thrown!.Message, Does.Contain("/api/ahead"));
+    }
+
+    /// <summary>Declared twice, the second filter would stand outside the first and be handed the bytes the first
+    /// made, which is no result it knows: every answer would be a 500.</summary>
+    [Test]
+    public void AnEndpointThatDeclaresAnEnvelopeTwiceStopsTheBuild()
+    {
+        var same = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/api/twice", () => TypedResults.Ok(new GetProbeResponseDTO()))
+                .ProducesEnvelope<GetProbeResponseDTO>()
+                .ProducesEnvelope<GetProbeResponseDTO>()
+                .WithName("GetTwice")));
+        var other = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/api/two", () => TypedResults.Ok(new GetProbeResponseDTO()))
+                .ProducesEnvelope<GetProbeResponseDTO>()
+                .ProducesEnvelope<ErrorResponse>()
+                .WithName("GetTwo")));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(same!.Message, Does.Contain("/api/twice"));
+            Assert.That(other!.Message, Does.Contain("/api/two"));
+        }
     }
 
     [Test]

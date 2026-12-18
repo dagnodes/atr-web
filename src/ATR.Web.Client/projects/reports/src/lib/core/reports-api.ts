@@ -4,7 +4,7 @@ import { API_ROOT_URL, unwrap } from '@dagnodes/atr-web-platform';
 import { Observable } from 'rxjs';
 import { getAtrOverview, getAtrReport, queryAtrReportRecords } from '../../api/functions';
 import {
-  AtrSeverity,
+  AtrRecordSeverity,
   GetAtrOverviewResponse,
   GetAtrReportResponse,
   QueryAtrReportRecordsResponse,
@@ -26,7 +26,7 @@ export class ReportsApi {
 
   records(
     report: string,
-    page: { limit: number; snapshot?: string; severity?: AtrSeverity; cursor?: string },
+    page: { limit: number; snapshot?: string; severity?: AtrRecordSeverity; cursor?: string },
   ): Observable<QueryAtrReportRecordsResponse> {
     return queryAtrReportRecords(this.http, this.rootUrl, { report, ...page }).pipe(
       unwrap<QueryAtrReportRecordsResponse>(),

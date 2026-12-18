@@ -1,12 +1,15 @@
 namespace DagNodes.ATR.Contracts.Records;
 
-/// <summary>The severities of <c>ai-tools-records(5)</c>, SEVERITY AND EXIT STATUS.</summary>
+/// <summary>The severities of <c>ai-tools-records(5)</c>, SEVERITY AND EXIT STATUS. No member is zero:
+/// <c>default(RecordSeverity)</c> names none of them, <see cref="Enum.IsDefined{TEnum}(TEnum)"/> is false for it and
+/// <see cref="RecordExit.Fold"/> refuses it, so a value that was never assigned does not read as <see cref="Ok"/>.
+/// A severity that may be absent is a <c>RecordSeverity?</c>. The numbers are not exit statuses.</summary>
 public enum RecordSeverity
 {
-    Ok,
-    Info,
-    Attention,
-    Unreadable,
+    Ok = 1,
+    Info = 2,
+    Attention = 3,
+    Unreadable = 4,
 }
 
 /// <summary>Reads the <c>severity</c> field of a row <see cref="RecordStream.Read"/> returned.</summary>

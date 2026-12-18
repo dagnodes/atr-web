@@ -156,6 +156,42 @@ public sealed class EndpointTests
         }
     }
 
+    /// <summary>A capture whose standard output is a byte past the bound the collector saves a stream under is
+    /// a 200 that says so: malformed with its code, in the detail, the page and the overview, and without the text.</summary>
+    [Test]
+    public async Task AReportWhoseStreamIsPastTheBoundIsMalformedWithItsCode()
+    {
+        using var root = new TemporaryRoot();
+        foreach (var report in new[] { "layout", "post-upgrade", "assets", "status", "audit" })
+        {
+            var id = TemporaryRoot.GetFixtureSnapshotId("clean", report);
+            root.CopyCapture("clean", report, id);
+            root.Publish(report, id);
+            if (report is "status" or "layout")
+            {
+                await File.WriteAllBytesAsync(Path.Combine(root.GetCapturePath(report, id), report + ".stdout"),
+                    new byte[ServiceInterface.Records.SnapshotReader.MaxStreamBytes + 1]).ConfigureAwait(false);
+            }
+        }
+
+        await using var host = await StartAsync(root.Path).ConfigureAwait(false);
+        var status = (await ResultAsync(host, "/api/reports/status").ConfigureAwait(false)).GetProperty("report");
+        var page = await ResultAsync(host, "/api/reports/layout/records").ConfigureAwait(false);
+        var reports = (await ResultAsync(host, "/api/overview").ConfigureAwait(false)).GetProperty("reports");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((Text(status, "verdict"), Text(status, "snapshotErrorCode"), status.GetProperty("exitCode").GetInt32()),
+                Is.EqualTo(((string?)"malformed", (string?)"stream-too-large", 0)));
+            Assert.That(status.TryGetProperty("text", out _), Is.False);
+            Assert.That((Text(page.GetProperty("report"), "verdict"), Text(page.GetProperty("report"), "snapshotErrorCode"),
+                    page.GetProperty("items").GetArrayLength()),
+                Is.EqualTo(((string?)"malformed", (string?)"stream-too-large", 0)));
+            Assert.That(page.GetProperty("report").TryGetProperty("counts", out _), Is.False);
+            Assert.That(Text(Summary(reports, "layout"), "snapshotErrorCode"), Is.EqualTo("stream-too-large"));
+            Assert.That(Text(Summary(reports, "assets"), "verdict"), Is.EqualTo("clean"), "the other reports are read");
+        }
+    }
+
     [Test]
     public async Task AReportThatTimedOutIsFailedWithItsCode()
     {
@@ -166,13 +202,13 @@ public sealed class EndpointTests
         var reports = (await ResultAsync(host, "/api/overview").ConfigureAwait(false)).GetProperty("reports");
         using (Assert.EnterMultipleScope())
         {
-            Assert.That((Text(layout, "verdict"), Text(layout, "errorCode"), layout.GetProperty("exitCode").GetInt32()),
+            Assert.That((Text(layout, "verdict"), Text(layout, "snapshotErrorCode"), layout.GetProperty("exitCode").GetInt32()),
                 Is.EqualTo(((string?)"failed", (string?)"timed-out", 137)));
             Assert.That(layout.TryGetProperty("counts", out _), Is.False);
-            Assert.That((Text(status, "errorCode"), Text(status, "text")),
+            Assert.That((Text(status, "snapshotErrorCode"), Text(status, "text")),
                 Is.EqualTo(((string?)"timed-out", (string?)"Agent Tools Restricted — host status\n")));
             Assert.That((page.GetProperty("items").GetArrayLength(), page.GetProperty("hasMore").GetBoolean()), Is.EqualTo((0, false)));
-            Assert.That(Text(Summary(reports, "status"), "errorCode"), Is.EqualTo("timed-out"));
+            Assert.That(Text(Summary(reports, "status"), "snapshotErrorCode"), Is.EqualTo("timed-out"));
             Assert.That(Text(Summary(reports, "post-upgrade"), "verdict"), Is.EqualTo("clean"));
         }
     }

@@ -1,21 +1,21 @@
 import { Component, computed, input } from '@angular/core';
-import { AtrVerdict } from '../../api/models';
+import { AtrReportVerdict } from '../../api/models';
 
-const LABELS: Record<AtrVerdict, string> = {
+const LABELS: Record<AtrReportVerdict, string> = {
   clean: 'Clean',
   attention: 'Needs attention',
   unreadable: 'Unreadable',
-  usage: 'Usage error',
+  usageError: 'Usage error',
   failed: 'Failed',
   notCollected: 'Not collected',
   malformed: 'Malformed',
 };
 
-const STYLES: Record<AtrVerdict, string> = {
+const STYLES: Record<AtrReportVerdict, string> = {
   clean: 'bg-emerald-100 text-emerald-800',
   attention: 'bg-amber-100 text-amber-900',
   unreadable: 'bg-rose-100 text-rose-800',
-  usage: 'bg-rose-100 text-rose-800',
+  usageError: 'bg-rose-100 text-rose-800',
   failed: 'bg-rose-100 text-rose-800',
   notCollected: 'bg-slate-100 text-slate-700',
   malformed: 'bg-violet-100 text-violet-800',
@@ -29,7 +29,7 @@ const STYLES: Record<AtrVerdict, string> = {
   }}</span>`,
 })
 export class VerdictBadge {
-  readonly verdict = input.required<AtrVerdict>();
+  readonly verdict = input.required<AtrReportVerdict>();
   protected readonly label = computed(() => LABELS[this.verdict()]);
   protected readonly style = computed(() => STYLES[this.verdict()]);
 }

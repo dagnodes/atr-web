@@ -3,12 +3,16 @@ using DagNodes.ATR.Contracts.Records;
 
 namespace ATR.Web.ServiceInterface.Records;
 
-/// <summary>The <c>errorCode</c> values: why a report is <see cref="AtrVerdict.Malformed"/>, and the one
-/// <see cref="AtrVerdict.Failed"/> report the collector ended.</summary>
-public static class ReportErrorCodes
+/// <summary>The <c>snapshotErrorCode</c> values: why a report is <see cref="AtrReportVerdict.Malformed"/>, and the one
+/// <see cref="AtrReportVerdict.Failed"/> report the collector ended.</summary>
+public static class SnapshotErrorCodes
 {
     /// <summary>Standard output is absent, or a records report's output breaks <c>ai-tools-records(5)</c>.</summary>
     public const string StreamMalformed = "stream-malformed";
+
+    /// <summary>Standard output or standard error is longer than <see cref="SnapshotReader.MaxStreamBytes"/>, the
+    /// most the collector saves of one; the reader does not read such a stream.</summary>
+    public const string StreamTooLarge = "stream-too-large";
 
     /// <summary>The captured exit disagrees with the fold of the stream's severities.</summary>
     public const string ExitFoldMismatch = "exit-fold-mismatch";
@@ -20,33 +24,34 @@ public static class ReportErrorCodes
     public const string ExitUnreadable = "exit-unreadable";
 
     /// <summary>The command was still running at its timeout and the collector ended it; the report is
-    /// <see cref="AtrVerdict.Failed"/>.</summary>
+    /// <see cref="AtrReportVerdict.Failed"/>.</summary>
     public const string TimedOut = "timed-out";
 }
 
 /// <summary>A report's verdict, the code that explains a malformed one, and its counts where the stream was
 /// read.</summary>
-public sealed record ReportOutcome(AtrVerdict Verdict, string? ErrorCode, AtrSeverityCounts? Counts);
+public sealed record ReportOutcome(AtrReportVerdict Verdict, string? SnapshotErrorCode, AtrRecordSeverityCounts? Counts);
 
 /// <summary>Turns a captured exit status and the rows of a stream into a verdict. Pure: no I/O, no clock.</summary>
 public static class Verdicts
 {
-    public static ReportOutcome NotCollected { get; } = new(AtrVerdict.NotCollected, null, null);
+    public static ReportOutcome NotCollected { get; } = new(AtrReportVerdict.NotCollected, null, null);
 
     /// <summary>A command the collector ended at its timeout: failed, whatever status the end left, and without
     /// counts, since what it wrote is not a whole reading.</summary>
-    public static ReportOutcome TimedOut { get; } = new(AtrVerdict.Failed, ReportErrorCodes.TimedOut, null);
+    public static ReportOutcome TimedOut { get; } = new(AtrReportVerdict.Failed, SnapshotErrorCodes.TimedOut, null);
 
-    public static ReportOutcome Malformed(string errorCode) => new(AtrVerdict.Malformed, errorCode, null);
+    public static ReportOutcome Malformed(string snapshotErrorCode) =>
+        new(AtrReportVerdict.Malformed, snapshotErrorCode, null);
 
     /// <summary>The verdict an exit status states. ATR's 1 and any status it does not document read as failed.</summary>
-    public static AtrVerdict FromExit(int exitCode) => exitCode switch
+    public static AtrReportVerdict FromExit(int exitCode) => exitCode switch
     {
-        0 => AtrVerdict.Clean,
-        4 => AtrVerdict.Attention,
-        5 => AtrVerdict.Unreadable,
-        2 => AtrVerdict.Usage,
-        _ => AtrVerdict.Failed,
+        0 => AtrReportVerdict.Clean,
+        4 => AtrReportVerdict.Attention,
+        5 => AtrReportVerdict.Unreadable,
+        2 => AtrReportVerdict.UsageError,
+        _ => AtrReportVerdict.Failed,
     };
 
     /// <summary>A text report: the exit alone decides, and there are no counts.</summary>
@@ -68,10 +73,10 @@ public static class Verdicts
 
         if (severities.Count > 0 && RecordExit.Fold(severities) != exitCode)
         {
-            return Malformed(ReportErrorCodes.ExitFoldMismatch);
+            return Malformed(SnapshotErrorCodes.ExitFoldMismatch);
         }
 
-        var counts = new AtrSeverityCounts
+        var counts = new AtrRecordSeverityCounts
         {
             Ok = severities.Count(s => s == RecordSeverity.Ok),
             Info = severities.Count(s => s == RecordSeverity.Info),

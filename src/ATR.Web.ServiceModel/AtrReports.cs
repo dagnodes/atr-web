@@ -52,7 +52,7 @@ public sealed class QueryAtrReportRecords
     public string? Cursor { get; set; }
 
     /// <summary>Only records of this severity, after an unknown severity folds to attention.</summary>
-    public AtrSeverity? Severity { get; set; }
+    public AtrRecordSeverity? Severity { get; set; }
 
     /// <summary>The <c>snapshotId</c> of this report as the service returned it: the first page is read from that
     /// capture of the report, so the page describes the same capture as that report. Absent: the report's latest
@@ -67,7 +67,7 @@ public sealed class QueryAtrReportRecordsResponse
     public required AtrReportSummary Report { get; set; }
 
     /// <summary>The page, in stream order.</summary>
-    public required List<AtrRecordInfo> Items { get; set; }
+    public required List<AtrRecord> Items { get; set; }
 
     public required int Limit { get; set; }
 

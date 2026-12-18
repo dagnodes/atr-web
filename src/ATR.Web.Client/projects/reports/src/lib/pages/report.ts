@@ -19,14 +19,18 @@ import {
   isThrottled,
 } from '@dagnodes/atr-web-platform';
 import { Subscription } from 'rxjs';
-import { AtrReportDetail, AtrSeverity, QueryAtrReportRecordsResponse } from '../../api/models';
+import {
+  AtrReportDetail,
+  AtrRecordSeverity,
+  QueryAtrReportRecordsResponse,
+} from '../../api/models';
 import { ReportsApi } from '../core/reports-api';
 import { LastChecked } from '../shared/last-checked';
 import { RawText } from '../shared/raw-text';
 import { VerdictBadge } from '../shared/verdict-badge';
 
 const PAGE_SIZE = 50;
-const SEVERITIES: AtrSeverity[] = ['attention', 'unreadable', 'info', 'ok'];
+const SEVERITIES: AtrRecordSeverity[] = ['attention', 'unreadable', 'info', 'ok'];
 const NEWER_SNAPSHOT =
   'A newer snapshot replaced the one these pages came from; showing its first page.';
 const OTHER_FILTER = 'The records below are those of the filter before this one.';
@@ -36,7 +40,7 @@ const OUTPUT_UNAVAILABLE = 'The output of this capture is not available; its ver
 /** One page of records to read: the report whose snapshot it is of, and the walk's state once it is shown. */
 interface RecordsRead {
   report: AtrReportDetail;
-  severity: AtrSeverity | undefined;
+  severity: AtrRecordSeverity | undefined;
   /** The page's place in the walk, which the pager moves to once the page is shown. */
   position: PagePosition;
   notice: string | undefined;
@@ -77,7 +81,7 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
         <span class="text-sm"
           ><app-last-checked
             [at]="report.collectedAt"
-            [stale]="report.stale ?? false"
+            [stale]="report.stale"
             [captured]="!!report.snapshotId"
             [now]="now()"
         /></span>
@@ -87,8 +91,8 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
         @if (report.exitCode !== null && report.exitCode !== undefined) {
           <span class="text-sm text-slate-500">exit {{ report.exitCode }}</span>
         }
-        @if (report.errorCode) {
-          <span class="font-mono text-sm text-violet-800">{{ report.errorCode }}</span>
+        @if (report.snapshotErrorCode) {
+          <span class="font-mono text-sm text-violet-800">{{ report.snapshotErrorCode }}</span>
         }
       </div>
       @if (report.command) {
@@ -224,9 +228,9 @@ export class ReportPage {
   protected readonly detail = signal<AtrReportDetail | undefined>(undefined);
   protected readonly page = signal<QueryAtrReportRecordsResponse | undefined>(undefined);
   /** The filter the reader selected, which the next first page is read with. */
-  protected readonly severity = signal<AtrSeverity | undefined>(undefined);
+  protected readonly severity = signal<AtrRecordSeverity | undefined>(undefined);
   /** The filter `page` was read with. */
-  private readonly shownSeverity = signal<AtrSeverity | undefined>(undefined);
+  private readonly shownSeverity = signal<AtrRecordSeverity | undefined>(undefined);
   /** True while the page shown is of another filter than the one selected. */
   protected readonly otherFilter = computed(
     () => this.page() !== undefined && this.severity() !== this.shownSeverity(),
@@ -282,7 +286,7 @@ export class ReportPage {
 
   protected filter(event: Event): void {
     const value = (event.target as HTMLSelectElement).value;
-    const severity = value === '' ? undefined : (value as AtrSeverity);
+    const severity = value === '' ? undefined : (value as AtrRecordSeverity);
     this.severity.set(severity);
     // A report without a snapshot has no records to filter; its first capture is read with the filter selected.
     const report = this.detail();
