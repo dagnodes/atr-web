@@ -164,8 +164,9 @@ Error: …/lightningcss.linux-x64-gnu.node: failed to map segment from shared ob
 ATR's .NET layout module (`ai_tools_dotnet.te`) labels a new directory named `bin`, `obj` or `artifacts` inside
 a project `ai_tools_project_build_t`, and every other new directory inherits `ai_tools_project_t`. esbuild's program
 lies under `node_modules/@esbuild/linux-x64/bin/`, so it receives the build label and runs. The native addons
-(`*.node`) of `lightningcss-linux-x64-gnu`, `@lmdb/lmdb-linux-x64` and `@msgpackr-extract/msgpackr-extract-linux-x64`
-do not lie under a `bin` directory, so `ai_tools_t` cannot map them for execution.
+(`*.node`) of the other packages do not lie under a `bin` directory, so `ai_tools_t` cannot map them for execution:
+among them `lightningcss-linux-x64-gnu`, `@tailwindcss/oxide-linux-x64-gnu`, the `@rolldown/binding-linux-x64-gnu`
+of each rolldown version in the tree, `@lmdb/lmdb-linux-x64` and `@msgpackr-extract/msgpackr-extract-linux-x64`.
 
 **Workaround:** the operator relabels the installed tree:
 
@@ -181,7 +182,8 @@ changes. With `-R` it does not follow the symlinks in `node_modules/.bin`. The l
 - until `restorecon` or ATR's relabel of the project, which apply the policy's rules.
 
 Repeat the `chcon` after `npm ci`, `ng update`, `restorecon` or a relabel.
-With the label in place, `ng build` and `ng test` pass.
+With the label in place, `ng build` and `ng test` pass and `ng serve` starts; without it, `ng serve` stops with
+`Cannot find native binding`, rolldown's report of a binding that did not load.
 
 **Open:** a Node layout in ATR's policy replaces the workaround: a name-based type transition for a directory named
 `node_modules` to `ai_tools_project_build_t`, as `ai_tools_dotnet.te` declares for `bin`, and a manifest entry so
