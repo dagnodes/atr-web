@@ -327,6 +327,29 @@ public sealed class SnapshotReaderTests
         }
     }
 
+    /// <summary>Both streams past the bound: the log line names both, and neither is shown.</summary>
+    [Test]
+    public async Task BothStreamsPastTheBoundAreNamedInOneLine()
+    {
+        using var root = RootWith("clean", "status", "status.stdout", SnapshotReader.MaxStreamBytes + 1);
+        await File.WriteAllBytesAsync(Path.Combine(root.GetCapturePath("status", LayoutId), "status.stderr"),
+            new byte[SnapshotReader.MaxStreamBytes + 1]).ConfigureAwait(false);
+        var logger = new CapturingLogger<SnapshotReader>();
+        var reading = await Reader(root.Path, logger: logger).ReadCurrentAsync(Definition("status"), default)
+            .ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((reading.Outcome.SnapshotErrorCode, reading.Text, reading.Stderr),
+                Is.EqualTo((SnapshotErrorCodes.StreamTooLarge, (string?)null, (string?)null)));
+            Assert.That(logger.Lines, Is.EqualTo(new[]
+            {
+                (LogLevel.Warning, $"Report status in snapshot {LayoutId} is malformed (stream-too-large): "
+                    + "standard output and standard error are longer than "
+                    + $"{SnapshotReader.MaxStreamBytes} bytes and were not read"),
+            }));
+        }
+    }
+
     /// <summary>The length decides before a byte is read: a file of 8 GiB that holds no block is answered as one
     /// byte past the bound is. Read whole it would be an array no process makes.</summary>
     [Test]

@@ -254,14 +254,13 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
             // not read. What is within the bound is shown as for a report that timed out: the standard error, and
             // a text report's output, which is a page for a person. A records stream is not a reading here, so it
             // is neither counted nor paged.
-            var streams = (stdoutTooLarge, stderrTooLarge) switch
+            var reason = (stdoutTooLarge, stderrTooLarge) switch
             {
-                (true, true) => "standard output and standard error are",
-                (true, false) => "standard output is",
-                _ => "standard error is",
+                (true, true) => $"standard output and standard error are longer than {MaxStreamBytes} bytes and were not read",
+                (true, false) => $"standard output is longer than {MaxStreamBytes} bytes and was not read",
+                _ => $"standard error is longer than {MaxStreamBytes} bytes and was not read",
             };
-            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.StreamTooLarge,
-                $"{streams} longer than {MaxStreamBytes} bytes and was not read");
+            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.StreamTooLarge, reason);
             var within = report.Kind == AtrReportKind.Text && stdout is not null ? RecordMapping.Display(stdout) : null;
             return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.StreamTooLarge), exitCode, null, within);
         }
