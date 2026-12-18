@@ -236,6 +236,31 @@ public sealed class SnapshotReaderTests
         }
     }
 
+    [TestCase("")]
+    [TestCase("timeout\n")]
+    public async Task ADamagedExitOutweighsATimeoutMark(string exit)
+    {
+        // The collector writes .exit before meta, so a capture with the mark and without a readable status is damaged,
+        // not timed out.
+        using var root = new TemporaryRoot();
+        root.CopyCapture("timed-out", "layout", LayoutId);
+        root.Publish("layout", LayoutId);
+        var path = Path.Combine(root.Capture("layout", LayoutId), "layout.exit");
+        if (exit.Length == 0)
+        {
+            File.Delete(path);
+        }
+        else
+        {
+            await File.WriteAllTextAsync(path, exit).ConfigureAwait(false);
+        }
+
+        var reading = await Reader(root.Path).ReadAsync(Definition("layout"), default).ConfigureAwait(false);
+
+        Assert.That((reading.Outcome.Verdict, reading.Outcome.ErrorCode, reading.ExitCode),
+            Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitUnreadable, (int?)null)));
+    }
+
     [Test]
     public async Task AReportsDanglingCurrentIsUnavailableAfterTheSecondResolveAndTheOthersAreRead()
     {
