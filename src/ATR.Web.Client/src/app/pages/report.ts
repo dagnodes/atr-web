@@ -25,6 +25,7 @@ const NEWER_SNAPSHOT =
   'A newer snapshot replaced the one these pages came from; showing its first page.';
 const OTHER_FILTER = 'The records below are those of the filter before this one.';
 const NOT_COLLECTED = 'This report has not been collected yet.';
+const OUTPUT_UNAVAILABLE = 'The output of this capture is not available; its verdict says why.';
 
 /** One page of records to read: the report whose snapshot it is of, and the walk's state once it is shown. */
 interface RecordsRead {
@@ -99,10 +100,12 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
           <pre class="mt-4 overflow-x-auto rounded border border-slate-200 bg-white p-3 text-xs">{{
             report.text
           }}</pre>
+        } @else if (report.text === '') {
+          <p class="mt-4 text-slate-500">The command wrote nothing to standard output.</p>
         } @else if (!report.snapshotId) {
           <p class="mt-4 text-slate-500">{{ notCollected }}</p>
         } @else {
-          <p class="mt-4 text-slate-500">The command wrote nothing to standard output.</p>
+          <p class="mt-4 text-slate-500">{{ outputUnavailable }}</p>
         }
       } @else {
         <div class="mt-4 flex flex-wrap items-center gap-2 text-sm">
@@ -225,6 +228,7 @@ export class ReportPage {
   );
   protected readonly otherFilterNotice = OTHER_FILTER;
   protected readonly notCollected = NOT_COLLECTED;
+  protected readonly outputUnavailable = OUTPUT_UNAVAILABLE;
   /** The cursors of the pages before the one shown; empty on the first page. */
   protected readonly previousPageCursors = signal<(string | undefined)[]>([]);
   protected readonly notice = signal<string | undefined>(undefined);

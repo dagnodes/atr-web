@@ -625,7 +625,7 @@ describe('ReportPage', () => {
     expect(text(element)).not.toContain(NOT_COLLECTED);
   });
 
-  it('says that a text report was not collected, and that a collected one wrote nothing', async () => {
+  it('says that a text report was not collected, that a collected one wrote nothing, and that a damaged one has no output', async () => {
     const fixture = await open(false);
     const element = fixture.nativeElement as HTMLElement;
     reports().flush({
@@ -646,12 +646,32 @@ describe('ReportPage', () => {
           stale: false,
           snapshotId: FIRST,
           atrVersion: 'ai-tools-admin 1.42.0',
+          text: '',
         },
       },
     });
     await fixture.whenStable();
     expect(text(element)).toContain('The command wrote nothing to standard output.');
     expect(text(element)).toContain('ai-tools-admin 1.42.0');
+    expect(text(element)).not.toContain(NOT_COLLECTED);
+
+    // A capture whose meta or output is lost has an id and no text: its output is not available, which is not empty.
+    ticks.next();
+    reports().flush({
+      result: {
+        report: {
+          name: 'layout',
+          kind: 'text',
+          verdict: 'malformed',
+          errorCode: 'meta-missing',
+          stale: false,
+          snapshotId: NEWER,
+        },
+      },
+    });
+    await fixture.whenStable();
+    expect(text(element)).toContain('The output of this capture is not available');
+    expect(text(element)).not.toContain('wrote nothing');
     expect(text(element)).not.toContain(NOT_COLLECTED);
   });
 });
