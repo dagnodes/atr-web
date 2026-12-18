@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using ATR.Web.Platform.Paging;
 using ATR.Web.ServiceInterface.Records;
 using ATR.Web.ServiceModel.Types;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -29,8 +30,8 @@ public sealed class SnapshotReaderTests
     private static DateTimeOffset At(int hour, int minute, int second) => new(2026, 11, 5, hour, minute, second, TimeSpan.Zero);
 
     private static SnapshotReader Reader(string root, Action<string, int>? afterResolve = null,
-        Action<string>? beforeFile = null) =>
-        new(Options.Create(new SnapshotsOptions { Root = root }), NullLogger<SnapshotReader>.Instance)
+        Action<string>? beforeFile = null, ILogger<SnapshotReader>? logger = null) =>
+        new(Options.Create(new SnapshotsOptions { Root = root }), logger ?? NullLogger<SnapshotReader>.Instance)
         {
             AfterCurrentResolved = afterResolve,
             BeforeFileRead = beforeFile,
@@ -284,24 +285,45 @@ public sealed class SnapshotReaderTests
     }
 
     /// <summary>A byte past the bound, in either stream of a text or a records report: the report is malformed with
-    /// the code of its own, the stream is not shown, and the other stream and the exit are. The capture stays the
-    /// one the reading names, so the page says which capture is at fault.</summary>
-    [TestCase("status", "status.stdout")]
-    [TestCase("status", "status.stderr")]
-    [TestCase("layout", "layout.stdout")]
-    [TestCase("layout", "layout.stderr")]
-    public async Task AStreamPastTheBoundIsMalformedAndIsNotShown(string report, string file)
+    /// the code of its own, and the stream past the bound is not read. What is within the bound is shown as for
+    /// any report that is no reading: the standard error, and a text report's output, which is a page for
+    /// a person. A records report has no records and no counts, as every malformed one. The capture stays the one
+    /// the reading names, and the log says which stream it was.</summary>
+    [TestCase("status", "stdout")]
+    [TestCase("status", "stderr")]
+    [TestCase("layout", "stdout")]
+    [TestCase("layout", "stderr")]
+    public async Task AStreamPastTheBoundIsMalformedAndWhatIsWithinItIsShown(string report, string stream)
     {
-        using var root = RootWith("clean", report, file, SnapshotReader.MaxStreamBytes + 1);
-        var reading = await Reader(root.Path).ReadCurrentAsync(Definition(report), default).ConfigureAwait(false);
+        const string warning = "a warning of the command\n";
+        using var root = RootWith("clean", report, report + "." + stream, SnapshotReader.MaxStreamBytes + 1);
+        var capture = root.GetCapturePath(report, LayoutId);
+        var output = await File.ReadAllTextAsync(Path.Combine(
+            RepositoryPaths.Fixture("clean"), "reports", report, "current", report + ".stdout")).ConfigureAwait(false);
+        if (stream == "stdout")
+        {
+            await File.WriteAllTextAsync(Path.Combine(capture, report + ".stderr"), warning).ConfigureAwait(false);
+        }
+
+        var logger = new CapturingLogger<SnapshotReader>();
+        var reading = await Reader(root.Path, logger: logger).ReadCurrentAsync(Definition(report), default).ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
+            Assert.That(output, Is.Not.Empty, "the fixture's report wrote output");
             Assert.That((reading.Outcome.Verdict, reading.Outcome.SnapshotErrorCode, reading.ExitCode),
                 Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.StreamTooLarge, (int?)0)));
-            Assert.That((reading.Outcome.Counts, reading.Records, reading.Text, reading.Stderr), Is.EqualTo(((AtrRecordSeverityCounts?)null,
-                (IReadOnlyList<AtrRecord>?)null, (string?)null, (string?)null)), "the fixture's other stream is empty");
+            Assert.That((reading.Outcome.Counts, reading.Records), Is.EqualTo(((AtrRecordSeverityCounts?)null,
+                (IReadOnlyList<AtrRecord>?)null)), "no reading, so nothing counted and nothing paged");
+            Assert.That(reading.Text, Is.EqualTo(report == "status" && stream == "stderr" ? output : null));
+            Assert.That(reading.Stderr, Is.EqualTo(stream == "stdout" ? warning : null));
             Assert.That((reading.SnapshotId, reading.CollectedAt, reading.AtrVersion, reading.Command is not null),
                 Is.EqualTo(((string?)LayoutId, (DateTimeOffset?)At(12, 0, 0), (string?)Version, true)));
+            Assert.That(logger.Lines, Is.EqualTo(new[]
+            {
+                (LogLevel.Warning, $"Report {report} in snapshot {LayoutId} is malformed (stream-too-large): "
+                    + (stream == "stdout" ? "standard output" : "standard error")
+                    + $" is longer than {SnapshotReader.MaxStreamBytes} bytes and was not read"),
+            }));
         }
     }
 
@@ -327,38 +349,68 @@ public sealed class SnapshotReaderTests
             Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.StreamTooLarge, (int?)137)));
     }
 
-    /// <summary>The collector's own files have bounds of their own, each well above what the collector writes: a
-    /// longer <c>meta</c> or <c>.exit</c> is one that is not in its form, and a longer <c>.cmd</c> is left out of
-    /// a report that is otherwise read.</summary>
-    [Test]
-    public async Task TheCollectorsOwnFilesAreNotReadPastTheirBounds()
+    /// <summary>A <c>meta</c> in its form of exactly <paramref name="length"/> bytes: the two required keys and one
+    /// the reader skips.</summary>
+    private static string Meta(int length)
     {
-        // A meta in its form, with a key the reader skips, and an exit file no array holds: each is refused by
-        // its length, not by what a read of it would find.
-        using var meta = RootWith("clean", "status", "meta", 0);
-        await File.WriteAllTextAsync(Path.Combine(meta.GetCapturePath("status", LayoutId), "meta"),
-            "STARTED_AT=2026-11-05T12:00:00Z\nFINISHED_AT=2026-11-05T12:00:05Z\nNOTE=" + new string('a', 4096) + "\n")
-            .ConfigureAwait(false);
-        using var exit = RootWith("clean", "status", "status.exit", 8L * 1024 * 1024 * 1024);
-        using var command = RootWith("clean", "status", "status.cmd", 4097);
-        using var whole = RootWith("clean", "status", "status.cmd", 4096);
-        static async Task<ReportReading> ReadAsync(TemporaryRoot root) =>
-            await Reader(root.Path).ReadCurrentAsync(Definition("status"), default).ConfigureAwait(false);
-        var withMeta = await ReadAsync(meta).ConfigureAwait(false);
-        var withExit = await ReadAsync(exit).ConfigureAwait(false);
-        var withCommand = await ReadAsync(command).ConfigureAwait(false);
-        var withWholeCommand = await ReadAsync(whole).ConfigureAwait(false);
+        const string head = "STARTED_AT=2026-11-05T12:00:00Z\nFINISHED_AT=2026-11-05T12:00:05Z\nNOTE=";
+        return head + new string('a', length - head.Length - 1) + "\n";
+    }
+
+    /// <summary>The collector's own files have bounds of their own, each well above what the collector writes, and
+    /// each exact: a file at its bound is read, and one byte more is not. A longer <c>meta</c> or <c>.exit</c> is
+    /// one that is not in its form, a longer <c>.cmd</c> is left out of a report that is otherwise read, and the
+    /// log names the file and its bound, which for <c>.exit</c> is the one sign that the file was not read: five
+    /// bytes are no status either way.</summary>
+    [TestCase("meta", 4096, false)]
+    [TestCase("meta", 4097, true)]
+    [TestCase("status.exit", 4, false)]
+    [TestCase("status.exit", 5, true)]
+    [TestCase("status.cmd", 4096, false)]
+    [TestCase("status.cmd", 4097, true)]
+    public async Task ACollectorsOwnFileIsReadAtItsBoundAndNotPastIt(string file, int length, bool past)
+    {
+        using var root = RootWith("clean", "status", file, length);
+        var path = Path.Combine(root.GetCapturePath("status", LayoutId), file);
+        if (file == "meta")
+        {
+            await File.WriteAllTextAsync(path, Meta(length)).ConfigureAwait(false);
+        }
+        else if (file == "status.exit")
+        {
+            await File.WriteAllTextAsync(path, length == 4 ? "255\n" : "0255\n").ConfigureAwait(false);
+        }
+
+        var logger = new CapturingLogger<SnapshotReader>();
+        var reading = await Reader(root.Path, logger: logger).ReadCurrentAsync(Definition("status"), default).ConfigureAwait(false);
+        var outcome = (reading.Outcome.Verdict, reading.Outcome.SnapshotErrorCode, reading.ExitCode, reading.Command?.Length);
+        var tooLarge = (LogLevel.Warning,
+            $"Report status in snapshot {LayoutId}: {file} is longer than {length - 1} bytes and is not read");
         using (Assert.EnterMultipleScope())
         {
-            Assert.That((withMeta.Outcome.Verdict, withMeta.Outcome.SnapshotErrorCode),
-                Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.MetaMissing)));
-            Assert.That((withExit.Outcome.Verdict, withExit.Outcome.SnapshotErrorCode),
-                Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.ExitUnreadable)));
-            Assert.That((withCommand.Outcome.Verdict, withCommand.Command, withCommand.Text is not null),
-                Is.EqualTo((AtrReportVerdict.Clean, (string?)null, true)));
-            Assert.That((withWholeCommand.Outcome.Verdict, withWholeCommand.Command?.Length),
-                Is.EqualTo((AtrReportVerdict.Clean, (int?)4096)));
+            Assert.That(new FileInfo(path).Length, Is.EqualTo(length));
+            Assert.That(outcome, Is.EqualTo((file, past) switch
+            {
+                ("meta", true) => (AtrReportVerdict.Malformed, SnapshotErrorCodes.MetaMissing, null, null),
+                ("status.exit", true) => (AtrReportVerdict.Malformed, SnapshotErrorCodes.ExitUnreadable, null, (int?)49),
+                ("status.exit", false) => (AtrReportVerdict.Failed, null, 255, 49),
+                ("status.cmd", true) => (AtrReportVerdict.Clean, null, 0, null),
+                ("status.cmd", false) => (AtrReportVerdict.Clean, null, 0, 4096),
+                _ => (AtrReportVerdict.Clean, (string?)null, (int?)0, (int?)49),
+            }));
+            Assert.That(logger.Lines.Contains(tooLarge), Is.EqualTo(past), string.Join("\n", logger.Lines));
         }
+    }
+
+    /// <summary>A file of 8 GiB that holds no block, in place of each small file: refused by its length, where
+    /// a read of it would need an array no process makes.</summary>
+    [TestCase("meta", SnapshotErrorCodes.MetaMissing)]
+    [TestCase("status.exit", SnapshotErrorCodes.ExitUnreadable)]
+    public async Task ACollectorsOwnFileFarPastItsBoundIsNotRead(string file, string code)
+    {
+        using var root = RootWith("clean", "status", file, 8L * 1024 * 1024 * 1024);
+        var reading = await Reader(root.Path).ReadCurrentAsync(Definition("status"), default).ConfigureAwait(false);
+        Assert.That((reading.Outcome.Verdict, reading.Outcome.SnapshotErrorCode), Is.EqualTo((AtrReportVerdict.Malformed, code)));
     }
 
     [TestCase("")]

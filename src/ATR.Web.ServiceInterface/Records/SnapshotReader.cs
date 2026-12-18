@@ -30,7 +30,8 @@ namespace ATR.Web.ServiceInterface.Records;
 /// follow a link out of the report's directory.</para>
 /// <para>No file is read past a bound of its own, whatever wrote it: its length is read from the open file and
 /// a longer one is not read at all, so what one reading holds in memory does not depend on the collector that
-/// saved the capture. A stream past <see cref="MaxStreamBytes"/> yields a malformed report; a <c>meta</c> or an
+/// saved the capture. A stream past <see cref="MaxStreamBytes"/> yields a malformed report, which keeps what is
+/// within the bound of its standard error and, for a text report, of its output; a <c>meta</c> or an
 /// <c>.exit</c> past its bound is one that is not in its form, and a longer <c>.cmd</c> is left out.</para>
 /// </remarks>
 public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, ILogger<SnapshotReader> logger)
@@ -250,10 +251,19 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         if (stdoutTooLarge || stderrTooLarge)
         {
             // Ahead of the timeout and of the exit's verdict: neither is a reading of a capture whose stream was
-            // not read. The other stream, where it is within the bound, is shown.
+            // not read. What is within the bound is shown as for a report that timed out: the standard error, and
+            // a text report's output, which is a page for a person. A records stream is not a reading here, so it
+            // is neither counted nor paged.
+            var streams = (stdoutTooLarge, stderrTooLarge) switch
+            {
+                (true, true) => "standard output and standard error are",
+                (true, false) => "standard output is",
+                _ => "standard error is",
+            };
             Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.StreamTooLarge,
-                (stdoutTooLarge ? "standard output" : "standard error") + " is longer than the bound and was not read");
-            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.StreamTooLarge), exitCode, null, null);
+                $"{streams} longer than {MaxStreamBytes} bytes and was not read");
+            var within = report.Kind == AtrReportKind.Text && stdout is not null ? RecordMapping.Display(stdout) : null;
+            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.StreamTooLarge), exitCode, null, within);
         }
 
         if (meta.TimeoutSeconds is not null)
