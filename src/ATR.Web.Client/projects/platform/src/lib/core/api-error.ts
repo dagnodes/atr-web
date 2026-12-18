@@ -48,6 +48,9 @@ function isResponseStatus(value: unknown): value is ResponseStatus {
 /**
  * Maps a generated API call to its `result`, and every failure to an `ApiError`: an error envelope keeps its
  * responseStatus, and a response without one (a proxy page, a network failure) keeps its status alone.
+ *
+ * A 2xx is a failure too when it carries no `result`, or a `responseStatus` beside its `result`: an envelope holds one
+ * of the two, which its schema cannot state, and taking the result would drop the error unseen.
  */
 export function unwrap<T>() {
   return (source: Observable<StrictHttpResponse<Envelope<T>>>): Observable<T> =>
@@ -67,8 +70,9 @@ export function unwrap<T>() {
       }),
       map((response) => {
         const result = response.body?.result;
-        if (result === undefined || result === null) {
-          throw new ApiError(response.status, response.body?.responseStatus ?? undefined);
+        const status = response.body?.responseStatus;
+        if (result === undefined || result === null || (status !== undefined && status !== null)) {
+          throw new ApiError(response.status, isResponseStatus(status) ? status : undefined);
         }
         return result;
       }),

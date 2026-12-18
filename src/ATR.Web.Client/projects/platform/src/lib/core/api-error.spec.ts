@@ -82,6 +82,37 @@ describe('unwrap', () => {
     expect(error.responseStatus).toBeUndefined();
   });
 
+  it('throws an ApiError holding the responseStatus of a 2xx that carries it beside a result', async () => {
+    const pending = call();
+    backend.expectOne('/api/session').flush({
+      result: { expiresAt: '2027-03-12T10:00:00Z' },
+      responseStatus: { errorCode: 'Conflict', message: 'the session was not created' },
+    });
+    const error = (await pending.catch((thrown: unknown) => thrown)) as ApiError;
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(200);
+    expect(error.responseStatus?.errorCode).toBe('Conflict');
+    expect(error.message).toBe('the session was not created');
+  });
+
+  it('refuses a 2xx with a result and a responseStatus that is not one, and keeps the status alone', async () => {
+    const pending = call();
+    backend
+      .expectOne('/api/session')
+      .flush({ result: { expiresAt: '2027-03-12T10:00:00Z' }, responseStatus: { message: 'x' } });
+    const error = (await pending.catch((thrown: unknown) => thrown)) as ApiError;
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(200);
+    expect(error.responseStatus).toBeUndefined();
+  });
+
+  it('takes a null responseStatus beside the result as no error', async () => {
+    const pending = call();
+    const result = { expiresAt: '2027-03-12T10:00:00Z' };
+    backend.expectOne('/api/session').flush({ result, responseStatus: null });
+    await expect(pending).resolves.toEqual(result);
+  });
+
   it('throws an ApiError for a 200 without a result', async () => {
     const pending = call();
     backend.expectOne('/api/session').flush({});
