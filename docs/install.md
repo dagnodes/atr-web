@@ -90,17 +90,24 @@ primary group.
 ## A report the collector refuses
 
 Each report has its directory in `/var/lib/atr-web/snapshots/reports`, and its `current` links to its latest
-capture. The collector publishes over that form alone. It refuses a report whose directory holds captures and no
-`current`, or a `current` that is not a link to one of them, and leaves the captures as they are. The journal names the
-directory (`sudo journalctl -u atr-web-collector.service`), and the closing lines of `install.sh` name the report.
-Move the directory aside, which keeps its captures for inspection, and the next collection starts the report again:
+capture. The collector publishes over the form it writes alone, and leaves any other as it is: a report directory
+that is a link, captures and no `current`, a `current` that is not a link whose text is the id of one of them,
+a `.current.tmp` that is not a link, or more than one capture newer than `current`. It writes no report while
+`/var/lib/atr-web/snapshots` or its `reports/` is a link or not a directory. The journal names the directory
+(`sudo journalctl -u atr-web-collector.service`), and the closing lines of `install.sh` name it.
+
+Move the report's directory aside, which keeps its captures for inspection, and the next collection starts the report
+again. `flock` waits for a collection that is running, which holds the snapshot directory, and the date gives the
+destination a name no earlier move took:
 
 ```bash
-sudo mv -T /var/lib/atr-web/snapshots/reports/audit /var/lib/atr-web/set-aside-audit
+sudo flock /var/lib/atr-web/snapshots \
+    mv -T /var/lib/atr-web/snapshots/reports/audit "/var/lib/atr-web/set-aside-audit-$(date +%Y%m%dT%H%M%S)"
 sudo systemctl start atr-web-collector.service
 ```
 
-Removing `current` alone does not restore a report: the collector then refuses its captures too.
+A collection the timer starts while the move holds the directory stops without writing, and the next one runs as
+usual. Removing `current` alone does not restore a report: the collector then refuses its captures too.
 
 ## The port's SELinux type
 

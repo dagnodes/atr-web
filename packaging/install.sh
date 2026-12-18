@@ -762,21 +762,73 @@ for unit in "${UNITS[@]}"; do
 done
 systemctl daemon-reload
 
-# get_collection_state <snapshot root> <report>: `collected` where reports/<report>/current is a link that resolves to
-# a capture directory; `uncollected` where the report has no current and no capture, so the collector starts it;
-# `damaged` otherwise, a current that is not such a link or captures without one, which atr-web-collector.sh refuses
-# to publish over and leaves for the operator.
+# get_unusable_parent <snapshot root>: the snapshot root, or its reports/, where one is a link or not a directory,
+# under which atr-web-collector.sh writes no report; nothing where both are directories, or reports/ is absent.
+get_unusable_parent() {
+    local path
+    for path in "$1" "$1/reports"; do
+        if [[ -L "${path}" || (-e "${path}" && ! -d "${path}") ]]; then
+            printf '%s\n' "${path}"
+            return 0
+        fi
+    done
+}
+
+# get_collection_state <snapshot root> <report>: what atr-web-collector.sh finds of the report, by its rules:
+#   collected    the collector publishes over it: `current` is a link whose text is an id alone, naming a capture
+#                directory of the report, and at most one capture is newer
+#   uncollected  no capture and no current, which the collector starts
+#   damaged      a form the collector refuses and leaves as it is: captures and no current, a current of another form,
+#                a .current.tmp that is not a link, more than one capture newer than current, or a report directory
+#                that is a link or not a directory
+#   unreadable   the report's directory or its link could not be read
+#   parent       the snapshot root or its reports/ is a link or not a directory (get_unusable_parent)
+# The link's text is read with a character after it: a command substitution drops the line feeds a text ends with.
 get_collection_state() {
-    local dir="$1/reports/$2"
-    if [[ -L "${dir}/current" && -d "${dir}/current" ]]; then
-        printf 'collected\n'
-    elif [[ ! -e "${dir}/current" && ! -L "${dir}/current" ]] && ! { [[ -d "${dir}" ]] \
-        && find "${dir}" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]{8}T[0-9]{6}Z' \
-            -print -quit | grep -q .; }; then
-        printf 'uncollected\n'
-    else
-        printf 'damaged\n'
+    local dir="$1/reports/$2" target current_id="" listing id newer=0
+    if [[ -n "$(get_unusable_parent "$1")" ]]; then
+        printf 'parent\n'
+        return 0
     fi
+    if [[ ! -e "${dir}" && ! -L "${dir}" ]]; then
+        printf 'uncollected\n'
+        return 0
+    fi
+    if [[ -L "${dir}" || ! -d "${dir}" || (-e "${dir}/.current.tmp" && ! -L "${dir}/.current.tmp") ]]; then
+        printf 'damaged\n'
+        return 0
+    fi
+    if [[ -L "${dir}/current" ]]; then
+        if ! target="$(find "${dir}/current" -maxdepth 0 -printf '%l.')"; then
+            printf 'unreadable\n'
+            return 0
+        fi
+        if [[ "${target}" =~ ^([0-9]{8}T[0-9]{6}Z)[.]$ ]]; then
+            current_id="${BASH_REMATCH[1]}"
+        fi
+        if [[ -z "${current_id}" || ! -d "${dir}/${current_id}" || -L "${dir}/${current_id}" ]]; then
+            printf 'damaged\n'
+            return 0
+        fi
+    elif [[ -e "${dir}/current" ]]; then
+        printf 'damaged\n'
+        return 0
+    fi
+    if ! listing="$(find "${dir}" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
+        -regex '.*/[0-9]{8}T[0-9]{6}Z' -printf '%f\n')"; then
+        printf 'unreadable\n'
+        return 0
+    fi
+    if [[ -z "${current_id}" ]]; then
+        if [[ -n "${listing}" ]]; then printf 'damaged\n'; else printf 'uncollected\n'; fi
+        return 0
+    fi
+    while IFS= read -r id; do
+        if ((10#${id:0:8}${id:9:6} > 10#${current_id:0:8}${current_id:9:6})); then
+            newer=$((newer + 1))
+        fi
+    done <<< "${listing}"
+    if ((newer > 1)); then printf 'damaged\n'; else printf 'collected\n'; fi
 }
 
 # remaining_steps: what a host install prints last, the commands that remain and the ones that check the run. It
@@ -801,20 +853,35 @@ remaining_steps() {
     # The operator pastes the lines below into a shell of their own account, so each command that needs root carries
     # sudo, as README.md has it. journalctl is one of them: for an account outside the journal's groups it prints that
     # account's entries alone, which reads as "no warning" when the units logged one.
-    # A report the collector refuses is named here, with the move that keeps its captures; the next collection then
-    # starts it again.
-    local report uncollected=no
-    for report in layout post-upgrade assets status audit; do
-        case "$(get_collection_state /var/lib/atr-web/snapshots "${report}")" in
-            uncollected) uncollected=yes ;;
-            damaged)
-                printf 'install.sh: the collector does not publish over /var/lib/atr-web/snapshots/reports/%s (captures without a current, or a current that names none);\n' \
-                    "${report}"
-                printf '            sudo mv -T /var/lib/atr-web/snapshots/reports/%s /var/lib/atr-web/set-aside-%s keeps them, and the next collection starts the report again\n' \
-                    "${report}" "${report}"
-                ;;
-        esac
-    done
+    # A report the collector refuses is named here, with the move that keeps its captures: flock(1) on the snapshot
+    # directory waits for a collection that holds it, and the date names a destination no earlier move took. The next
+    # collection then starts the report again. A snapshot directory or reports/ that is a link or not a directory is
+    # named alone: no report is collected under it, and a move of a report through it would move another tree.
+    local report uncollected=no parent
+    parent="$(get_unusable_parent /var/lib/atr-web/snapshots)"
+    if [[ -n "${parent}" ]]; then
+        printf 'install.sh: %s is a link or not a directory, and the collector writes no report under it\n' \
+            "${parent}"
+    else
+        for report in layout post-upgrade assets status audit; do
+            case "$(get_collection_state /var/lib/atr-web/snapshots "${report}")" in
+                uncollected) uncollected=yes ;;
+                damaged)
+                    printf 'install.sh: the collector does not publish over /var/lib/atr-web/snapshots/reports/%s, a form it did not write;\n' \
+                        "${report}"
+                    # The operator's shell runs the date.
+                    # shellcheck disable=SC2016
+                    printf '            sudo flock /var/lib/atr-web/snapshots mv -T /var/lib/atr-web/snapshots/reports/%s "/var/lib/atr-web/set-aside-%s-$(date +%%Y%%m%%dT%%H%%M%%S)"\n' \
+                        "${report}" "${report}"
+                    printf '            keeps its captures, and the next collection starts the report again\n'
+                    ;;
+                unreadable)
+                    printf 'install.sh: /var/lib/atr-web/snapshots/reports/%s could not be read, and the collector refuses it\n' \
+                        "${report}"
+                    ;;
+            esac
+        done
+    fi
     printf '\nInstalled. Remaining steps:\n'
     if [[ "${label_port}" == no ]]; then
         printf '  (tcp/%s was not labelled: sudo semanage port -l | grep -w %s shows its type, and no line means\n' \
