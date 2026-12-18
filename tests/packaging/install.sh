@@ -812,7 +812,8 @@ closing() {
         eval "$(sed -n -e '/^earlier_units() {$/,/^}$/p' -e '/^earlier_units_step() {$/,/^}$/p' "${INSTALL}")"
         eval "$(grep -E '^readonly (EARLIER_UNITS|TRANSITION_DOC)=' "${INSTALL}")"
         PORT=28626 ETC=/etc/atr-web/eye CERT_DIR="$1" label_port="$5" UNIT_DIR="${closing_units}" \
-            INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-web/atr-web-certificate.sh
+            INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-web/atr-web-certificate.sh \
+            COLLECTOR_LOCK="${closing_lock}"
         # remaining_steps has a local of its own named selected, so the stubs' answers carry another name.
         host_selects="$2" host_resolves="$3" host_active="$4"
         cert() { printf 'pair %s\n' "${host_selects}"; }
@@ -828,6 +829,8 @@ closing() {
 }
 # Transition: the unit directory the closing lines read for units under the atr-webui names, which holds none here.
 closing_units="${scratch}/no-units"
+# The collector's lock the closing lines take.
+closing_lock="${scratch}/collector.lock"
 check "the closing lines print" closing "${certs}" "${GEN}.cert" yes yes yes
 check "curl is given the selected pair's root" test "$(grep -c -- \
     "^  curl -s --cacert ${certs}/${GEN}-ca.pem " "${scratch}/closing")" = 2
@@ -924,7 +927,7 @@ check "a refused report is named" grep -qx 'install.sh: the collector does not p
 # The operator's shell runs the date.
 # shellcheck disable=SC2016
 check "with the move under the collector's lock, to a dated name" grep -qxF \
-    '            sudo flock /var/lib/atr-web/snapshots mv -T /var/lib/atr-web/snapshots/reports/status "/var/lib/atr-web/set-aside-status-$(date +%Y%m%dT%H%M%S)"' \
+    "            sudo flock ${closing_lock} mv -T /var/lib/atr-web/snapshots/reports/status \"/var/lib/atr-web/set-aside-status-\$(date +%Y%m%dT%H%M%S)\"" \
     "${scratch}/closing"
 check "an unreadable report is named" grep -qx \
     'install.sh: /var/lib/atr-web/snapshots/reports/audit could not be read, and the collector refuses it' "${scratch}/closing"
@@ -935,6 +938,21 @@ check "the parent is named" grep -qx \
     'install.sh: /var/lib/atr-web/snapshots/reports is a link or not a directory, and the collector writes no report under it' \
     "${scratch}/closing"
 check "and no report is offered a move through it" fails grep -q 'set-aside' "${scratch}/closing"
+# While a collection holds the lock, no report is judged: a first capture between its two renames would read as
+# refused. The closing lines say so, and offer neither a move nor the first collection.
+host_parent=""
+exec {collection}>> "${closing_lock}"
+flock -n "${collection}"
+check "the closing lines print while a collection runs" closing "${certs}" "${GEN}.cert" yes no yes
+check "they say a collection is running" grep -q '^install.sh: a collection is running, and the reports are not judged' \
+    "${scratch}/closing"
+check "and judge no report" fails grep -q 'set-aside\|first capture' "${scratch}/closing"
+exec {collection}>&-
+closing_lock="${scratch}/no-such-directory/collector.lock"
+check "the closing lines print without the collector's lock" closing "${certs}" "${GEN}.cert" yes no yes
+check "they say it could not be taken" grep -q "^install.sh: the collector's lock ${closing_lock} could not be taken" \
+    "${scratch}/closing"
+closing_lock="${scratch}/collector.lock"
 unset host_parent host_states
 
 # Some lines depend on the host's own paths (the first collection) and do not print above, so

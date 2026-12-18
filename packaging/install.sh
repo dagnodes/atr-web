@@ -240,6 +240,8 @@ readonly APP_SHARED="${root}/usr/local/lib/atr-web"
 readonly APP="${APP_SHARED}/eye"
 readonly LIBEXEC="${root}/usr/local/libexec/atr-web"
 readonly SNAPSHOT_GROUP=atr-web-snapshots
+# The collector's lock (tmpfiles.d), which remaining_steps and the move it prints take too.
+readonly COLLECTOR_LOCK=/run/atr-web/collector.lock
 readonly CERT_DIR="${ETC}/ws-certs.d" INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-web/atr-web-certificate.sh
 
 # cert <command> [argument...]: the checkout's atr-web-certificate.sh on this install's tree. It takes over the lock
@@ -853,13 +855,26 @@ remaining_steps() {
     # The operator pastes the lines below into a shell of their own account, so each command that needs root carries
     # sudo, as README.md has it. journalctl is one of them: for an account outside the journal's groups it prints that
     # account's entries alone, which reads as "no warning" when the units logged one.
-    # A report the collector refuses is named here, with the move that keeps its captures: flock(1) on the snapshot
-    # directory waits for a collection that holds it, and the date names a destination no earlier move took. The next
-    # collection then starts the report again. A snapshot directory or reports/ that is a link or not a directory is
-    # named alone: no report is collected under it, and a move of a report through it would move another tree.
-    local report uncollected=no parent
+    # A report the collector refuses is named here, with the move that keeps its captures: flock(1) on the collector's
+    # lock waits for a collection that holds it, and the date names a destination no earlier move took. The next
+    # collection then starts the report again. The reports are judged under that lock, since a collection passes
+    # through forms the collector refuses from another writer (a first capture between its two renames); while
+    # a collection holds it, none is judged, and the collector's journal names a report it refuses. A snapshot
+    # directory or reports/ that is a link or not a directory is named alone: no report is collected under it, and
+    # a move of a report through it would move another tree.
+    local report uncollected=no parent lock_fd="" lock_status=0
+    if exec {lock_fd}>> "${COLLECTOR_LOCK}"; then
+        flock -n -E 75 "${lock_fd}" || lock_status=$?
+    else
+        lock_status=1
+    fi
     parent="$(get_unusable_parent /var/lib/atr-web/snapshots)"
-    if [[ -n "${parent}" ]]; then
+    if ((lock_status == 75)); then
+        printf 'install.sh: a collection is running, and the reports are not judged; sudo journalctl -u atr-web-collector.service names a report it refuses\n'
+    elif ((lock_status != 0)); then
+        printf 'install.sh: the collector'\''s lock %s could not be taken, and the reports are not judged\n' \
+            "${COLLECTOR_LOCK}"
+    elif [[ -n "${parent}" ]]; then
         printf 'install.sh: %s is a link or not a directory, and the collector writes no report under it\n' \
             "${parent}"
     else
@@ -871,8 +886,8 @@ remaining_steps() {
                         "${report}"
                     # The operator's shell runs the date.
                     # shellcheck disable=SC2016
-                    printf '            sudo flock /var/lib/atr-web/snapshots mv -T /var/lib/atr-web/snapshots/reports/%s "/var/lib/atr-web/set-aside-%s-$(date +%%Y%%m%%dT%%H%%M%%S)"\n' \
-                        "${report}" "${report}"
+                    printf '            sudo flock %s mv -T /var/lib/atr-web/snapshots/reports/%s "/var/lib/atr-web/set-aside-%s-$(date +%%Y%%m%%dT%%H%%M%%S)"\n' \
+                        "${COLLECTOR_LOCK}" "${report}" "${report}"
                     printf '            keeps its captures, and the next collection starts the report again\n'
                     ;;
                 unreadable)
@@ -881,6 +896,9 @@ remaining_steps() {
                     ;;
             esac
         done
+    fi
+    if [[ -n "${lock_fd}" ]]; then
+        exec {lock_fd}>&-
     fi
     printf '\nInstalled. Remaining steps:\n'
     if [[ "${label_port}" == no ]]; then

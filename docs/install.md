@@ -61,6 +61,7 @@ carries the app's name:
 | `atr-web-eye.socket`, `atr-web-eye.service` | ATR Eye's listener and backend, which runs as the account `atr-web-eye` |
 | `atr-web-collector.timer`, `atr-web-collector.service` | the root collector that saves the snapshots |
 | `/var/lib/atr-web/snapshots` | the snapshots, which the collector writes and each app reads |
+| `/run/atr-web` | the collector's lock, `collector.lock`, root's alone and made again at boot |
 | `/etc/atr-web/eye` | ATR Eye's API keys, session key and certificate directory |
 | `/usr/local/lib/atr-web/eye` | ATR Eye's published build |
 | `/usr/local/libexec/atr-web` | the collector and the certificate script |
@@ -94,19 +95,21 @@ capture. The collector publishes over the form it writes alone, and leaves any o
 that is a link, captures and no `current`, a `current` that is not a link whose text is the id of one of them,
 a `.current.tmp` that is not a link, or more than one capture newer than `current`. It writes no report while
 `/var/lib/atr-web/snapshots` or its `reports/` is a link or not a directory. The journal names the directory
-(`sudo journalctl -u atr-web-collector.service`), and the closing lines of `install.sh` name it.
+(`sudo journalctl -u atr-web-collector.service`), and the closing lines of `install.sh` name it. `install.sh` judges
+the reports while it holds the collector's lock, and judges none while a collection holds it: a collection passes
+through a form it refuses from another writer, a report's first capture between its two renames.
 
 Move the report's directory aside, which keeps its captures for inspection, and the next collection starts the report
-again. `flock` waits for a collection that is running, which holds the snapshot directory, and the date gives the
+again. `flock` waits for a collection that is running, which holds the collector's lock, and the date gives the
 destination a name no earlier move took:
 
 ```bash
-sudo flock /var/lib/atr-web/snapshots \
+sudo flock /run/atr-web/collector.lock \
     mv -T /var/lib/atr-web/snapshots/reports/audit "/var/lib/atr-web/set-aside-audit-$(date +%Y%m%dT%H%M%S)"
 sudo systemctl start atr-web-collector.service
 ```
 
-A collection the timer starts while the move holds the directory stops without writing, and the next one runs as
+A collection the timer starts while the move holds the lock stops without writing, and the next one runs as
 usual. Removing `current` alone does not restore a report: the collector then refuses its captures too.
 
 ## The port's SELinux type
