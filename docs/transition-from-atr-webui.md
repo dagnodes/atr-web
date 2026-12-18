@@ -156,8 +156,8 @@ the file's path, and a root kept from here on is named `atr-web-eye-root_<node>_
 
 Until the earlier install is removed, its build, units, account and group are on the host, and it returns with
 the moves of block 2 reversed. The earlier units start last, after their state and their drop-ins are back. Their
-service reads `snapshots/current`, which block 5 removed, so it shows no snapshot until their collector, which the
-last line below enables, saves its first run.
+service reads `snapshots/current`, which block 5 removed, so its overview has no `snapshotId` until their collector,
+which the last line below enables, saves its first run; the check before that line reads the verdicts.
 
 ```bash
 sudo systemctl disable --now atr-web-eye.socket atr-web-eye.service atr-web-collector.timer
@@ -190,9 +190,12 @@ Take back each edit made in a drop-in by hand before the reload. The earlier uni
 sudo systemctl start atr-webui.socket
 curl -sf --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem \
     -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) https://atr.localhost:28626/api/overview \
-    | grep -o '"snapshotId":"[^"]*"'
+    | grep -o '"verdict":"[^"]*"'
 sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer
 ```
+
+The `curl` line prints the reports' verdicts, `notCollected` until the earlier collector's first run: the earlier
+service answered with the key that moved back. It prints nothing, and fails, where the service refused the key.
 
 ## Remove the earlier install
 
