@@ -46,13 +46,13 @@ import { VerdictBadge } from '../shared/verdict-badge';
                   no counts
                 }
               </p>
-              @if (report.errorCode) {
-                <p class="mt-1 font-mono text-xs text-violet-800">{{ report.errorCode }}</p>
+              @if (report.snapshotErrorCode) {
+                <p class="mt-1 font-mono text-xs text-violet-800">{{ report.snapshotErrorCode }}</p>
               }
               <p class="mt-2 text-xs">
                 <app-last-checked
                   [at]="report.collectedAt"
-                  [stale]="report.stale ?? false"
+                  [stale]="report.stale"
                   [captured]="!!report.snapshotId"
                   [now]="now()"
                 />

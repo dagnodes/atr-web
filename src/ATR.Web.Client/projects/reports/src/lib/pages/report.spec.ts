@@ -662,7 +662,7 @@ describe('ReportPage', () => {
           name: 'layout',
           kind: 'text',
           verdict: 'malformed',
-          errorCode: 'meta-missing',
+          snapshotErrorCode: 'meta-missing',
           stale: false,
           snapshotId: NEWER,
         },

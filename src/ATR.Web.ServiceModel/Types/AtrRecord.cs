@@ -1,7 +1,7 @@
 namespace ATR.Web.ServiceModel.Types;
 
 /// <summary>One row of a record stream (<c>ai-tools-records(5)</c>, COLUMNS).</summary>
-public sealed class AtrRecordInfo
+public sealed class AtrRecord
 {
     public required DateTimeOffset ObservedAt { get; set; }
 
@@ -13,9 +13,15 @@ public sealed class AtrRecordInfo
 
     public required string RecordId { get; set; }
 
-    public required AtrSeverity Severity { get; set; }
+    public required AtrRecordSeverity Severity
+    {
+        get;
+        set => field = value != default && Enum.IsDefined(value)
+            ? value
+            : throw new ArgumentOutOfRangeException(nameof(value), value, "Not a member of AtrRecordSeverity.");
+    }
 
-    /// <summary>The token as written, present only when it is not one of <see cref="AtrSeverity"/>.</summary>
+    /// <summary>The token as written, present only when it is not one of <see cref="AtrRecordSeverity"/>.</summary>
     public string? SeverityRaw { get; set; }
 
     public required string Finding { get; set; }

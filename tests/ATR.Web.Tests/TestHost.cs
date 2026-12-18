@@ -1,8 +1,11 @@
+using System.Text.Json;
 using ATR.Web.Eye;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace ATR.Web.Tests;
 
@@ -53,6 +56,16 @@ internal sealed class TestHost : IAsyncDisposable
         builder.Services.AddSingleton(TestCredentials.Tls);
         configure?.Invoke(builder);
         return Program.Build(builder, mapEndpoints);
+    }
+
+    /// <summary>The JSON options the application writes and reads its envelopes with.</summary>
+    public static async Task<JsonSerializerOptions> SerializerOptionsAsync()
+    {
+        var app = Build("Production");
+        await using (app.ConfigureAwait(false))
+        {
+            return app.Services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+        }
     }
 
     public static async Task<TestHost> StartAsync(string environment, Action<WebApplication>? mapEndpoints = null,

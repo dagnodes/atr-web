@@ -25,7 +25,7 @@ internal static class ReportMapping
         Verdict = reading.Outcome.Verdict,
         Stale = IsStale(reading.CollectedAt, now, staleAfter),
         Counts = reading.Outcome.Counts,
-        ErrorCode = reading.Outcome.ErrorCode,
+        SnapshotErrorCode = reading.Outcome.SnapshotErrorCode,
     };
 
     public static AtrReportDetail ToDetail(ReportReading reading, DateTimeOffset now, TimeSpan staleAfter) => new()
@@ -39,7 +39,7 @@ internal static class ReportMapping
         Verdict = reading.Outcome.Verdict,
         Stale = IsStale(reading.CollectedAt, now, staleAfter),
         Counts = reading.Outcome.Counts,
-        ErrorCode = reading.Outcome.ErrorCode,
+        SnapshotErrorCode = reading.Outcome.SnapshotErrorCode,
         Command = reading.Command,
         Stderr = reading.Stderr,
         Text = reading.Text,

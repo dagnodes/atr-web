@@ -132,8 +132,8 @@ public sealed class ProjectReferenceTests
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(typeof(AtrVerdict).Assembly.GetName().Name, Is.EqualTo(ServiceModel));
-            Assert.That(RepositoryReferences(typeof(AtrVerdict).Assembly), Is.EqualTo(new[] { PlatformModel }));
+            Assert.That(typeof(AtrReportVerdict).Assembly.GetName().Name, Is.EqualTo(ServiceModel));
+            Assert.That(RepositoryReferences(typeof(AtrReportVerdict).Assembly), Is.EqualTo(new[] { PlatformModel }));
             Assert.That(ProjectReferences(ServiceModel), Is.EqualTo(new[] { PlatformModel }));
         }
     }

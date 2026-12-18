@@ -5,7 +5,13 @@ public sealed class AtrReportDetail
 {
     public required string Name { get; set; }
 
-    public required AtrReportKind Kind { get; set; }
+    public required AtrReportKind Kind
+    {
+        get;
+        set => field = value != default && Enum.IsDefined(value)
+            ? value
+            : throw new ArgumentOutOfRangeException(nameof(value), value, "Not a member of AtrReportKind.");
+    }
 
     /// <summary>The id of the report's capture, <c>yyyyMMddTHHmmssZ</c>; a records page reads it as <c>snapshot</c>.</summary>
     public string? SnapshotId { get; set; }
@@ -16,13 +22,19 @@ public sealed class AtrReportDetail
 
     public int? ExitCode { get; set; }
 
-    public required AtrVerdict Verdict { get; set; }
+    public required AtrReportVerdict Verdict
+    {
+        get;
+        set => field = value != default && Enum.IsDefined(value)
+            ? value
+            : throw new ArgumentOutOfRangeException(nameof(value), value, "Not a member of AtrReportVerdict.");
+    }
 
-    public bool Stale { get; set; }
+    public required bool Stale { get; set; }
 
-    public AtrSeverityCounts? Counts { get; set; }
+    public AtrRecordSeverityCounts? Counts { get; set; }
 
-    public string? ErrorCode { get; set; }
+    public string? SnapshotErrorCode { get; set; }
 
     /// <summary>The argument vector the collector ran.</summary>
     public string? Command { get; set; }

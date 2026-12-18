@@ -28,20 +28,38 @@ public sealed class OpenApiConfigTests
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Schema("AtrVerdict").GetProperty("enum").EnumerateArray().Select(v => v.GetString()), Is.EqualTo(new[]
+            Assert.That(Enum("AtrReportVerdict"), Is.EqualTo(new[]
             {
-                "clean", "attention", "unreadable", "usage", "failed", "notCollected", "malformed",
+                "clean", "attention", "unreadable", "usageError", "failed", "notCollected", "malformed",
             }));
-            Assert.That(Schema("AtrSeverity").GetProperty("enum").EnumerateArray().Select(v => v.GetString()),
-                Is.EqualTo(new[] { "ok", "info", "attention", "unreadable" }));
+            Assert.That(Enum("AtrRecordSeverity"), Is.EqualTo(new[] { "ok", "info", "attention", "unreadable" }));
+            Assert.That(Enum("AtrReportKind"), Is.EqualTo(new[] { "records", "text" }));
         }
+
+        IEnumerable<string?> Enum(string name) => Schema(name).GetProperty("enum").EnumerateArray().Select(v => v.GetString());
+    }
+
+    /// <summary>A member the service always sends is required in the document, so the generated client reads it
+    /// without a fallback; the counts as a whole stay optional, since a report without a reading has none.</summary>
+    [Test]
+    public void WhatTheServiceAlwaysSendsIsRequired()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Required("AtrReportSummary"), Is.EqualTo(new[] { "name", "kind", "verdict", "stale" }));
+            Assert.That(Required("AtrRecordSeverityCounts"), Is.EqualTo(new[] { "ok", "info", "attention", "unreadable" }));
+            Assert.That(Required("AtrRecord"), Does.Contain("severity").And.Not.Contain("severityRaw"));
+        }
+
+        IEnumerable<string?> Required(string name) =>
+            Schema(name).GetProperty("required").EnumerateArray().Select(v => v.GetString());
     }
 
     [Test]
     public void ATimestampIsADateTimeStringAndANumberIsAnIntegerAlone()
     {
-        var observedAt = Schema("AtrRecordInfo").GetProperty("properties").GetProperty("observedAt");
-        var ok = Schema("AtrSeverityCounts").GetProperty("properties").GetProperty("ok");
+        var observedAt = Schema("AtrRecord").GetProperty("properties").GetProperty("observedAt");
+        var ok = Schema("AtrRecordSeverityCounts").GetProperty("properties").GetProperty("ok");
         using (Assert.EnterMultipleScope())
         {
             Assert.That((observedAt.GetProperty("type").GetString(), observedAt.GetProperty("format").GetString()),

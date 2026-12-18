@@ -7,7 +7,7 @@ namespace ATR.Web.ServiceInterface.Records;
 
 /// <summary>Where the next page of one records walk starts: the report and the id of the capture it reads, which name
 /// the capture together, and the index of its first record, under the severity filter the walk began with.</summary>
-public sealed record RecordCursor(string Report, string SnapshotId, int Position, AtrSeverity? Severity);
+public sealed record RecordCursor(string Report, string SnapshotId, int Position, AtrRecordSeverity? Severity);
 
 /// <summary>
 /// Writes and reads the payload of the <c>cursor</c> of <c>/api/reports/{report}/records</c>: the JSON of a
@@ -44,7 +44,7 @@ public sealed class RecordCursorCodec
             Report = cursor.Report,
             SnapshotId = cursor.SnapshotId,
             Position = cursor.Position,
-            Severity = cursor.Severity is { } severity ? SeverityToken(severity) : null,
+            Severity = cursor.Severity is { } severity ? AtrRecordSeverities.Token(severity) : null,
         }, SerializerOptions);
         return _codec.Encode(payload);
     }
@@ -76,10 +76,10 @@ public sealed class RecordCursorCodec
             return null;
         }
 
-        AtrSeverity? severity = null;
+        AtrRecordSeverity? severity = null;
         if (payload.Severity is not null)
         {
-            if (TryParseSeverity(payload.Severity) is not { } parsed)
+            if (AtrRecordSeverities.TryParse(payload.Severity) is not { } parsed)
             {
                 return null;
             }
@@ -89,26 +89,6 @@ public sealed class RecordCursorCodec
 
         return new RecordCursor(report, snapshotId, payload.Position, severity);
     }
-
-    /// <summary>The wire token of a severity, as the record stream and the <c>severity</c> parameter spell it.</summary>
-    public static string SeverityToken(AtrSeverity severity) => severity switch
-    {
-        AtrSeverity.Ok => "ok",
-        AtrSeverity.Info => "info",
-        AtrSeverity.Attention => "attention",
-        AtrSeverity.Unreadable => "unreadable",
-        _ => throw new ArgumentOutOfRangeException(nameof(severity)),
-    };
-
-    /// <summary>Parses an exact, case-sensitive severity token.</summary>
-    public static AtrSeverity? TryParseSeverity(string token) => token switch
-    {
-        "ok" => AtrSeverity.Ok,
-        "info" => AtrSeverity.Info,
-        "attention" => AtrSeverity.Attention,
-        "unreadable" => AtrSeverity.Unreadable,
-        _ => null,
-    };
 
     /// <summary>The JSON's member names are one letter each, which keeps a cursor well under
     /// <see cref="CursorCodec.MaxLength"/>.</summary>

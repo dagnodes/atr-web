@@ -13,18 +13,24 @@ internal static class RecordMapping
 {
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
-    public static AtrRecordInfo ToInfo(Dictionary<string, byte[]> row)
+    /// <summary>The record, and the severity its row has in the stream, which the exit fold reads. The row's
+    /// field is read here alone, so the record, the token it keeps and the fold describe one reading: a token
+    /// outside the four is the stream's attention and is kept as <see cref="AtrRecord.SeverityRaw"/>, for the
+    /// client to show what the row was folded from.</summary>
+    public static (AtrRecord Record, RecordSeverity Severity) ToRecord(Dictionary<string, byte[]> row)
     {
-        var (severity, severityRaw) = ParseSeverity(row["severity"]);
+        var severityField = row["severity"];
+        var named = RecordSeverities.TryParse(severityField);
+        var severity = named ?? RecordSeverities.FromField(severityField);
         var operatorBytes = row["operator"];
-        return new AtrRecordInfo
+        var record = new AtrRecord
         {
             ObservedAt = ParseTimestamp(row["observed-at"]) ?? throw new FormatException("empty observed-at"),
             OccurredAt = ParseTimestamp(row["occurred-at"]),
             Code = Display(row["code"]),
             RecordId = Display(row["record-id"]),
-            Severity = severity,
-            SeverityRaw = severityRaw,
+            Severity = AtrRecordSeverities.From(severity),
+            SeverityRaw = named is null ? Display(severityField) : null,
             Finding = Display(row["finding"]),
             SubjectType = Display(row["subject-type"]),
             // An empty field means "not applicable" (ai-tools-records(5), DESCRIPTION).
@@ -33,6 +39,7 @@ internal static class RecordMapping
             Subject = ToRawText(row["subject"]),
             Detail = Display(row["detail"]),
         };
+        return (record, severity);
     }
 
     /// <summary>The man page's companion-value rule (COMPATIBILITY): bytes that are not valid UTF-8 travel as base64
@@ -45,21 +52,6 @@ internal static class RecordMapping
 
     /// <summary>Decodes UTF-8 for display, each invalid sequence replaced by U+FFFD.</summary>
     public static string Display(byte[] bytes) => Encoding.UTF8.GetString(bytes);
-
-    /// <summary>The API's name for a severity of the record stream.</summary>
-    public static AtrSeverity ToSeverity(RecordSeverity severity) => severity switch
-    {
-        RecordSeverity.Ok => AtrSeverity.Ok,
-        RecordSeverity.Info => AtrSeverity.Info,
-        RecordSeverity.Attention => AtrSeverity.Attention,
-        RecordSeverity.Unreadable => AtrSeverity.Unreadable,
-        _ => throw new ArgumentOutOfRangeException(nameof(severity)),
-    };
-
-    /// <summary>The severity a row's field reads as, and the field's text when it names none of the four, so the
-    /// client shows the token a row was folded from.</summary>
-    private static (AtrSeverity Severity, string? Raw) ParseSeverity(byte[] field) =>
-        (ToSeverity(RecordSeverities.FromField(field)), RecordSeverities.TryParse(field) is null ? Display(field) : null);
 
     private static DateTimeOffset? ParseTimestamp(byte[] field)
     {

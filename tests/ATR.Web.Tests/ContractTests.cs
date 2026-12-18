@@ -18,7 +18,7 @@ public sealed class ContractTests(string model)
 
     private static readonly Assembly PlatformModelAssembly = typeof(IHasResponseStatus).Assembly;
 
-    private readonly Assembly _assembly = model == PlatformModel ? PlatformModelAssembly : typeof(AtrVerdict).Assembly;
+    private readonly Assembly _assembly = model == PlatformModel ? PlatformModelAssembly : typeof(AtrReportVerdict).Assembly;
 
     /// <summary>The assemblies whose types a property of this model may have: its own, and for a model of
     /// a feature the platform's.</summary>
@@ -131,6 +131,85 @@ public sealed class ContractTests(string model)
     {
         Assert.That(Classes.SelectMany(type => type.GetProperties()).Select(p => Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType),
             Has.None.EqualTo(typeof(DateTime)).And.None.EqualTo(typeof(DateOnly)).And.None.EqualTo(typeof(TimeSpan)));
+    }
+
+    /// <summary>No enum names its zero, by an alias either, so a value nobody assigned is no member and is never
+    /// written as one: the serializer refuses it and a guarded property refuses it at assignment. A zero that is
+    /// a value of its set (<c>None</c> of cleared flags, <c>Unknown</c> of an observation) is an exception this
+    /// test lists by type and member, with the JSON and the schema it then has.</summary>
+    [Test]
+    public void EveryZeroIsIntentional()
+    {
+        var enums = Types.Where(type => type.IsEnum).ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(enums.Select(type => type.Name), model == ServiceModel
+                ? Is.EquivalentTo(new[] { "AtrRecordSeverity", "AtrReportKind", "AtrReportVerdict" })
+                : Is.Empty, "a new enum is read against the rule and added here");
+            foreach (var type in enums)
+            {
+                var zero = Activator.CreateInstance(type);
+                var names = type.GetFields(BindingFlags.Public | BindingFlags.Static)
+                    .Where(field => Equals(field.GetValue(null), zero)).Select(field => field.Name).ToArray();
+                Assert.That(names, Is.Empty, $"{type.Name}: unexpected zero ({string.Join(", ", names)})");
+                Assert.That(Enum.GetValuesAsUnderlyingType(type).Cast<int>(),
+                    Is.EqualTo(Enumerable.Range(1, names.Length + Enum.GetNames(type).Length)),
+                    $"{type.Name} counts from 1 in its declared order");
+            }
+        }
+    }
+
+    /// <summary>A property that holds one enum value refuses zero and a number that names no member when it is
+    /// assigned, which is before a response is written: a refusal while it is written reached a client as a body
+    /// that does not parse. An enum in another shape has no such setter and is listed here, with where it is
+    /// checked.</summary>
+    [Test]
+    public void ScalarAssessmentsRefuseZeroAtAssignment()
+    {
+        var enumProperties = Classes.SelectMany(type => type.GetProperties()).Where(property => HoldsAnEnum(property.PropertyType))
+            .ToList();
+        var scalars = enumProperties.Where(property => property.PropertyType.IsEnum).ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(scalars.Select(Name), model == ServiceModel
+                ? Is.EquivalentTo(new[]
+                {
+                    "AtrRecord.Severity", "AtrReportDetail.Kind", "AtrReportDetail.Verdict", "AtrReportSummary.Kind",
+                    "AtrReportSummary.Verdict",
+                })
+                : Is.Empty);
+            // The request's filter: absent is null, and the handler reads the parameter as a string it validates.
+            Assert.That(enumProperties.Except(scalars).Select(Name),
+                model == ServiceModel ? Is.EqualTo(new[] { "QueryAtrReportRecords.Severity" }) : Is.Empty,
+                "an optional enum or a list of them is checked where the response is built");
+            foreach (var property in scalars)
+            {
+                var type = property.PropertyType;
+                var instance = Activator.CreateInstance(property.DeclaringType!);
+                foreach (var refused in new[] { 0, -1, Enum.GetNames(type).Length + 1, 99 })
+                {
+                    Assert.That(() => property.SetValue(instance, Enum.ToObject(type, refused)),
+                        Throws.TypeOf<TargetInvocationException>().With.InnerException.TypeOf<ArgumentOutOfRangeException>(),
+                        $"{Name(property)} = {refused}");
+                }
+
+                foreach (var member in Enum.GetValues(type))
+                {
+                    property.SetValue(instance, member);
+                    Assert.That(property.GetValue(instance), Is.EqualTo(member), Name(property));
+                }
+            }
+        }
+
+        static string Name(PropertyInfo property) => $"{property.DeclaringType!.Name}.{property.Name}";
+    }
+
+    private static bool HoldsAnEnum(Type type)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        return type.IsEnum
+               || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>)
+                                      && HoldsAnEnum(type.GetGenericArguments()[0]));
     }
 
     private bool IsAllowed(Type type)

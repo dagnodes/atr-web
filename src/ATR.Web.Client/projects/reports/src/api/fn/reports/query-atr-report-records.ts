@@ -7,13 +7,13 @@ import { filter, map } from 'rxjs/operators';
 import { StrictHttpResponse } from '../../strict-http-response';
 import { RequestBuilder } from '../../request-builder';
 
-import { AtrSeverity } from '../../models/atr-severity';
+import { AtrRecordSeverity } from '../../models/atr-record-severity';
 import { QueryAtrReportRecordsResponseDTO } from '../../models/query-atr-report-records-response-dto';
 
 export interface QueryAtrReportRecords$Params {
   report: string;
   limit?: number;
-  severity?: AtrSeverity;
+  severity?: AtrRecordSeverity;
   cursor?: string;
   snapshot?: string;
 }

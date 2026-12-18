@@ -44,10 +44,10 @@ public sealed class SnapshotReaderTests
     private static ReportReading Report(IReadOnlyList<ReportReading> readings, string name) =>
         readings.Single(r => r.Report.Name == name);
 
-    private static (AtrVerdict, string?, int?) Outcome(IReadOnlyList<ReportReading> readings, string name)
+    private static (AtrReportVerdict, string?, int?) Outcome(IReadOnlyList<ReportReading> readings, string name)
     {
         var reading = Report(readings, name);
-        return (reading.Outcome.Verdict, reading.Outcome.ErrorCode, reading.ExitCode);
+        return (reading.Outcome.Verdict, reading.Outcome.SnapshotErrorCode, reading.ExitCode);
     }
 
     private static (string?, DateTimeOffset?, string?) Capture(ReportReading reading) =>
@@ -64,7 +64,7 @@ public sealed class SnapshotReaderTests
             Assert.That(readings.Select(r => r.Report), Is.EqualTo(ReportNames.All));
             Assert.That(readings.Select(Capture),
                 Is.EqualTo(RunCaptures.Select(c => ((string?)c.Id, (DateTimeOffset?)c.Start, (string?)Version))));
-            Assert.That(readings.Select(r => r.Outcome.Verdict), Is.All.EqualTo(AtrVerdict.Clean));
+            Assert.That(readings.Select(r => r.Outcome.Verdict), Is.All.EqualTo(AtrReportVerdict.Clean));
             Assert.That(layout.Records, Has.Count.EqualTo(2));
             Assert.That(layout.Outcome.Counts!.Ok, Is.EqualTo(2));
             Assert.That(layout.Command, Is.EqualTo(
@@ -72,7 +72,7 @@ public sealed class SnapshotReaderTests
             Assert.That(layout.Stderr, Is.Null, "an empty standard error reads as none");
             Assert.That(Report(readings, "assets").Outcome.Counts!.Ok, Is.Zero, "a 0-byte stream is the clean result");
             Assert.That(status.Text, Does.StartWith("Agent Tools Restricted — host status\n"));
-            Assert.That((status.Records, status.Outcome.Counts), Is.EqualTo(((IReadOnlyList<AtrRecordInfo>?)null, (AtrSeverityCounts?)null)));
+            Assert.That((status.Records, status.Outcome.Counts), Is.EqualTo(((IReadOnlyList<AtrRecord>?)null, (AtrRecordSeverityCounts?)null)));
         }
     }
 
@@ -102,16 +102,16 @@ public sealed class SnapshotReaderTests
         var advisory = layout.Records!.Single(r => r.SeverityRaw is not null);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrVerdict.Attention, (string?)null, (int?)4)));
+            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrReportVerdict.Attention, (string?)null, (int?)4)));
             Assert.That((layout.Outcome.Counts!.Attention, layout.Outcome.Counts.Ok), Is.EqualTo((3, 1)),
                 "the unknown severity counts as attention");
-            Assert.That((advisory.Severity, advisory.SeverityRaw), Is.EqualTo((AtrSeverity.Attention, "advisory")));
+            Assert.That((advisory.Severity, advisory.SeverityRaw), Is.EqualTo((AtrRecordSeverity.Attention, "advisory")));
             Assert.That(advisory.Operator!.RawBase64, Is.Not.Null);
             Assert.That(advisory.Subject.Text, Is.EqualTo("/srv/a\tb"));
             Assert.That(layout.Records![1].Subject.RawBase64, Is.Not.Null);
             Assert.That(Report(readings, "post-upgrade").Records![0].Item.Select(c => c.Text),
                 Is.EqualTo(new[] { "hooks", "PostToolUse" }));
-            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrVerdict.Attention, (string?)null, (int?)4)));
+            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrReportVerdict.Attention, (string?)null, (int?)4)));
         }
     }
 
@@ -123,12 +123,12 @@ public sealed class SnapshotReaderTests
         var audit = Report(readings, "audit");
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrVerdict.Unreadable, (string?)null, (int?)5)));
-            Assert.That(postUpgrade.Outcome.Verdict, Is.EqualTo(AtrVerdict.Unreadable), "exit 5 without a row");
+            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrReportVerdict.Unreadable, (string?)null, (int?)5)));
+            Assert.That(postUpgrade.Outcome.Verdict, Is.EqualTo(AtrReportVerdict.Unreadable), "exit 5 without a row");
             Assert.That(postUpgrade.Outcome.Counts!.Unreadable, Is.Zero);
-            Assert.That(Outcome(readings, "assets"), Is.EqualTo((AtrVerdict.Unreadable, (string?)null, (int?)5)));
+            Assert.That(Outcome(readings, "assets"), Is.EqualTo((AtrReportVerdict.Unreadable, (string?)null, (int?)5)));
             Assert.That((audit.Outcome.Verdict, audit.ExitCode, audit.Outcome.Counts),
-                Is.EqualTo((AtrVerdict.Failed, (int?)1, (AtrSeverityCounts?)null)));
+                Is.EqualTo((AtrReportVerdict.Failed, (int?)1, (AtrRecordSeverityCounts?)null)));
             Assert.That(audit.Stderr, Is.EqualTo("ai-tools audit: the audit trail could not be read\n"));
         }
     }
@@ -140,15 +140,15 @@ public sealed class SnapshotReaderTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Outcome(readings, "layout"),
-                Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.StreamMalformed, (int?)0)), "a CR in the header");
+                Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.StreamMalformed, (int?)0)), "a CR in the header");
             Assert.That(Outcome(readings, "post-upgrade"),
-                Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitUnreadable, (int?)null)), "an exit file of 'four'");
+                Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.ExitUnreadable, (int?)null)), "an exit file of 'four'");
             Assert.That(Outcome(readings, "assets"),
-                Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.StreamMalformed, (int?)0)), "no standard output file");
-            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrVerdict.Clean, (string?)null, (int?)0)));
-            Assert.That(Outcome(readings, "audit"), Is.EqualTo((AtrVerdict.NotCollected, (string?)null, (int?)null)),
+                Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.StreamMalformed, (int?)0)), "no standard output file");
+            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrReportVerdict.Clean, (string?)null, (int?)0)));
+            Assert.That(Outcome(readings, "audit"), Is.EqualTo((AtrReportVerdict.NotCollected, (string?)null, (int?)null)),
                 "a report without a capture");
-            Assert.That(readings.Where(r => r.Outcome.Verdict == AtrVerdict.Malformed).Select(r => r.Outcome.Counts),
+            Assert.That(readings.Where(r => r.Outcome.Verdict == AtrReportVerdict.Malformed).Select(r => r.Outcome.Counts),
                 Is.All.Null);
             Assert.That(Capture(Report(readings, "layout")), Is.EqualTo(((string?)LayoutId, (DateTimeOffset?)At(12, 0, 0), (string?)Version)),
                 "a malformed stream keeps its capture's id and time");
@@ -162,10 +162,10 @@ public sealed class SnapshotReaderTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Outcome(readings, "layout"),
-                Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitFoldMismatch, (int?)0)));
+                Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.ExitFoldMismatch, (int?)0)));
             Assert.That(Outcome(readings, "post-upgrade"),
-                Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitFoldMismatch, (int?)4)));
-            Assert.That(Outcome(readings, "assets"), Is.EqualTo((AtrVerdict.Attention, (string?)null, (int?)4)),
+                Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.ExitFoldMismatch, (int?)4)));
+            Assert.That(Outcome(readings, "assets"), Is.EqualTo((AtrReportVerdict.Attention, (string?)null, (int?)4)),
                 "exit 4 without a row");
             Assert.That(Report(readings, "layout").Records, Is.Null);
         }
@@ -177,8 +177,8 @@ public sealed class SnapshotReaderTests
         var readings = await ReadFixtureAsync("header-only").ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrVerdict.Clean, (string?)null, (int?)0)));
-            Assert.That(Outcome(readings, "post-upgrade"), Is.EqualTo((AtrVerdict.Attention, (string?)null, (int?)4)));
+            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrReportVerdict.Clean, (string?)null, (int?)0)));
+            Assert.That(Outcome(readings, "post-upgrade"), Is.EqualTo((AtrReportVerdict.Attention, (string?)null, (int?)4)));
             Assert.That(Report(readings, "layout").Records, Is.Empty);
             Assert.That(Report(readings, "layout").Outcome.Counts, Is.Not.Null);
         }
@@ -191,13 +191,13 @@ public sealed class SnapshotReaderTests
         var layout = Report(readings, "layout");
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.MetaMissing, (int?)null)));
+            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.MetaMissing, (int?)null)));
             Assert.That(Capture(layout), Is.EqualTo(((string?)LayoutId, (DateTimeOffset?)null, (string?)null)));
-            Assert.That((layout.Command, layout.Stderr, layout.Records), Is.EqualTo(((string?)null, (string?)null, (IReadOnlyList<AtrRecordInfo>?)null)));
+            Assert.That((layout.Command, layout.Stderr, layout.Records), Is.EqualTo(((string?)null, (string?)null, (IReadOnlyList<AtrRecord>?)null)));
             Assert.That(Outcome(readings, "post-upgrade"),
-                Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitUnreadable, (int?)null)), "a capture of meta alone");
+                Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.ExitUnreadable, (int?)null)), "a capture of meta alone");
             Assert.That(Report(readings, "post-upgrade").CollectedAt, Is.EqualTo(At(12, 0, 10)));
-            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrVerdict.Clean, (string?)null, (int?)0)),
+            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrReportVerdict.Clean, (string?)null, (int?)0)),
                 "the report beside it is read");
         }
     }
@@ -226,12 +226,12 @@ public sealed class SnapshotReaderTests
         var status = Report(readings, "status");
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrVerdict.Failed, ReportErrorCodes.TimedOut, (int?)137)));
-            Assert.That((layout.Records, layout.Outcome.Counts), Is.EqualTo(((IReadOnlyList<AtrRecordInfo>?)null, (AtrSeverityCounts?)null)),
+            Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrReportVerdict.Failed, SnapshotErrorCodes.TimedOut, (int?)137)));
+            Assert.That((layout.Records, layout.Outcome.Counts), Is.EqualTo(((IReadOnlyList<AtrRecord>?)null, (AtrRecordSeverityCounts?)null)),
                 "a stream cut off at its timeout is not a reading");
-            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrVerdict.Failed, ReportErrorCodes.TimedOut, (int?)143)));
+            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrReportVerdict.Failed, SnapshotErrorCodes.TimedOut, (int?)143)));
             Assert.That(status.Text, Is.EqualTo("Agent Tools Restricted — host status\n"), "what a text report wrote is shown");
-            Assert.That(Outcome(readings, "post-upgrade"), Is.EqualTo((AtrVerdict.Clean, (string?)null, (int?)0)),
+            Assert.That(Outcome(readings, "post-upgrade"), Is.EqualTo((AtrReportVerdict.Clean, (string?)null, (int?)0)),
                 "the report after it was published");
         }
     }
@@ -257,8 +257,8 @@ public sealed class SnapshotReaderTests
 
         var reading = await Reader(root.Path).ReadCurrentAsync(Definition("layout"), default).ConfigureAwait(false);
 
-        Assert.That((reading.Outcome.Verdict, reading.Outcome.ErrorCode, reading.ExitCode),
-            Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitUnreadable, (int?)null)));
+        Assert.That((reading.Outcome.Verdict, reading.Outcome.SnapshotErrorCode, reading.ExitCode),
+            Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.ExitUnreadable, (int?)null)));
     }
 
     [Test]
@@ -279,7 +279,7 @@ public sealed class SnapshotReaderTests
             Assert.That(attempts, Is.EqualTo(new[] { ("layout", 1), ("layout", 2), ("status", 1) }));
             Assert.That(thrown!.InnerException, Is.InstanceOf<IOException>());
             Assert.That(thrown.StatusCode, Is.EqualTo(503));
-            Assert.That(status.Outcome.Verdict, Is.EqualTo(AtrVerdict.Clean));
+            Assert.That(status.Outcome.Verdict, Is.EqualTo(AtrReportVerdict.Clean));
         }
 
         await Assert.ThrowsAsync<SnapshotUnavailableException>(() => reader.ReadAllCurrentAsync(default), "the list needs every report")
@@ -305,7 +305,7 @@ public sealed class SnapshotReaderTests
 
         var reading = await reader.ReadCurrentAsync(Definition("layout"), default).ConfigureAwait(false);
 
-        Assert.That((reading.SnapshotId, reading.Outcome.Verdict), Is.EqualTo(((string?)LaterId, AtrVerdict.Attention)));
+        Assert.That((reading.SnapshotId, reading.Outcome.Verdict), Is.EqualTo(((string?)LaterId, AtrReportVerdict.Attention)));
     }
 
     [Test]
@@ -328,7 +328,7 @@ public sealed class SnapshotReaderTests
 
         var reading = await reader.ReadCurrentAsync(Definition("layout"), default).ConfigureAwait(false);
 
-        Assert.That((reading.SnapshotId, reading.Outcome.Verdict), Is.EqualTo(((string?)LaterId, AtrVerdict.Attention)),
+        Assert.That((reading.SnapshotId, reading.Outcome.Verdict), Is.EqualTo(((string?)LaterId, AtrReportVerdict.Attention)),
             "meta and the exit were read from the first capture, and the read starts again rather than mixing them");
     }
 
@@ -380,7 +380,7 @@ public sealed class SnapshotReaderTests
         Directory.Move(path, path + ".real");
         File.CreateSymbolicLink(path, path + ".real");
 
-        Assert.That(control.Outcome.Verdict, Is.EqualTo(AtrVerdict.Clean), "control: the same tree without the link");
+        Assert.That(control.Outcome.Verdict, Is.EqualTo(AtrReportVerdict.Clean), "control: the same tree without the link");
         await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
             Reader(root.Path).ReadCurrentAsync(Definition("layout"), default)).ConfigureAwait(false);
     }
@@ -460,7 +460,7 @@ public sealed class SnapshotReaderTests
 
         var pinned = await Reader(root.Path).ReadPinnedAsync(Definition("layout"), LayoutId, default).ConfigureAwait(false);
 
-        Assert.That((pinned.SnapshotId, pinned.Outcome.Verdict), Is.EqualTo(((string?)LayoutId, AtrVerdict.Attention)));
+        Assert.That((pinned.SnapshotId, pinned.Outcome.Verdict), Is.EqualTo(((string?)LayoutId, AtrReportVerdict.Attention)));
     }
 
     [Test]
@@ -500,8 +500,8 @@ public sealed class SnapshotReaderTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That((layout.Report.Name, layout.Outcome.Verdict), Is.EqualTo(("layout", AtrVerdict.Attention)));
-            Assert.That((assets.Report.Name, assets.Outcome.Verdict), Is.EqualTo(("assets", AtrVerdict.Clean)),
+            Assert.That((layout.Report.Name, layout.Outcome.Verdict), Is.EqualTo(("layout", AtrReportVerdict.Attention)));
+            Assert.That((assets.Report.Name, assets.Outcome.Verdict), Is.EqualTo(("assets", AtrReportVerdict.Clean)),
                 "one id in two reports names two captures");
         }
 
@@ -558,7 +558,7 @@ public sealed class SnapshotReaderTests
 
         var reading = await Reader(root.Path).ReadCurrentAsync(Definition("layout"), default).ConfigureAwait(false);
 
-        Assert.That((reading.Outcome.ErrorCode, reading.SnapshotId), Is.EqualTo((ReportErrorCodes.MetaMissing, (string?)LayoutId)));
+        Assert.That((reading.Outcome.SnapshotErrorCode, reading.SnapshotId), Is.EqualTo((SnapshotErrorCodes.MetaMissing, (string?)LayoutId)));
     }
 
     [TestCase("0")]
@@ -577,7 +577,7 @@ public sealed class SnapshotReaderTests
 
         var reading = await Reader(root.Path).ReadCurrentAsync(Definition("layout"), default).ConfigureAwait(false);
 
-        Assert.That((reading.Outcome.Verdict, reading.Outcome.ErrorCode, reading.ExitCode),
-            Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitUnreadable, (int?)null)));
+        Assert.That((reading.Outcome.Verdict, reading.Outcome.SnapshotErrorCode, reading.ExitCode),
+            Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.ExitUnreadable, (int?)null)));
     }
 }

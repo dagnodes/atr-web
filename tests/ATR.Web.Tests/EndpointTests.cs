@@ -166,13 +166,13 @@ public sealed class EndpointTests
         var reports = (await ResultAsync(host, "/api/overview").ConfigureAwait(false)).GetProperty("reports");
         using (Assert.EnterMultipleScope())
         {
-            Assert.That((Text(layout, "verdict"), Text(layout, "errorCode"), layout.GetProperty("exitCode").GetInt32()),
+            Assert.That((Text(layout, "verdict"), Text(layout, "snapshotErrorCode"), layout.GetProperty("exitCode").GetInt32()),
                 Is.EqualTo(((string?)"failed", (string?)"timed-out", 137)));
             Assert.That(layout.TryGetProperty("counts", out _), Is.False);
-            Assert.That((Text(status, "errorCode"), Text(status, "text")),
+            Assert.That((Text(status, "snapshotErrorCode"), Text(status, "text")),
                 Is.EqualTo(((string?)"timed-out", (string?)"Agent Tools Restricted — host status\n")));
             Assert.That((page.GetProperty("items").GetArrayLength(), page.GetProperty("hasMore").GetBoolean()), Is.EqualTo((0, false)));
-            Assert.That(Text(Summary(reports, "status"), "errorCode"), Is.EqualTo("timed-out"));
+            Assert.That(Text(Summary(reports, "status"), "snapshotErrorCode"), Is.EqualTo("timed-out"));
             Assert.That(Text(Summary(reports, "post-upgrade"), "verdict"), Is.EqualTo("clean"));
         }
     }

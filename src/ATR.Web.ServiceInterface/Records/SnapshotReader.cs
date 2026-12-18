@@ -13,7 +13,7 @@ namespace ATR.Web.ServiceInterface.Records;
 /// Reads the captures under <c>Snapshots:Root</c>: for each report, <c>reports/&lt;report&gt;/current</c> links to its
 /// latest capture, <c>reports/&lt;report&gt;/&lt;id&gt;/</c>. The directory is root-written and is the one input the
 /// backend trusts, so every file in it is parsed strictly and a file that breaks its form yields a
-/// <see cref="AtrVerdict.Malformed"/> report, never an exception.
+/// <see cref="AtrReportVerdict.Malformed"/> report, never an exception.
 /// </summary>
 /// <remarks>
 /// <para>A report is read alone. Its <c>current</c> is resolved once and every file is read under the capture it names,
@@ -60,7 +60,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         return readings;
     }
 
-    /// <summary>The capture the report's <c>current</c> links to, or a <see cref="AtrVerdict.NotCollected"/> reading
+    /// <summary>The capture the report's <c>current</c> links to, or a <see cref="AtrReportVerdict.NotCollected"/> reading
     /// without one.</summary>
     public async Task<ReportReading> ReadCurrentAsync(ReportDefinition report, CancellationToken cancellationToken)
     {
@@ -198,7 +198,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         if (meta is null)
         {
             Log.MetaMissing(logger, report.Name, id);
-            return new ReportReading(report, id, Verdicts.Malformed(ReportErrorCodes.MetaMissing),
+            return new ReportReading(report, id, Verdicts.Malformed(SnapshotErrorCodes.MetaMissing),
                 null, null, null, null, null, null, null);
         }
 
@@ -209,14 +209,14 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 
         var stderrText = stderr is null || stderr.Length == 0 ? null : RecordMapping.Display(stderr);
         var commandText = command is null ? null : RecordMapping.Display(command).TrimEnd('\n');
-        ReportReading CreateReading(ReportOutcome outcome, int? exitCode, IReadOnlyList<AtrRecordInfo>? records, string? text) =>
+        ReportReading CreateReading(ReportOutcome outcome, int? exitCode, IReadOnlyList<AtrRecord>? records, string? text) =>
             new(report, id, outcome, exitCode, meta.StartedAt, meta.AtrVersion, records, text, stderrText, commandText);
 
         var exitCode = ParseExit(exitBytes);
         if (exitCode is null)
         {
-            Log.ReportMalformed(logger, report.Name, id, ReportErrorCodes.ExitUnreadable, "no decimal exit status");
-            return CreateReading(Verdicts.Malformed(ReportErrorCodes.ExitUnreadable), null, null, null);
+            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.ExitUnreadable, "no decimal exit status");
+            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.ExitUnreadable), null, null, null);
         }
 
         if (meta.TimeoutSeconds is not null)
@@ -228,8 +228,8 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 
         if (stdout is null)
         {
-            Log.ReportMalformed(logger, report.Name, id, ReportErrorCodes.StreamMalformed, "no standard output file");
-            return CreateReading(Verdicts.Malformed(ReportErrorCodes.StreamMalformed), exitCode, null, null);
+            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.StreamMalformed, "no standard output file");
+            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.StreamMalformed), exitCode, null, null);
         }
 
         if (report.Kind == AtrReportKind.Text)
@@ -243,28 +243,25 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
             return CreateReading(Verdicts.ForRecords(exitCode.Value, []), exitCode, null, null);
         }
 
-        List<Dictionary<string, byte[]>> rows;
-        List<AtrRecordInfo> records;
+        List<(AtrRecord Record, RecordSeverity Severity)> rows;
         try
         {
-            rows = RecordStream.Read(stdout);
-            records = rows.Select(RecordMapping.ToInfo).ToList();
+            rows = RecordStream.Read(stdout).Select(RecordMapping.ToRecord).ToList();
         }
         catch (FormatException exception)
         {
-            Log.ReportMalformed(logger, report.Name, id, ReportErrorCodes.StreamMalformed, exception.Message);
-            return CreateReading(Verdicts.Malformed(ReportErrorCodes.StreamMalformed), exitCode, null, null);
+            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.StreamMalformed, exception.Message);
+            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.StreamMalformed), exitCode, null, null);
         }
 
-        var outcome = Verdicts.ForRecords(exitCode.Value,
-            rows.Select(row => RecordSeverities.FromField(row["severity"])).ToList());
-        if (outcome.Verdict == AtrVerdict.Malformed)
+        var outcome = Verdicts.ForRecords(exitCode.Value, rows.Select(row => row.Severity).ToList());
+        if (outcome.Verdict == AtrReportVerdict.Malformed)
         {
-            Log.ReportMalformed(logger, report.Name, id, outcome.ErrorCode!, "the exit status differs from the fold");
+            Log.ReportMalformed(logger, report.Name, id, outcome.SnapshotErrorCode!, "the exit status differs from the fold");
             return CreateReading(outcome, exitCode, null, null);
         }
 
-        return CreateReading(outcome, exitCode, records, null);
+        return CreateReading(outcome, exitCode, rows.Select(row => row.Record).ToList(), null);
     }
 
     /// <summary>Returns the file's bytes, or null when it does not exist in a capture that still does. A file missing
@@ -402,7 +399,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         [LoggerMessage(Level = LogLevel.Warning, Message = "Report {Report} in snapshot {SnapshotId} has no usable meta file and reads as malformed")]
         public static partial void MetaMissing(ILogger logger, string report, string snapshotId);
 
-        [LoggerMessage(Level = LogLevel.Warning, Message = "Report {Report} in snapshot {SnapshotId} is malformed ({ErrorCode}): {Reason}")]
-        public static partial void ReportMalformed(ILogger logger, string report, string snapshotId, string errorCode, string reason);
+        [LoggerMessage(Level = LogLevel.Warning, Message = "Report {Report} in snapshot {SnapshotId} is malformed ({SnapshotErrorCode}): {Reason}")]
+        public static partial void ReportMalformed(ILogger logger, string report, string snapshotId, string snapshotErrorCode, string reason);
     }
 }

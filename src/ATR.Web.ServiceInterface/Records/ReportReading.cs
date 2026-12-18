@@ -15,7 +15,7 @@ public sealed record ReportReading(
     int? ExitCode,
     DateTimeOffset? CollectedAt,
     string? AtrVersion,
-    IReadOnlyList<AtrRecordInfo>? Records,
+    IReadOnlyList<AtrRecord>? Records,
     string? Text,
     string? Stderr,
     string? Command);

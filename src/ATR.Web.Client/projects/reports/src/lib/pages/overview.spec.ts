@@ -131,7 +131,7 @@ describe('OverviewPage', () => {
             kind: 'records',
             snapshotId: '20261105T120011Z',
             verdict: 'malformed',
-            errorCode: 'meta-missing',
+            snapshotErrorCode: 'meta-missing',
             stale: false,
           },
           { name: 'status', kind: 'text', verdict: 'notCollected', stale: false },

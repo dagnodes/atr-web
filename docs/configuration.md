@@ -31,7 +31,7 @@ No proxy stands in front of the service, so it reads no forwarding header, and
 `atr-web-collector.service` runs the reports one at a time, each in a process group of its own and under a timeout
 of its own. A report still running at its timeout is ended: its command gets SIGTERM, what the command leaves in its
 process group gets SIGTERM once the command is gone, and what is left of the group the kill-after time later gets
-SIGKILL. It is published as `failed` with the error code `timed-out`, and the next report runs. What a command
+SIGKILL. It is published as `failed` with the `snapshotErrorCode` `timed-out`, and the next report runs. What a command
 leaves running in its group when it exits by itself is ended the same way. The command writes into pipes that the
 collector reads into the capture, and a capture is published only once the command's group is gone and both of its
 streams have ended, so no process writes to a published capture, whatever its group or session. A report keeps its
