@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using DagNodes.ATR.Contracts.Records;
 
@@ -58,11 +59,47 @@ public sealed class RecordSeverityTests
 
     [TestCase(new[] { (RecordSeverity)99 })]
     [TestCase(new[] { (RecordSeverity)(-1) })]
-    [TestCase(new[] { Ok, (RecordSeverity)4 })]
+    [TestCase(new[] { (RecordSeverity)0 })]
+    [TestCase(new[] { Ok, (RecordSeverity)0 })]
     [TestCase(new[] { Unreadable, (RecordSeverity)99 })]
     public void TheFoldRefusesAValueThatIsNoSeverity(RecordSeverity[] severities)
     {
         // A value the enum does not define is a caller's defect, not a token of a stream: FromField gives none.
         Assert.Throws<ArgumentOutOfRangeException>(() => RecordExit.Fold(severities));
+    }
+
+    /// <summary>The public numbers: a consumer that lists the members sees the four the fold accepts, and a value
+    /// nobody assigned is none of them, so it does not fold as a clean row.</summary>
+    [Test]
+    public void ZeroIsNoSeverity()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Enum.IsDefined(default(RecordSeverity)), Is.False);
+            Assert.That(Enum.GetValues<RecordSeverity>().Select(severity => (severity.ToString(), (int)severity)),
+                Is.EqualTo(new[] { ("Ok", 1), ("Info", 2), ("Attention", 3), ("Unreadable", 4) }));
+            // After the status is already 5, so the refusal does not depend on what the fold has seen.
+            Assert.Throws<ArgumentOutOfRangeException>(() => RecordExit.Fold([Unreadable, default]));
+            Assert.That(RecordSeverities.TryParse("0"u8), Is.Null);
+        }
+    }
+
+    /// <summary>No enum of the library names its zero, by an alias either: a member at zero would be what an
+    /// unassigned value reads as. A zero that is a value of its set is added here by type and member.</summary>
+    [Test]
+    public void NoEnumOfTheLibraryHasAMemberAtZero()
+    {
+        var enums = typeof(RecordSeverity).Assembly.GetExportedTypes().Where(type => type.IsEnum).ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(enums, Does.Contain(typeof(RecordSeverity)));
+            foreach (var type in enums)
+            {
+                var zero = Activator.CreateInstance(type);
+                var names = type.GetFields(BindingFlags.Public | BindingFlags.Static)
+                    .Where(field => Equals(field.GetValue(null), zero)).Select(field => field.Name);
+                Assert.That(names, Is.Empty, $"{type.Name} names its zero");
+            }
+        }
     }
 }
