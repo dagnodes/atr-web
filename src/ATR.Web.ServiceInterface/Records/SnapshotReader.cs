@@ -28,9 +28,24 @@ namespace ATR.Web.ServiceInterface.Records;
 /// link but <c>current</c>, whose text is an id alone, so a link at any other level, a <c>current</c> that is not
 /// a link, or one with another text throws <see cref="SnapshotUnavailableException"/> at once: the reader does not
 /// follow a link out of the report's directory.</para>
+/// <para>No file is read past a bound of its own, whatever wrote it: its length is read from the open file and
+/// a longer one is not read at all, so what one reading holds in memory does not depend on the collector that
+/// saved the capture. A stream past <see cref="MaxStreamBytes"/> yields a malformed report; a <c>meta</c> or an
+/// <c>.exit</c> past its bound is one that is not in its form, and a longer <c>.cmd</c> is left out.</para>
 /// </remarks>
 public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, ILogger<SnapshotReader> logger)
 {
+    /// <summary>The most the reader takes of a capture's standard output, and of its standard error: the bound the
+    /// collector saves a stream under (<c>MAX_STREAM_BYTES</c> of <c>packaging/atr-web-collector.sh</c>, which
+    /// a test compares with this).</summary>
+    public const int MaxStreamBytes = 1024 * 1024;
+
+    // The collector's own files: a few KEY=value lines, of which the version's is at most 256 characters; one
+    // argument vector; a status of at most three digits and a line feed.
+    private const int MaxMetaBytes = 4096;
+    private const int MaxCommandBytes = 4096;
+    private const int MaxExitBytes = 4;
+
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
     // The 410's text for the client, which the paging contract leaves to the list that is read.
@@ -194,7 +209,18 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
                 throw CreateInvalidLayoutException("a capture is not a directory");
         }
 
-        var meta = ParseMeta(await ReadOptionalFileAsync(capture, "meta", cancellationToken).ConfigureAwait(false));
+        async Task<byte[]?> ReadAsync(string name, int maxBytes)
+        {
+            var (bytes, tooLarge) = await ReadOptionalFileAsync(capture, name, maxBytes, cancellationToken).ConfigureAwait(false);
+            if (tooLarge)
+            {
+                Log.FileTooLarge(logger, report.Name, id, name, maxBytes);
+            }
+
+            return bytes;
+        }
+
+        var meta = ParseMeta(await ReadAsync("meta", MaxMetaBytes).ConfigureAwait(false));
         if (meta is null)
         {
             Log.MetaMissing(logger, report.Name, id);
@@ -202,10 +228,12 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
                 null, null, null, null, null, null, null);
         }
 
-        var exitBytes = await ReadOptionalFileAsync(capture, report.Name + ".exit", cancellationToken).ConfigureAwait(false);
-        var stdout = await ReadOptionalFileAsync(capture, report.Name + ".stdout", cancellationToken).ConfigureAwait(false);
-        var stderr = await ReadOptionalFileAsync(capture, report.Name + ".stderr", cancellationToken).ConfigureAwait(false);
-        var command = await ReadOptionalFileAsync(capture, report.Name + ".cmd", cancellationToken).ConfigureAwait(false);
+        var exitBytes = await ReadAsync(report.Name + ".exit", MaxExitBytes).ConfigureAwait(false);
+        var (stdout, stdoutTooLarge) = await ReadOptionalFileAsync(capture, report.Name + ".stdout", MaxStreamBytes,
+            cancellationToken).ConfigureAwait(false);
+        var (stderr, stderrTooLarge) = await ReadOptionalFileAsync(capture, report.Name + ".stderr", MaxStreamBytes,
+            cancellationToken).ConfigureAwait(false);
+        var command = await ReadAsync(report.Name + ".cmd", MaxCommandBytes).ConfigureAwait(false);
 
         var stderrText = stderr is null || stderr.Length == 0 ? null : RecordMapping.Display(stderr);
         var commandText = command is null ? null : RecordMapping.Display(command).TrimEnd('\n');
@@ -217,6 +245,15 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         {
             Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.ExitUnreadable, "no decimal exit status");
             return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.ExitUnreadable), null, null, null);
+        }
+
+        if (stdoutTooLarge || stderrTooLarge)
+        {
+            // Ahead of the timeout and of the exit's verdict: neither is a reading of a capture whose stream was
+            // not read. The other stream, where it is within the bound, is shown.
+            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.StreamTooLarge,
+                (stdoutTooLarge ? "standard output" : "standard error") + " is longer than the bound and was not read");
+            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.StreamTooLarge), exitCode, null, null);
         }
 
         if (meta.TimeoutSeconds is not null)
@@ -264,18 +301,35 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         return CreateReading(outcome, exitCode, rows.Select(row => row.Record).ToList(), null);
     }
 
-    /// <summary>Returns the file's bytes, or null when it does not exist in a capture that still does. A file missing
+    /// <summary>Returns the file's bytes; null when it does not exist in a capture that still does; and null with
+    /// <c>TooLarge</c> for a file longer than <paramref name="maxBytes"/>, of which nothing is read. A file missing
     /// because the capture itself is gone throws, so the read starts again or the pin is gone.</summary>
-    private async Task<byte[]?> ReadOptionalFileAsync(string capture, string name, CancellationToken cancellationToken)
+    private async Task<(byte[]? Bytes, bool TooLarge)> ReadOptionalFileAsync(string capture, string name, int maxBytes,
+        CancellationToken cancellationToken)
     {
         BeforeFileRead?.Invoke(name);
         var path = Path.Combine(capture, name);
         switch (GetEntryKind(path))
         {
             case FileSystemEntryKind.File:
-                return await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+                var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 0,
+                    FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await using (stream.ConfigureAwait(false))
+                {
+                    // The length of the file that is open, so the buffer below is the bound's at most.
+                    var length = stream.Length;
+                    if (length > maxBytes)
+                    {
+                        return (null, true);
+                    }
+
+                    var bytes = new byte[length];
+                    await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+                    return (bytes, false);
+                }
+
             case FileSystemEntryKind.Missing when GetEntryKind(capture) == FileSystemEntryKind.Directory:
-                return null;
+                return (null, false);
             case FileSystemEntryKind.Missing:
                 throw new DirectoryNotFoundException("The capture was removed while it was read.");
             default:
@@ -398,6 +452,9 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "Report {Report} in snapshot {SnapshotId} has no usable meta file and reads as malformed")]
         public static partial void MetaMissing(ILogger logger, string report, string snapshotId);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "Report {Report} in snapshot {SnapshotId}: {File} is longer than {MaxBytes} bytes and is not read")]
+        public static partial void FileTooLarge(ILogger logger, string report, string snapshotId, string file, int maxBytes);
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "Report {Report} in snapshot {SnapshotId} is malformed ({SnapshotErrorCode}): {Reason}")]
         public static partial void ReportMalformed(ILogger logger, string report, string snapshotId, string snapshotErrorCode, string reason);

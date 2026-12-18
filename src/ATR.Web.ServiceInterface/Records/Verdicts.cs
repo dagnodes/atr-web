@@ -10,6 +10,10 @@ public static class SnapshotErrorCodes
     /// <summary>Standard output is absent, or a records report's output breaks <c>ai-tools-records(5)</c>.</summary>
     public const string StreamMalformed = "stream-malformed";
 
+    /// <summary>Standard output or standard error is longer than <see cref="SnapshotReader.MaxStreamBytes"/>, the
+    /// most the collector saves of one; the reader does not read such a stream.</summary>
+    public const string StreamTooLarge = "stream-too-large";
+
     /// <summary>The captured exit disagrees with the fold of the stream's severities.</summary>
     public const string ExitFoldMismatch = "exit-fold-mismatch";
 
