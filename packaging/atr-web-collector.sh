@@ -92,8 +92,8 @@ readonly OUTPUT_CLOSE_WAIT_SECONDS=1
 # purpose: a report whose stream passes the bound keeps its previous capture, which a page shows as a reading that
 # turns stale, with the cause in the journal alone. The backend holds both streams of a report in memory and writes
 # both into one JSON answer, where a control character takes six bytes, so the bound is also what one answer can cost.
-# It is a constant, not a setting: the backend holds the same number (SnapshotReader.MaxStreamBytes) and reads no
-# stream past it, whatever saved the capture.
+# It is a constant, not a setting: the backend holds the same number (SnapshotReader.MaxStreamBytes) and does not
+# read a stream past it, whatever saved the capture.
 readonly MAX_STREAM_BYTES=$((1024 * 1024))
 # The shipped timeouts, in seconds. With the waits after each SIGKILL and after each group and a minute for the
 # writes they fit TimeoutStartSec of the shipped atr-web-collector.service, which tests/packaging/collector.sh checks.

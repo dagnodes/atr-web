@@ -49,11 +49,12 @@ public static class EndpointConventions
         Func<EndpointFilterFactoryContext, EndpointFilterDelegate, EndpointFilterDelegate> whole =
             (_, next) => context => WriteWholeAsync<TEnvelope>(context, next);
         builder.Add(endpoint => endpoint.FilterFactories.Insert(0, whole));
-        // A later convention can still put a filter at the head of the list, which AddEndpointFilter never does,
-        // and a second ProducesEnvelope does exactly that. The request delegate is built from the list before
-        // the finally conventions run, so what is first here is what answers: anything else stops the build of
-        // the endpoint, which the start runs. The lambda captures nothing, so a second call for the same envelope
-        // inserts this same delegate, and it is counted.
+        // A later convention can still put a filter at the head of the list, as a second ProducesEnvelope does;
+        // AddEndpointFilter appends. The request delegate is built from the list before the finally conventions
+        // run, so the order this finally convention reads is the order that answers. It requires this filter
+        // first and once, and otherwise stops the build of the endpoint, which the start runs. The lambda does
+        // not capture a variable, so a second call for the same envelope inserts this same delegate, and the count
+        // finds it twice.
         // Not caught: a convention that puts a filter ahead of this one together with a finally convention,
         // registered before this call, that takes that filter out of the list again. The delegate was built
         // with it and this check reads a list without it. That takes two conventions written for the purpose.
@@ -79,8 +80,8 @@ public static class EndpointConventions
     /// <summary>
     /// Serializes a success completely, once, with the HTTP JSON options, before any byte of it is sent. A result
     /// that writes its value to the response as it serializes it cannot take back what it wrote: an exception from
-    /// a getter or a converter part-way reached a client as a 500 whose body began with the success, or as a 200
-    /// that ended mid-body. Here such an exception is thrown before the first byte, so the error pipeline answers
+    /// a getter or a converter part-way reaches a client as a 500 whose body begins with the success, or as a 200
+    /// that ends mid-body. Here such an exception is thrown before the first byte, so the error pipeline answers
     /// with its ordinary 500 envelope.
     /// </summary>
     /// <remarks>
@@ -102,7 +103,7 @@ public static class EndpointConventions
         where TEnvelope : class, IHasResponseStatus, new()
     {
         // The framework sets the status of a parameter that did not bind before the first filter runs, and calls
-        // the handler only if the status is no error when the last filter has run. So the answer is given here:
+        // the handler only if the status is below 400 when the last filter has run. So the answer is given here:
         // a filter further in that set the status back would have the handler run without its parameter, or
         // leave a 200 with no body.
         if (context.HttpContext.Response.StatusCode >= StatusCodes.Status400BadRequest)
@@ -139,7 +140,7 @@ public static class EndpointConventions
         catch (Exception exception)
         {
             // Whatever the exception is where a handler throws it, here a getter or a converter threw it: the
-            // wrapper declares no status, so the answer is the generic 500.
+            // wrapper does not implement IHasStatusCode, so the answer is the generic 500.
             throw new InvalidOperationException($"The {typeof(TEnvelope).Name} of a success could not be serialized.",
                 exception);
         }
@@ -155,8 +156,8 @@ public static class EndpointConventions
     /// <see cref="ProducesEnvelope{TEnvelope}"/> or <c>WithName</c>. <c>Program</c> calls it after the last endpoint is
     /// mapped, so the host does not start with an endpoint whose errors would fall back to a framework body or
     /// whose success is written as it is serialized. The call is known by <see cref="ConventionMark"/>, which no
-    /// other code can build: an <see cref="EnvelopeMetadata"/> a caller adds by itself declares a body and installs
-    /// nothing. The mark shows that the convention ran, not what the handler does with the response.
+    /// other code can build: an <see cref="EnvelopeMetadata"/> a caller adds by itself declares a body and does not
+    /// install the filter. The mark shows that the convention ran, not what the handler does with the response.
     /// </summary>
     public static void VerifyApiEndpoints(this IEndpointRouteBuilder endpoints)
     {

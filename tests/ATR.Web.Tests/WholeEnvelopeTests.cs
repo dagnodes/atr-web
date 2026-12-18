@@ -50,7 +50,8 @@ public sealed class GetWholeProbeResponseDTO : IHasResponseStatus
 #pragma warning restore CA1034, CA1515
 
 /// <summary>Endpoints under <c>/api/probe/whole</c> in each result shape a handler of the application has, and in
-/// shapes none has. The fault is the payload's, built here: no handler of the application holds a hook for it.</summary>
+/// shapes none has. The fault is the payload's, built here: no handler of the application holds a hook for
+/// it.</summary>
 internal static class WholeProbe
 {
 #pragma warning disable CA2211 // a counter the payload's getter and the fixture share
@@ -84,7 +85,7 @@ internal static class WholeProbe
                 new BadHttpRequestException(GetterDetail, StatusCodes.Status418ImATeapot))))
             .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeDeclaredTeapot");
 
-        // No result under a status the handler set, which is not a parameter that did not bind.
+        // TypedResults.Empty under a status the handler set, which is not a parameter that did not bind.
         probe.MapGet("/conflict", (HttpContext context) =>
             {
                 context.Response.StatusCode = StatusCodes.Status409Conflict;
@@ -199,10 +200,10 @@ internal static class WholeProbe
 
 /// <summary>
 /// A success is written whole or not at all (<c>EndpointConventions.ProducesEnvelope</c>): a payload that fails
-/// while it is serialized, however much was serialized before, is the ordinary 500 envelope and nothing else, in
-/// both result shapes the handlers return, over the test server and over Kestrel, whose response a client reads
-/// from a socket. The sizes are a page of 1, 50 and 100 records and 128 KiB ahead of the fault: a result that
-/// writes as it serializes gave a whole 500, a 500 that began with the success, and a 200 cut mid-body at these.
+/// while it is serialized, however much was serialized before, is the ordinary 500 envelope alone, in the result
+/// shapes the handlers return, over the test server and over Kestrel, whose response a client reads from
+/// a socket. The sizes are a page of 1, 50 and 100 records and 128 KiB ahead of the fault: at these, a result that
+/// writes as it serializes gives a whole 500, a 500 that begins with the success, and a 200 cut mid-body.
 /// </summary>
 [TestFixture(false)]
 [TestFixture(true)]
@@ -281,7 +282,7 @@ public sealed class WholeEnvelopeTests(bool kestrel)
         $"?records={records}&padding={padding}&fault={(fault ? "true" : "false")}";
 
     /// <summary>The whole body is the error envelope of a 500: it parses, it holds <c>responseStatus</c> alone, and
-    /// nothing of the success or of the exception is in it.</summary>
+    /// no part of the success or of the exception is in it.</summary>
     private static void AssertWhole500(HttpResponseMessage response, byte[] body, Exception? readFailure)
     {
         Assert.That(readFailure, Is.Null, "the body is read to its end");
@@ -423,7 +424,7 @@ public sealed class WholeEnvelopeTests(bool kestrel)
         }
     }
 
-    /// <summary>The handler ran and returned no result under a status it set: that is a result of another shape,
+    /// <summary>The handler set a status and returned <c>TypedResults.Empty</c>: that is a result of another shape,
     /// not a parameter that did not bind, for which the handler does not run.</summary>
     [Test]
     public async Task NoResultUnderAStatusTheHandlerSetIsAWhole500()

@@ -157,7 +157,8 @@ public sealed class EndpointTests
     }
 
     /// <summary>A capture whose standard output is a byte past the bound the collector saves a stream under is
-    /// a 200 that says so: malformed with its code, in the detail, the page and the overview, and without the text.</summary>
+    /// a 200 that says so: malformed with its code, in the detail, the page and the overview, and without the
+    /// text.</summary>
     [Test]
     public async Task AReportWhoseStreamIsPastTheBoundIsMalformedWithItsCode()
     {

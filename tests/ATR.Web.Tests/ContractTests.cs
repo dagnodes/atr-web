@@ -133,10 +133,10 @@ public sealed class ContractTests(string model)
             Has.None.EqualTo(typeof(DateTime)).And.None.EqualTo(typeof(DateOnly)).And.None.EqualTo(typeof(TimeSpan)));
     }
 
-    /// <summary>No enum names its zero, by an alias either, so a value nobody assigned is no member and is never
-    /// written as one: the serializer refuses it and a guarded property refuses it at assignment. A zero that is
-    /// a value of its set (<c>None</c> of cleared flags, <c>Unknown</c> of an observation) is an exception this
-    /// test lists by type and member, with the JSON and the schema it then has.</summary>
+    /// <summary>No enum names its zero, by an alias either, so a value nobody assigned does not name a member and
+    /// is never written as one: the serializer refuses it and a guarded property refuses it at assignment. A zero
+    /// that is a value of its set (<c>None</c> of cleared flags, <c>Unknown</c> of an observation) is an exception
+    /// this test lists by type and member, with the JSON and the schema it then has.</summary>
     [Test]
     public void EveryZeroIsIntentional()
     {
@@ -159,10 +159,9 @@ public sealed class ContractTests(string model)
         }
     }
 
-    /// <summary>A property that holds one enum value refuses zero and a number that names no member when it is
-    /// assigned, which is before a response is written: a refusal while it is written reached a client as a body
-    /// that does not parse. An enum in another shape has no such setter and is listed here, with where it is
-    /// checked.</summary>
+    /// <summary>A property that holds one enum value refuses zero and a number that does not name a member when
+    /// it is assigned, which is before a response is written. An enum in another shape has no such setter and is
+    /// listed here, with where it is checked.</summary>
     [Test]
     public void ScalarAssessmentsRefuseZeroAtAssignment()
     {

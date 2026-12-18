@@ -30,8 +30,8 @@ namespace ATR.Web.ServiceInterface.Records;
 /// follow a link out of the report's directory.</para>
 /// <para>No file is read past a bound of its own, whatever wrote it: its length is read from the open file and
 /// a longer one is not read at all, so what one reading holds in memory does not depend on the collector that
-/// saved the capture. A stream past <see cref="MaxStreamBytes"/> yields a malformed report, which keeps what is
-/// within the bound of its standard error and, for a text report, of its output; a <c>meta</c> or an
+/// saved the capture. A stream past <see cref="MaxStreamBytes"/> yields a malformed report, which keeps its
+/// standard error and, for a text report, its output where that stream is within the bound; a <c>meta</c> or an
 /// <c>.exit</c> past its bound is one that is not in its form, and a longer <c>.cmd</c> is left out.</para>
 /// </remarks>
 public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, ILogger<SnapshotReader> logger)
@@ -76,8 +76,8 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         return readings;
     }
 
-    /// <summary>The capture the report's <c>current</c> links to, or a <see cref="AtrReportVerdict.NotCollected"/> reading
-    /// without one.</summary>
+    /// <summary>The capture the report's <c>current</c> links to, or a <see cref="AtrReportVerdict.NotCollected"/>
+    /// reading without one.</summary>
     public async Task<ReportReading> ReadCurrentAsync(ReportDefinition report, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(report);
@@ -311,7 +311,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
     }
 
     /// <summary>Returns the file's bytes; null when it does not exist in a capture that still does; and null with
-    /// <c>TooLarge</c> for a file longer than <paramref name="maxBytes"/>, of which nothing is read. A file missing
+    /// <c>TooLarge</c> for a file longer than <paramref name="maxBytes"/>, which is not read. A file missing
     /// because the capture itself is gone throws, so the read starts again or the pin is gone.</summary>
     private async Task<(byte[]? Bytes, bool TooLarge)> ReadOptionalFileAsync(string capture, string name, int maxBytes,
         CancellationToken cancellationToken)
@@ -325,7 +325,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
                     FileOptions.Asynchronous | FileOptions.SequentialScan);
                 await using (stream.ConfigureAwait(false))
                 {
-                    // The length of the file that is open, so the buffer below is the bound's at most.
+                    // The length of the file that is open, so the array allocated from it is at most the bound.
                     var length = stream.Length;
                     if (length > maxBytes)
                     {

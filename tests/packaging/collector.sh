@@ -564,8 +564,8 @@ sleep 1.6
 check "the children's late output reaches no published capture" test "$(tree_of_layout)" = "${layout_before}" \
     -a -z "$(grep -rl --exclude-dir='.partial-*' startlate "${held}/reports" || true)"
 
-# --- The bound on a stream, 1 MiB: the bound is a capture and a byte more fails the report, on stdout (layout, assets)
-# and on stderr (status, post-upgrade).
+# --- The bound on a stream, 1 MiB: a stream at the bound is captured and a byte more fails the report, on stdout
+# (layout, assets) and on stderr (status, post-upgrade).
 check "a stream is bounded at 1 MiB" test "${MAX_STREAM_BYTES}" -eq $((1024 * 1024))
 bounded="${work}/bounded"
 make_root "${bounded}"

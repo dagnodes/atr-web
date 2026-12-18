@@ -15,7 +15,7 @@ internal static class RecordMapping
 
     /// <summary>The record, and the severity its row has in the stream, which the exit fold reads. The row's
     /// field is read here alone, so the record, the token it keeps and the fold describe one reading: a token
-    /// outside the four is the stream's attention and is kept as <see cref="AtrRecord.SeverityRaw"/>, for the
+    /// outside the stream's severities reads as attention and is kept as <see cref="AtrRecord.SeverityRaw"/>, for the
     /// client to show what the row was folded from.</summary>
     public static (AtrRecord Record, RecordSeverity Severity) ToRecord(Dictionary<string, byte[]> row)
     {

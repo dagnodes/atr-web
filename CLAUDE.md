@@ -97,9 +97,9 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
   (UTC), model types, `List<…>` of those, and `Dictionary<string,string>` for `Meta` alone. `ContractTests`
   enforces the list over each model assembly.
 - What the service always sends is `required`. An enum has no member at zero (Coding conventions), and a property
-  that holds one enum value refuses zero and a number that names no member in its setter, so the refusal comes
-  when the model is built and not while it is written (`ContractTests`, `EnumJsonTests`). An enum in a list or an
-  optional one is checked where the response is built.
+  that holds one enum value refuses zero and a number that does not name a member in its setter, so the refusal
+  comes when the model is built and not while it is written (`ContractTests`, `EnumJsonTests`). An enum in a list
+  or an optional one is checked where the response is built.
 - Every `/api` endpoint calls `.ProducesEnvelope<TResponseDTO>()` and `.WithName("{Verb}{Noun}")`, and the app
   refuses to start when one lacks either. An unknown `/api/*` route returns `ErrorResponse`. The routes read with
   GET; `POST` and `DELETE /api/session` are the ones that do not, and they change a cookie, not the host.
@@ -129,11 +129,11 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
 - Async all the way, no `.Result`/`.Wait()`, no `async void`. Exceptions for bugs, typed results for expected
   failures. Comments state why.
 - An enum of a closed assessment (a verdict, a severity, a kind) has no member at zero and explicit numbers from 1,
-  which are not ATR's exit statuses: a value nobody assigned names no member and is never read as healthy. A zero
-  that is a value of its set is named for what it is (`None` for cleared flags, `Unknown` for an observation that
-  cannot be made, `Default` for a selectable behaviour) and is listed by type and member in the test that holds the
-  rule (`ContractTests.EveryZeroIsIntentional`, and `RecordSeverityTests` for the library). Absence is a nullable.
-  Implicit initialization never states success, health, authorization or verification.
+  which are not ATR's exit statuses: a value nobody assigned does not name a member and is never read as healthy.
+  A zero that is a value of its set is named for what it is (`None` for cleared flags, `Unknown` for an observation
+  that cannot be made, `Default` for a selectable behaviour) and is listed by type and member in the test that holds
+  the rule (`ContractTests.EveryZeroIsIntentional`, and `RecordSeverityTests` for the library). Absence is
+  a nullable. Implicit initialization never states success, health, authorization or verification.
 - Angular: standalone components, signals, zoneless, built-in control flow, functional interceptors, Tailwind 4
   utilities without a component CSS framework.
 

@@ -39,8 +39,8 @@ previous capture where one of its streams has not ended a second after the group
 group that holds it is one cause), where a stream passes 1 MiB, or where the time since boot cannot be read, and the
 journal says which. The deadlines are measured on that time, which a change of the wall clock does not move.
 
-The service reads no stream past 1 MiB either. A capture that holds a longer one is shown as `malformed` with the
-`snapshotErrorCode` `stream-too-large`, and the service's log names the file.
+The service does not read a stream past 1 MiB either. A capture that holds a longer one is shown as `malformed`
+with the `snapshotErrorCode` `stream-too-large`, and the service's log names the report and the stream.
 
 A drop-in of the unit sets a timeout as an `Environment=` line, in whole seconds from 1 to 99999. A value outside
 that form stops the run before its first report, and the journal names the variable.

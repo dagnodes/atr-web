@@ -3,10 +3,11 @@ using ATR.Web.ServiceModel.Types;
 
 namespace ATR.Web.Tests;
 
-/// <summary>The enums of the reports' model as the application's JSON options write and read them: each member as
-/// the camelCase string of its name, and nothing else. Zero is no member of any of them, so the options refuse it in
-/// every position a value can stand in; this is the second check behind the model's setters
-/// (<c>ContractTests.ScalarAssessmentsRefuseZeroAtAssignment</c>), and the one a list or an optional value has.</summary>
+/// <summary>The enums of the reports' model as the application's JSON options write and read them: each member is
+/// written as the camelCase string of its name, and a number is neither written nor read. None of them has
+/// a member at zero, so the options refuse zero in every position a value can stand in; this is the second check
+/// behind the model's setters (<c>ContractTests.ScalarAssessmentsRefuseZeroAtAssignment</c>), and the one a list
+/// or an optional value has.</summary>
 [TestFixture]
 [Category("Contract")]
 public sealed class EnumJsonTests

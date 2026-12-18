@@ -68,7 +68,7 @@ public sealed class RecordSeverityTests
         Assert.Throws<ArgumentOutOfRangeException>(() => RecordExit.Fold(severities));
     }
 
-    /// <summary>The public numbers: a consumer that lists the members sees the four the fold accepts, and a value
+    /// <summary>The public numbers: a consumer that lists the members sees the severities the fold accepts, and a value
     /// nobody assigned is none of them, so it does not fold as a clean row.</summary>
     [Test]
     public void ZeroIsNoSeverity()

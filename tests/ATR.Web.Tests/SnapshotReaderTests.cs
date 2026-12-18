@@ -238,7 +238,8 @@ public sealed class SnapshotReaderTests
     }
 
     /// <summary>A capture of <paramref name="report"/> from the fixture, published, with one of its files replaced
-    /// by <paramref name="length"/> bytes of the letter a, which is a text and no record stream.</summary>
+    /// by <paramref name="length"/> bytes: up to a byte past the stream bound the letter a, which is text and not
+    /// a record stream, and a sparse file beyond it.</summary>
     private static TemporaryRoot RootWith(string fixture, string report, string file, long length)
     {
         var root = new TemporaryRoot();
@@ -251,7 +252,8 @@ public sealed class SnapshotReaderTests
         }
         else
         {
-            // No block is written: the file has the length and nothing to read it into.
+            // SetLength gives the file its length without writing a block, so the test does not build an array of
+            // that length.
             stream.SetLength(length);
         }
 
@@ -350,8 +352,8 @@ public sealed class SnapshotReaderTests
         }
     }
 
-    /// <summary>The length decides before a byte is read: a file of 8 GiB that holds no block is answered as one
-    /// byte past the bound is. Read whole it would be an array no process makes.</summary>
+    /// <summary>The length decides before a byte is read: a sparse file of 8 GiB is answered as one byte past the
+    /// bound is. Read whole, it would need an array longer than <c>Array.MaxLength</c>.</summary>
     [Test]
     public async Task AStreamFarPastTheBoundIsNotRead()
     {
@@ -384,7 +386,7 @@ public sealed class SnapshotReaderTests
     /// each exact: a file at its bound is read, and one byte more is not. A longer <c>meta</c> or <c>.exit</c> is
     /// one that is not in its form, a longer <c>.cmd</c> is left out of a report that is otherwise read, and the
     /// log names the file and its bound, which for <c>.exit</c> is the one sign that the file was not read: five
-    /// bytes are no status either way.</summary>
+    /// bytes do not parse as a status either way.</summary>
     [TestCase("meta", 4096, false)]
     [TestCase("meta", 4097, true)]
     [TestCase("status.exit", 4, false)]
@@ -425,8 +427,8 @@ public sealed class SnapshotReaderTests
         }
     }
 
-    /// <summary>A file of 8 GiB that holds no block, in place of each small file: refused by its length, where
-    /// a read of it would need an array no process makes.</summary>
+    /// <summary>A sparse file of 8 GiB in place of each small file: refused by its length, where a read of it
+    /// would need an array longer than <c>Array.MaxLength</c>.</summary>
     [TestCase("meta", SnapshotErrorCodes.MetaMissing)]
     [TestCase("status.exit", SnapshotErrorCodes.ExitUnreadable)]
     public async Task ACollectorsOwnFileFarPastItsBoundIsNotRead(string file, string code)

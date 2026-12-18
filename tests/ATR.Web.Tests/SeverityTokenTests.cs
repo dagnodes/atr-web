@@ -11,7 +11,7 @@ namespace ATR.Web.Tests;
 
 /// <summary>One severity has one token wherever it is spelled: in the record stream the library decodes, in the JSON
 /// of a response, in the cursor and in the <c>severity</c> parameter. <see cref="AtrRecordSeverities"/> holds the
-/// token; each of the four readers is walked with every severity.</summary>
+/// token; each of these readers is walked with every severity.</summary>
 [TestFixture]
 [Category("Contract")]
 public sealed class SeverityTokenTests

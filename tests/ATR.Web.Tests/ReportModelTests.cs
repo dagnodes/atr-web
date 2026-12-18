@@ -5,8 +5,9 @@ using ATR.Web.ServiceModel.Types;
 
 namespace ATR.Web.Tests;
 
-/// <summary>A report's detail is its summary and more. The model has no base class to say so, so the two classes are
-/// compared: a property added to the summary is added to the detail, and the mapping gives both the same value.</summary>
+/// <summary>A report's detail is its summary and more. The model has no base class to say so, so the two classes
+/// are compared: a property added to the summary is added to the detail, and the mapping gives both the same
+/// value.</summary>
 [TestFixture]
 [Category("Contract")]
 public sealed class ReportModelTests

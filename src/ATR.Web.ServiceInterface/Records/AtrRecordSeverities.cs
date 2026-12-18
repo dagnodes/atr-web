@@ -18,7 +18,7 @@ internal static class AtrRecordSeverities
         RecordSeverity.Info => AtrRecordSeverity.Info,
         RecordSeverity.Attention => AtrRecordSeverity.Attention,
         RecordSeverity.Unreadable => AtrRecordSeverity.Unreadable,
-        // Zero, which no member holds, and any other value that is no severity.
+        // Zero, which no member holds, and any other value that does not name a severity.
         _ => throw new ArgumentOutOfRangeException(nameof(severity), severity, "Not a severity of a record."),
     };
 

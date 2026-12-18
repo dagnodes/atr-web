@@ -182,7 +182,7 @@ public sealed class EnvelopeStartupCheckTests
     }
 
     /// <summary>The metadata is public, so a route can carry it without the convention that installs the whole
-    /// write beside it: such a route answered 200 with a plain-text body. The start reads the convention's own
+    /// write beside it: such a route would answer 200 with a plain-text body. The start reads the convention's own
     /// mark.</summary>
     [Test]
     public void AnApiEndpointWithTheEnvelopeMetadataAloneStopsTheBuild()
@@ -208,8 +208,8 @@ public sealed class EnvelopeStartupCheckTests
         Assert.That(thrown!.Message, Does.Contain("/api/remarked"));
     }
 
-    /// <summary>A convention after <c>ProducesEnvelope</c> that puts a filter at the head of the endpoint's list
-    /// would stand outside the whole write, which no <c>AddEndpointFilter</c> does. The endpoint is not built.</summary>
+    /// <summary>A filter that a convention after <c>ProducesEnvelope</c> puts at the head of the endpoint's list
+    /// would stand outside the whole write; <c>AddEndpointFilter</c> appends. The endpoint is not built.</summary>
     [Test]
     public void AFilterPlacedAheadOfTheConventionsStopsTheBuild()
     {
