@@ -229,7 +229,7 @@ public sealed class SnapshotReaderTests
             Assert.That(Outcome(readings, "layout"), Is.EqualTo((AtrVerdict.Failed, ReportErrorCodes.TimedOut, (int?)137)));
             Assert.That((layout.Records, layout.Outcome.Counts), Is.EqualTo(((IReadOnlyList<AtrRecordInfo>?)null, (AtrSeverityCounts?)null)),
                 "a stream cut off at its timeout is not a reading");
-            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrVerdict.Failed, ReportErrorCodes.TimedOut, (int?)124)));
+            Assert.That(Outcome(readings, "status"), Is.EqualTo((AtrVerdict.Failed, ReportErrorCodes.TimedOut, (int?)143)));
             Assert.That(status.Text, Is.EqualTo("Agent Tools Restricted — host status\n"), "what a text report wrote is shown");
             Assert.That(Outcome(readings, "post-upgrade"), Is.EqualTo((AtrVerdict.Clean, (string?)null, (int?)0)),
                 "the report after it was published");

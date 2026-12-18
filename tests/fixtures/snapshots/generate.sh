@@ -47,14 +47,14 @@ capture_dir() {
     printf '%s\n' "${dir}"
 }
 
-# write_meta <capture> <report> <start> <version> [line...]: meta of a capture that started then and took the report's
-# DURATION, with further lines after the collector's four.
+# write_meta <capture> <start> <seconds> <version> [line...]: meta of a capture that started then and took that long,
+# with further lines after the collector's four.
 write_meta() {
-    local capture="$1" report="$2" start="$3" version="$4"
+    local capture="$1" start="$2" seconds="$3" version="$4"
     shift 4
     {
         printf 'STARTED_AT=%s\nFINISHED_AT=%s\nAI_TOOLS_VERSION=%s\nCOLLECTOR_VERSION=2\n' "${start}" \
-            "$(date -u -d "${start} + ${DURATION[${report}]} seconds" +%Y-%m-%dT%H:%M:%SZ)" "${version}"
+            "$(date -u -d "${start} + ${seconds} seconds" +%Y-%m-%dT%H:%M:%SZ)" "${version}"
         if (($# > 0)); then printf '%s\n' "$@"; fi
     } > "${capture}/meta"
 }
@@ -71,7 +71,7 @@ report() {
     printf '%s\n' "$3" > "${capture}/$2.exit"
     : > "${capture}/$2.stderr"
     cat > "${capture}/$2.stdout"
-    write_meta "${capture}" "$2" "${start}" "${5-${VERSION}}"
+    write_meta "${capture}" "${start}" "${DURATION[$2]}" "${5-${VERSION}}"
     publish "${capture}"
 }
 
@@ -164,7 +164,7 @@ printf 'No audit findings.\n' | report header-only audit 0
 report meta-missing layout 0 < /dev/null
 rm "$(path_of meta-missing layout)/meta"
 capture="$(capture_dir meta-missing post-upgrade)"
-write_meta "${capture}" post-upgrade "${START[post-upgrade]}" "${VERSION}"
+write_meta "${capture}" "${START[post-upgrade]}" "${DURATION[post-upgrade]}" "${VERSION}"
 publish "${capture}"
 status_page | report meta-missing status 0
 
@@ -189,14 +189,16 @@ printf '%s\n' "${HEADER}" | report mixed post-upgrade 0 2026-11-05T10:30:10Z 'ai
 report mixed assets 0 "${START[assets]}" '' < /dev/null
 printf 'No audit findings.\n' | report mixed audit 0 2026-11-05T12:15:16Z
 
-# timed-out: layout outlasted its 90 seconds and ended by SIGKILL in the middle of a row, status its 60 at SIGTERM
-# after a line; post-upgrade, assets and audit ran after them.
+# timed-out: layout outlasted its 90 seconds, ignored SIGTERM and ended by SIGKILL 10 seconds later in the middle of
+# a row; status outlasted its 60 and ended at SIGTERM after a line. Each report after them started when the one before
+# it ended.
 printf '%s\nobserved-at\t\tMSG-P7W4' "${HEADER}" | report timed-out layout 137
-write_meta "$(path_of timed-out layout)" layout "${START[layout]}" "${VERSION}" TIMED_OUT_AFTER=90
-printf '%s\n' "${HEADER}" | report timed-out post-upgrade 0
-report timed-out assets 0 < /dev/null
-printf 'Agent Tools Restricted — host status\n' | report timed-out status 124
-write_meta "$(path_of timed-out status)" status "${START[status]}" "${VERSION}" TIMED_OUT_AFTER=60
-printf 'No audit findings.\n' | report timed-out audit 0
+write_meta "$(path_of timed-out layout)" "${START[layout]}" 100 "${VERSION}" TIMED_OUT_AFTER=90
+printf '%s\n' "${HEADER}" | report timed-out post-upgrade 0 2026-11-05T12:01:40Z
+report timed-out assets 0 2026-11-05T12:01:41Z < /dev/null
+printf 'Agent Tools Restricted — host status\n' | report timed-out status 143 2026-11-05T12:01:42Z
+write_meta "$(capture_dir timed-out status 2026-11-05T12:01:42Z)" 2026-11-05T12:01:42Z 60 "${VERSION}" \
+    TIMED_OUT_AFTER=60
+printf 'No audit findings.\n' | report timed-out audit 0 2026-11-05T12:02:42Z
 
 printf 'wrote %s fixture roots under %s\n' "${#FIXTURES[@]}" "${here}"
