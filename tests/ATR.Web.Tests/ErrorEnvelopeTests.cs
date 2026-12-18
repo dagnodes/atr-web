@@ -208,6 +208,42 @@ public sealed class EnvelopeStartupCheckTests
         Assert.That(thrown!.Message, Does.Contain("/api/remarked"));
     }
 
+    /// <summary>A convention after <c>ProducesEnvelope</c> that puts a filter at the head of the endpoint's list
+    /// would stand outside the whole write, which no <c>AddEndpointFilter</c> does. The endpoint is not built.</summary>
+    [Test]
+    public void AFilterPlacedAheadOfTheConventionsStopsTheBuild()
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/api/ahead", () => TypedResults.Ok(new GetProbeResponseDTO()))
+                .ProducesEnvelope<GetProbeResponseDTO>()
+                .WithName("GetAhead")
+                .Add(endpoint => endpoint.FilterFactories.Insert(0,
+                    (_, _) => _ => ValueTask.FromResult<object?>(TypedResults.Text("bypassed"))))));
+        Assert.That(thrown!.Message, Does.Contain("/api/ahead"));
+    }
+
+    /// <summary>Declared twice, the second filter would stand outside the first and be handed the bytes the first
+    /// made, which is no result it knows: every answer would be a 500.</summary>
+    [Test]
+    public void AnEndpointThatDeclaresAnEnvelopeTwiceStopsTheBuild()
+    {
+        var same = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/api/twice", () => TypedResults.Ok(new GetProbeResponseDTO()))
+                .ProducesEnvelope<GetProbeResponseDTO>()
+                .ProducesEnvelope<GetProbeResponseDTO>()
+                .WithName("GetTwice")));
+        var other = Assert.Throws<InvalidOperationException>(() =>
+            TestHost.Build("Production", app => app.MapGet("/api/two", () => TypedResults.Ok(new GetProbeResponseDTO()))
+                .ProducesEnvelope<GetProbeResponseDTO>()
+                .ProducesEnvelope<ErrorResponse>()
+                .WithName("GetTwo")));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(same!.Message, Does.Contain("/api/twice"));
+            Assert.That(other!.Message, Does.Contain("/api/two"));
+        }
+    }
+
     [Test]
     public async Task AnEndpointOutsideApiIsNotChecked()
     {

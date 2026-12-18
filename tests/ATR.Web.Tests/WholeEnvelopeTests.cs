@@ -56,6 +56,9 @@ internal static class WholeProbe
 #pragma warning disable CA2211 // a counter the payload's getter and the fixture share
     /// <summary>How often <see cref="GetWholeProbeResponse.End"/> was read, which is once per serialization.</summary>
     public static int Reads;
+
+    /// <summary>How often a handler of the <c>/rebind</c> routes ran.</summary>
+    public static int Handled;
 #pragma warning restore CA2211
 
     public static void Map(WebApplication app)
@@ -88,6 +91,37 @@ internal static class WholeProbe
                 return TypedResults.Empty;
             })
             .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeConflict");
+
+        // A filter inside the convention's that sets the status of a parameter that did not bind back to 200,
+        // before it calls on, which has the framework run the handler without the parameter, and after.
+        static GetWholeProbeResponseDTO Handle(int records)
+        {
+            Interlocked.Increment(ref Handled);
+            return Envelope(records, 0, null);
+        }
+
+        probe.MapGet("/rebind/before", (int records) => TypedResults.Ok(Handle(records)))
+            .ProducesEnvelope<GetWholeProbeResponseDTO>()
+            .AddEndpointFilter((context, next) =>
+            {
+                context.HttpContext.Response.StatusCode = StatusCodes.Status200OK;
+                return next(context);
+            }).WithName("GetWholeProbeRebindBefore");
+        probe.MapGet("/rebind/after", (int records) => TypedResults.Ok(Handle(records)))
+            .ProducesEnvelope<GetWholeProbeResponseDTO>()
+            .AddEndpointFilter(async (context, next) =>
+            {
+                var result = await next(context).ConfigureAwait(false);
+                context.HttpContext.Response.StatusCode = StatusCodes.Status200OK;
+                return result;
+            }).WithName("GetWholeProbeRebindAfter");
+        probe.MapGet("/rebind/conflict", (int records) => TypedResults.Ok(Handle(records)))
+            .ProducesEnvelope<GetWholeProbeResponseDTO>()
+            .AddEndpointFilter((context, _) =>
+            {
+                context.HttpContext.Response.StatusCode = StatusCodes.Status409Conflict;
+                return ValueTask.FromResult<object?>(TypedResults.Empty);
+            }).WithName("GetWholeProbeRebindConflict");
 
         // Other filters: of a group, of a group inside a group, and of the endpoint on either side of the convention.
         static ValueTask<object?> Plain() => ValueTask.FromResult<object?>(TypedResults.Text("plain " + Probe.LeakedPath));
@@ -216,6 +250,7 @@ public sealed class WholeEnvelopeTests(bool kestrel)
     {
         RecordingSink.Instance.Clear();
         Interlocked.Exchange(ref WholeProbe.Reads, 0);
+        Interlocked.Exchange(ref WholeProbe.Handled, 0);
     }
 
     /// <summary>The response as a client meets it: the headers first, then the body to its end or to the failure
@@ -416,6 +451,33 @@ public sealed class WholeEnvelopeTests(bool kestrel)
             Assert.That(document.RootElement.GetProperty("responseStatus").GetProperty("errorCode").GetString(),
                 Is.EqualTo("BadRequest"));
             Assert.That(WholeProbe.Reads, Is.Zero);
+        }
+    }
+
+    /// <summary>A parameter that did not bind is answered before any other filter runs: one that sets the status
+    /// back, before it calls on or after, neither has the handler run without its parameter nor turns the answer
+    /// into an empty 200, and one that would answer with a status of its own is not asked.</summary>
+    [TestCase("before")]
+    [TestCase("after")]
+    [TestCase("conflict")]
+    public async Task AnInnerFilterDoesNotUndoAParameterThatDidNotBind(string route)
+    {
+        var (response, body, _) = await GetAsync($"/api/probe/whole/rebind/{route}?records=many").ConfigureAwait(false);
+        using var __ = response;
+        var (bound, boundBody, _) = await GetAsync($"/api/probe/whole/rebind/{route}?records=2").ConfigureAwait(false);
+        using var ___ = bound;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            Assert.That(() =>
+            {
+                using var document = JsonDocument.Parse(body);
+                return document.RootElement.GetProperty("responseStatus").GetProperty("errorCode").GetString();
+            }, Is.EqualTo("BadRequest"));
+            // With the parameter bound the filters run: two answer as the handler, the third's empty 409 is no result.
+            Assert.That(bound.StatusCode, Is.EqualTo(route == "conflict" ? HttpStatusCode.InternalServerError : HttpStatusCode.OK));
+            Assert.That(WholeProbe.Handled, Is.EqualTo(route == "conflict" ? 0 : 1), "the handler ran for the bound request alone");
+            Assert.That(boundBody, Is.Not.Empty);
         }
     }
 

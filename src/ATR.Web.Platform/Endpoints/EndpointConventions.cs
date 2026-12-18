@@ -45,9 +45,26 @@ public static class EndpointConventions
         // Placed first, not added: the filters of the endpoint's groups and those the endpoint took before this
         // call are in the list already, and one added later is appended. So this filter is outside every other,
         // and a filter that answers in the handler's place, or replaces its result, returns to this one and not
-        // to the response. A finally convention would run after the request delegate is built from the list.
-        builder.Add(endpoint => endpoint.FilterFactories.Insert(0,
-            (_, next) => context => WriteWholeAsync<TEnvelope>(context, next)));
+        // to the response.
+        Func<EndpointFilterFactoryContext, EndpointFilterDelegate, EndpointFilterDelegate> whole =
+            (_, next) => context => WriteWholeAsync<TEnvelope>(context, next);
+        builder.Add(endpoint => endpoint.FilterFactories.Insert(0, whole));
+        // A later convention can still put a filter at the head of the list, which AddEndpointFilter never does,
+        // and a second ProducesEnvelope does exactly that. The request delegate is built from the list before
+        // the finally conventions run, so what is first here is what answers: anything else stops the build of
+        // the endpoint, which the start runs. The lambda captures nothing, so a second call for the same envelope
+        // inserts this same delegate, and it is counted.
+        builder.Finally(endpoint =>
+        {
+            if (endpoint.FilterFactories.Count(factory => ReferenceEquals(factory, whole)) != 1
+                || !ReferenceEquals(endpoint.FilterFactories[0], whole))
+            {
+                throw new InvalidOperationException(
+                    $"{(endpoint as RouteEndpointBuilder)?.RoutePattern.RawText ?? endpoint.DisplayName}: an endpoint "
+                    + "filter stands outside the one ProducesEnvelope<T>() installs; call ProducesEnvelope<T>() once "
+                    + "and add filters with AddEndpointFilter.");
+            }
+        });
         foreach (var statusCode in ResponseStatusCodes)
         {
             builder.Produces<TEnvelope>(statusCode, "application/json");
@@ -67,6 +84,8 @@ public static class EndpointConventions
     /// <para>A handler, or a filter in its place, returns <c>Ok&lt;TEnvelope&gt;</c>, a <c>Results&lt;…&gt;</c> union
     /// that holds one, or an <see cref="EnvelopeErrorResult"/>, which stays on its own writer. Any other result is
     /// refused with an exception before it runs, since it would write to the response by itself.</para>
+    /// <para>A parameter that did not bind is answered here, before any other filter and without the handler:
+    /// the framework has set its 400, and the status pages write the envelope.</para>
     /// <para>An exception of the handler keeps what it declares (<see cref="IHasStatusCode"/>): a 410, a 503. One
     /// thrown while the envelope is serialized does not: it is wrapped, so a getter that throws such an exception
     /// is a 500 and its message stays in the log.</para>
@@ -77,9 +96,15 @@ public static class EndpointConventions
         EndpointFilterDelegate next)
         where TEnvelope : class, IHasResponseStatus, new()
     {
-        // The framework sets the status of a parameter that did not bind before the first filter runs, and then
-        // does not call the handler. A status the handler sets is read after it and is not this.
-        var unbound = context.HttpContext.Response.StatusCode >= StatusCodes.Status400BadRequest;
+        // The framework sets the status of a parameter that did not bind before the first filter runs, and calls
+        // the handler only if the status is no error when the last filter has run. So the answer is given here:
+        // a filter further in that set the status back would have the handler run without its parameter, or
+        // leave a 200 with no body.
+        if (context.HttpContext.Response.StatusCode >= StatusCodes.Status400BadRequest)
+        {
+            return TypedResults.Empty;
+        }
+
         var result = await next(context).ConfigureAwait(false);
         if (result is INestedHttpResult union)
         {
@@ -91,9 +116,6 @@ public static class EndpointConventions
             case Ok<TEnvelope> { Value: { } envelope }:
                 return new WholeEnvelopeResult(Serialize(envelope, context.HttpContext));
             case EnvelopeErrorResult:
-                return result;
-            // The status pages write the envelope of the 400.
-            case EmptyHttpResult when unbound:
                 return result;
             default:
                 throw new InvalidOperationException(
