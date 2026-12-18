@@ -20,7 +20,7 @@ readonly VERSION='ai-tools-admin 1.42.0'
 readonly ADMIN=/usr/local/libexec/ai-tools/ai-tools-admin
 readonly HEADER=$'observed-at\toccurred-at\tcode\trecord-id\tseverity\tfinding\tsubject-type\toperator\titem\tsubject\tdetail'
 readonly FIXTURES=(clean findings unreadable malformed exit-mismatch header-only meta-missing never-collected vanished
-    mixed timed-out)
+    mixed timed-out paged)
 declare -rA START=([layout]=2026-11-05T12:00:00Z [post-upgrade]=2026-11-05T12:00:10Z [assets]=2026-11-05T12:00:11Z
     [status]=2026-11-05T12:00:12Z [audit]=2026-11-05T12:00:16Z)
 declare -rA DURATION=([layout]=10 [post-upgrade]=1 [assets]=1 [status]=4 [audit]=21)
@@ -200,5 +200,19 @@ printf 'Agent Tools Restricted — host status\n' | report timed-out status 143 
 write_meta "$(capture_dir timed-out status 2026-11-05T12:01:42Z)" 2026-11-05T12:01:42Z 60 "${VERSION}" \
     TIMED_OUT_AFTER=60
 printf 'No audit findings.\n' | report timed-out audit 0 2026-11-05T12:02:42Z
+
+# paged: layout's 101 records of distinct identities fill three pages of the client's 50, the last a partial page of
+# one, for a walk forward and back; every third needs attention, which gives the severity filter a page of 34 and
+# a walk of 67 ok records. The other reports were never collected.
+{ printf '%s\n' "${HEADER}"
+  for ((i = 1; i <= 101; i++)); do
+      subject="$(printf '/opt/ai-tools/paged/file-%03d' "${i}")"
+      if ((i % 3 == 1)); then
+          row MSG-A7Z4 attention mode-drift file '' '' "${subject}" 'mode 0664, the table states 0644'
+      else
+          row MSG-P7W4 ok ok file '' '' "${subject}" 'matches the layout table'
+      fi
+  done
+} | report paged layout 4
 
 printf 'wrote %s fixture roots under %s\n' "${#FIXTURES[@]}" "${here}"
