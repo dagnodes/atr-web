@@ -87,9 +87,13 @@ readonly REPLACEMENT_GRACE_SECONDS=3600
 readonly POST_KILL_WAIT_SECONDS=1
 # Once its group is gone, a command's streams have this long to reach their end at this script's readers.
 readonly OUTPUT_CLOSE_WAIT_SECONDS=1
-# The most a capture holds of a command's stdout, and of its stderr. A host's five reports take about 140 KiB together
-# (an EL10 test host, 2026-12-18), so 4 MiB a stream leaves a wide margin, and five of them stay small in the reader.
-readonly MAX_STREAM_BYTES=$((4 * 1024 * 1024))
+# The most a capture holds of a command's stdout, and of its stderr. The largest capture of a report held about 55 KiB
+# on an EL10 test host (2026-12-18), so 1 MiB a stream is some twenty times a real output. The margin is wide on
+# purpose: a report whose stream passes the bound keeps its previous capture, which a page shows as a reading that
+# turns stale, with the cause in the journal alone. The backend holds both streams of a report in memory and writes
+# both into one JSON answer, where a control character takes six bytes, so the bound is also what one answer can cost;
+# it is a constant, not a setting, for the backend to count on it.
+readonly MAX_STREAM_BYTES=$((1024 * 1024))
 # The shipped timeouts, in seconds. With the waits after each SIGKILL and after each group and a minute for the
 # writes they fit TimeoutStartSec of the shipped atr-web-collector.service, which tests/packaging/collector.sh checks.
 declare -rA DEFAULT_TIMEOUTS=(

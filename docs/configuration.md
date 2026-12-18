@@ -36,7 +36,7 @@ leaves running in its group when it exits by itself is ended the same way. The c
 collector reads into the capture, and a capture is published only once the command's group is gone and both of its
 streams have ended, so no process writes to a published capture, whatever its group or session. A report keeps its
 previous capture where one of its streams has not ended a second after the group is gone (a process outside the
-group that holds it is one cause), where a stream passes 4 MiB, or where the time since boot cannot be read, and the
+group that holds it is one cause), where a stream passes 1 MiB, or where the time since boot cannot be read, and the
 journal says which. The deadlines are measured on that time, which a change of the wall clock does not move.
 
 A drop-in of the unit sets a timeout as an `Environment=` line, in whole seconds from 1 to 99999. A value outside
