@@ -44,8 +44,8 @@ curl -s --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
     -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/overview
 ```
 
-The timer saves a snapshot every 15 minutes into `/var/lib/atr-web/snapshots`, and the second command saves
-the first one at once. systemd starts the backend on the first connection to `127.0.0.1:28626` and passes it the
+The timer saves a capture of each report every 15 minutes into `/var/lib/atr-web/snapshots`, and the second command
+saves the first ones at once. systemd starts the backend on the first connection to `127.0.0.1:28626` and passes it the
 open socket; the backend runs with `PrivateNetwork=yes` and does not open a connection of its own. `atr.localhost`
 resolves to the loopback address through `nss-myhostname` on EL10, and Firefox and Chrome resolve every
 `*.localhost` name to loopback themselves; `127.0.0.1 atr.localhost` in `/etc/hosts` pins the name where neither
@@ -61,6 +61,7 @@ carries the app's name:
 | `atr-web-eye.socket`, `atr-web-eye.service` | ATR Eye's listener and backend, which runs as the account `atr-web-eye` |
 | `atr-web-collector.timer`, `atr-web-collector.service` | the root collector that saves the snapshots |
 | `/var/lib/atr-web/snapshots` | the snapshots, which the collector writes and each app reads |
+| `/run/atr-web` | the collector's lock, `collector.lock`, root's alone and made again at boot |
 | `/etc/atr-web/eye` | ATR Eye's API keys, session key and certificate directory |
 | `/usr/local/lib/atr-web/eye` | ATR Eye's published build |
 | `/usr/local/libexec/atr-web` | the collector and the certificate script |
@@ -70,7 +71,7 @@ carries the app's name:
 ## The group that reads the snapshots
 
 The snapshot tree is `root:atr-web-snapshots`: `/var/lib/atr-web` is 0750, and `snapshots` is 2750, so its setgid
-bit gives every run the root collector writes there the group, as directories of 2750 and files of 0640. Root
+bit gives every capture the root collector writes there the group, as directories of 2750 and files of 0640. Root
 and the group read them, and no other account does.
 
 The group's one use is that read: a socket, a log directory or a credential does not belong to it. A unit holds it,
@@ -86,6 +87,30 @@ and names them. It reads the group's record (`getent group atr-web-snapshots`) a
 lists. A directory service can leave members out of a group's record and accounts out of that list, so on a host
 that takes accounts from one, confirm with the directory that no account has the group, as a member or as its
 primary group.
+
+## A report the collector refuses
+
+Each report has its directory in `/var/lib/atr-web/snapshots/reports`, and its `current` links to its latest
+capture. The collector publishes over the form it writes alone, and leaves any other as it is: a report directory
+that is a link, captures and no `current`, a `current` that is not a link whose text is the id of one of them,
+a `.current.tmp` that is not a link, or more than one capture newer than `current`. It writes no report while
+`/var/lib/atr-web/snapshots` or its `reports/` is a link or not a directory. The journal names the directory
+(`sudo journalctl -u atr-web-collector.service`), and the closing lines of `install.sh` name it. `install.sh` judges
+the reports while it holds the collector's lock, and judges none while a collection holds it: a collection passes
+through a form it refuses from another writer, a report's first capture between its two renames.
+
+Move the report's directory aside, which keeps its captures for inspection, and the next collection starts the report
+again. `flock` waits for a collection that is running, which holds the collector's lock, and the date gives the
+destination a name no earlier move took:
+
+```bash
+sudo flock /run/atr-web/collector.lock \
+    mv -T /var/lib/atr-web/snapshots/reports/audit "/var/lib/atr-web/set-aside-audit-$(date +%Y%m%dT%H%M%S)"
+sudo systemctl start atr-web-collector.service
+```
+
+A collection the timer starts while the move holds the lock stops without writing, and the next one runs as
+usual. Removing `current` alone does not restore a report: the collector then refuses its captures too.
 
 ## The port's SELinux type
 

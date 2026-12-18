@@ -5,12 +5,14 @@ import { AtrReportKind } from '../models/atr-report-kind';
 import { AtrSeverityCounts } from '../models/atr-severity-counts';
 import { AtrVerdict } from '../models/atr-verdict';
 export interface AtrReportSummary {
+  atrVersion?: (string | null);
   collectedAt?: (string | null);
   counts?: (null | AtrSeverityCounts);
   errorCode?: (string | null);
   exitCode?: (number | null);
   kind: AtrReportKind;
   name: string;
+  snapshotId?: (string | null);
   stale?: boolean;
   verdict: AtrVerdict;
 }

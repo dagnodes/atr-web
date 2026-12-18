@@ -14,6 +14,8 @@ import { ReportPage } from './report';
 const QUOTA = { responseStatus: { errorCode: 'QuotaExceeded', message: 'quota' } };
 const FIRST = '20261105T120000Z';
 const NEWER = '20261105T121500Z';
+const NOT_COLLECTED = 'This report has not been collected yet.';
+const NONE = { report: { name: 'layout', kind: 'records', verdict: 'notCollected', stale: false } };
 
 function detail(snapshotId = FIRST, verdict = 'attention') {
   return { report: { name: 'layout', kind: 'records', verdict, stale: false, snapshotId } };
@@ -22,7 +24,6 @@ function detail(snapshotId = FIRST, verdict = 'attention') {
 function page(recordId: string, nextCursor?: string, snapshotId = FIRST) {
   return {
     result: {
-      snapshotId,
       report: detail(snapshotId).report,
       items: [
         {
@@ -118,6 +119,13 @@ describe('ReportPage', () => {
       {
         errorCode: 'ValidationException',
         errors: [{ errorCode: 'InvalidCursor', fieldName: 'cursor', message: 'x' }],
+      },
+    ],
+    [
+      400,
+      {
+        errorCode: 'ValidationException',
+        errors: [{ errorCode: 'InvalidSnapshot', fieldName: 'snapshot', message: 'x' }],
       },
     ],
   ])(
@@ -490,19 +498,18 @@ describe('ReportPage', () => {
     button(element, 'Next').click();
     records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
     await fixture.whenStable();
-    const none = { report: { name: 'layout', kind: 'records', verdict: 'clean', stale: false } };
-    refresh.flush({ result: none });
+    refresh.flush({ result: NONE });
     await fixture.whenStable();
-    expect(text(element)).toContain('No records.');
+    expect(text(element)).toContain(NOT_COLLECTED);
     expect(text(element)).not.toContain('/opt/r1');
     expect(text(element)).not.toContain(THROTTLED);
 
     // The tick reads the report, not the page of the snapshot the report no longer names.
     ticks.next();
     backend.expectNone((request) => request.url === '/api/reports/layout/records');
-    reports().flush({ result: none });
+    reports().flush({ result: NONE });
     await fixture.whenStable();
-    expect(text(element)).toContain('No records.');
+    expect(text(element)).toContain(NOT_COLLECTED);
     expect(text(element)).not.toContain('/opt/');
   });
 
@@ -583,9 +590,88 @@ describe('ReportPage', () => {
     await fixture.whenStable();
     expect(pending.cancelled).toBe(true);
     backend.expectOne('/api/reports/assets').flush({
-      result: { report: { name: 'assets', kind: 'records', verdict: 'clean', stale: false } },
+      result: { report: { name: 'assets', kind: 'records', verdict: 'notCollected', stale: false } },
     });
     await fixture.whenStable();
-    expect(text(fixture.nativeElement as HTMLElement)).toContain('No records.');
+    expect(text(fixture.nativeElement as HTMLElement)).toContain(NOT_COLLECTED);
+  });
+
+  it('waits for the first capture of the report before it reads records, and reads that capture with the filter', async () => {
+    const fixture = await open(false);
+    const element = fixture.nativeElement as HTMLElement;
+    reports().flush({ result: NONE });
+    await fixture.whenStable();
+    const select = element.querySelector('select')!;
+    expect(select.disabled).toBe(true);
+    expect(text(element)).toContain(NOT_COLLECTED);
+
+    // A change the disabled control would not send, as a script could: it reads nothing without the report's
+    // snapshot, so no page of a capture the report shown does not name is shown beside it.
+    select.value = 'attention';
+    select.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    backend.expectNone((request) => request.url === '/api/reports/layout/records');
+
+    // The first capture is published between the report read and the next tick.
+    ticks.next();
+    reports().flush({ result: detail(FIRST) });
+    const first = records();
+    expect(snapshotOf(first)).toBe(FIRST);
+    expect(first.request.params.get('severity')).toBe('attention');
+    first.flush(page('r1'));
+    await fixture.whenStable();
+    expect(select.disabled).toBe(false);
+    expect(text(element)).toContain('/opt/r1');
+    expect(text(element)).not.toContain(NOT_COLLECTED);
+  });
+
+  it('says that a text report was not collected, that a collected one wrote nothing, and that a damaged one has no output', async () => {
+    const fixture = await open(false);
+    const element = fixture.nativeElement as HTMLElement;
+    reports().flush({
+      result: { report: { name: 'layout', kind: 'text', verdict: 'notCollected', stale: false } },
+    });
+    await fixture.whenStable();
+    expect(text(element)).toContain(NOT_COLLECTED);
+    expect(text(element)).not.toContain('wrote nothing');
+    expect(text(element)).toContain('never checked');
+
+    ticks.next();
+    reports().flush({
+      result: {
+        report: {
+          name: 'layout',
+          kind: 'text',
+          verdict: 'clean',
+          stale: false,
+          snapshotId: FIRST,
+          atrVersion: 'ai-tools-admin 1.42.0',
+          text: '',
+        },
+      },
+    });
+    await fixture.whenStable();
+    expect(text(element)).toContain('The command wrote nothing to standard output.');
+    expect(text(element)).toContain('ai-tools-admin 1.42.0');
+    expect(text(element)).not.toContain(NOT_COLLECTED);
+
+    // A capture whose meta or output is lost has an id and no text: its output is not available, which is not empty.
+    ticks.next();
+    reports().flush({
+      result: {
+        report: {
+          name: 'layout',
+          kind: 'text',
+          verdict: 'malformed',
+          errorCode: 'meta-missing',
+          stale: false,
+          snapshotId: NEWER,
+        },
+      },
+    });
+    await fixture.whenStable();
+    expect(text(element)).toContain('The output of this capture is not available');
+    expect(text(element)).not.toContain('wrote nothing');
+    expect(text(element)).not.toContain(NOT_COLLECTED);
   });
 });

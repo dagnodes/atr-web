@@ -1,4 +1,3 @@
-import { DatePipe } from '@angular/common';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
@@ -11,25 +10,18 @@ import { REFRESH } from '../shared/refresh';
 import { VerdictBadge } from '../shared/verdict-badge';
 
 /**
- * One tile per report: verdict, counts and when it was last checked, read again on every `REFRESH` tick. A read the
+ * One tile per report: verdict, counts, when it was last checked and the ATR version of that check, read again on
+ * every `REFRESH` tick. Each report is captured on its own, so each tile states its own time and version. A read the
  * service refuses with a 429 leaves the tiles as they are, under a line that says so, and the next tick reads again.
  */
 @Component({
   selector: 'app-overview',
-  imports: [DatePipe, RouterLink, VerdictBadge, LastChecked],
+  imports: [RouterLink, VerdictBadge, LastChecked],
   template: `
     @if (throttled()) {
       <p role="status" class="mb-4 text-sm text-amber-800">{{ throttledNotice }}</p>
     }
     @if (overview(); as overview) {
-      <p class="mb-4 text-sm text-slate-600">
-        {{ overview.atrVersion ?? 'ATR version unknown' }}
-        @if (overview.collectedAt) {
-          · snapshot of {{ overview.collectedAt | date: 'medium' }}
-        } @else {
-          · no snapshot collected yet
-        }
-      </p>
       <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         @for (report of overview.reports; track report.name) {
           <li>
@@ -62,9 +54,13 @@ import { VerdictBadge } from '../shared/verdict-badge';
                 <app-last-checked
                   [at]="report.collectedAt"
                   [stale]="report.stale ?? false"
+                  [captured]="!!report.snapshotId"
                   [now]="now()"
                 />
               </p>
+              @if (report.atrVersion) {
+                <p class="mt-1 text-xs text-slate-500">{{ report.atrVersion }}</p>
+              }
             </a>
           </li>
         }

@@ -10,8 +10,7 @@ public sealed class ListAtrReports
 
 public sealed class ListAtrReportsResponse
 {
-    public string? SnapshotId { get; set; }
-
+    /// <summary>The summaries of the overview, each of its report's own latest capture.</summary>
     public required List<AtrReportSummary> Items { get; set; }
 }
 
@@ -55,16 +54,16 @@ public sealed class QueryAtrReportRecords
     /// <summary>Only records of this severity, after an unknown severity folds to attention.</summary>
     public AtrSeverity? Severity { get; set; }
 
-    /// <summary>The <c>snapshotId</c> of a report the service returned: the first page is read from that run, so
-    /// the page describes the same run as that report. Absent: the run <c>current</c> links to.</summary>
+    /// <summary>The <c>snapshotId</c> of this report as the service returned it: the first page is read from that
+    /// capture of the report, so the page describes the same capture as that report. Absent: the report's latest
+    /// capture.</summary>
     public string? Snapshot { get; set; }
 }
 
 public sealed class QueryAtrReportRecordsResponse
 {
-    /// <summary>The run every page of one walk reads; a cursor never moves to another run.</summary>
-    public string? SnapshotId { get; set; }
-
+    /// <summary>The report as the page's capture has it; its <c>snapshotId</c> is the capture every page of one walk
+    /// reads, since a cursor never moves to another capture.</summary>
     public required AtrReportSummary Report { get; set; }
 
     /// <summary>The page, in stream order.</summary>

@@ -8,18 +8,10 @@ public sealed class GetAtrOverview
 {
 }
 
-/// <summary>Every report's summary in the current snapshot.</summary>
+/// <summary>Every report's summary, each of its own latest capture.</summary>
 public sealed class GetAtrOverviewResponse
 {
-    /// <summary>The run directory name, <c>yyyyMMddTHHmmssZ</c>; absent when no run was collected.</summary>
-    public string? SnapshotId { get; set; }
-
-    /// <summary>When the run started, UTC.</summary>
-    public DateTimeOffset? CollectedAt { get; set; }
-
-    /// <summary>The version line the collector recorded for <c>ai-tools-admin</c>.</summary>
-    public string? AtrVersion { get; set; }
-
+    /// <summary>One summary per report, in a fixed order; each states its capture's id, time and ATR version.</summary>
     public required List<AtrReportSummary> Reports { get; set; }
 }
 

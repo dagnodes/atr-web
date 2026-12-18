@@ -12,10 +12,17 @@ const QUOTA = { responseStatus: { errorCode: 'QuotaExceeded', message: 'quota' }
 function overview(verdict: string) {
   return {
     result: {
-      snapshotId: '20261105T120000Z',
-      collectedAt: '2026-11-05T12:00:00Z',
-      atrVersion: 'ai-tools-admin 1.2.3',
-      reports: [{ name: 'layout', kind: 'records', verdict, stale: false }],
+      reports: [
+        {
+          name: 'layout',
+          kind: 'records',
+          snapshotId: '20261105T120000Z',
+          collectedAt: '2026-11-05T12:00:00Z',
+          atrVersion: 'ai-tools-admin 1.2.3',
+          verdict,
+          stale: false,
+        },
+      ],
     },
   };
 }
@@ -94,6 +101,55 @@ describe('OverviewPage', () => {
     await fixture.whenStable();
     expect(text(element)).not.toContain(THROTTLED);
     expect(text(element)).toContain('Clean');
+  });
+
+  it('states each tile its own version and time, and never checked for a report without a capture alone', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    read().flush({
+      result: {
+        reports: [
+          {
+            name: 'layout',
+            kind: 'records',
+            snapshotId: '20261105T120000Z',
+            collectedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+            atrVersion: 'ai-tools-admin 1.42.0',
+            verdict: 'clean',
+            stale: false,
+          },
+          {
+            name: 'post-upgrade',
+            kind: 'records',
+            snapshotId: '20261105T103010Z',
+            collectedAt: new Date(Date.now() - 120 * 60_000).toISOString(),
+            atrVersion: 'ai-tools-admin 1.41.0',
+            verdict: 'clean',
+            stale: true,
+          },
+          {
+            name: 'assets',
+            kind: 'records',
+            snapshotId: '20261105T120011Z',
+            verdict: 'malformed',
+            errorCode: 'meta-missing',
+            stale: false,
+          },
+          { name: 'status', kind: 'text', verdict: 'notCollected', stale: false },
+        ],
+      },
+    });
+    await fixture.whenStable();
+    const tiles = Array.from(element.querySelectorAll('li')).map(text);
+    expect(tiles[0]).toContain('last checked 5 min ago');
+    expect(tiles[0]).toContain('ai-tools-admin 1.42.0');
+    expect(tiles[1]).toContain('last checked 2 h ago');
+    expect(tiles[1]).toContain('(stale)');
+    expect(tiles[1]).toContain('ai-tools-admin 1.41.0');
+    expect(tiles[2]).toContain('checked, time unknown');
+    expect(tiles[2]).not.toContain('never checked');
+    expect(tiles[3]).toContain('never checked');
+    expect(text(element)).not.toContain('ATR version unknown');
   });
 
   it("shows another refusal's message, not the notice", async () => {

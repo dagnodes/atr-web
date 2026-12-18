@@ -806,22 +806,31 @@ closing() {
     # The variables and the three stubs are read by the function the eval defines, which ShellCheck does not see.
     # shellcheck disable=SC2034,SC2317
     (
-        eval "$(sed -n '/^remaining_steps() {$/,/^}$/p' "${INSTALL}")"
+        eval "$(sed -n -e '/^get_unusable_parent() {$/,/^}$/p' -e '/^get_collection_state() {$/,/^}$/p' \
+            -e '/^remaining_steps() {$/,/^}$/p' "${INSTALL}")"
         # Transition: remaining_steps calls the step that names the units of an install under the atr-webui names.
         eval "$(sed -n -e '/^earlier_units() {$/,/^}$/p' -e '/^earlier_units_step() {$/,/^}$/p' "${INSTALL}")"
         eval "$(grep -E '^readonly (EARLIER_UNITS|TRANSITION_DOC)=' "${INSTALL}")"
         PORT=28626 ETC=/etc/atr-web/eye CERT_DIR="$1" label_port="$5" UNIT_DIR="${closing_units}" \
-            INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-web/atr-web-certificate.sh
+            INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-web/atr-web-certificate.sh \
+            COLLECTOR_LOCK="${closing_lock}"
         # remaining_steps has a local of its own named selected, so the stubs' answers carry another name.
         host_selects="$2" host_resolves="$3" host_active="$4"
         cert() { printf 'pair %s\n' "${host_selects}"; }
         getent() { [[ "${host_resolves}" == yes ]]; }
         systemctl() { [[ "${host_active}" == yes ]]; }
+        # The snapshot tree the host has, where a case gives one: its unusable parent, and each report's state.
+        if [[ -n "${host_parent+set}" ]]; then
+            get_unusable_parent() { printf '%s' "${host_parent}"; }
+            get_collection_state() { printf '%s\n' "${host_states[$2]:-collected}"; }
+        fi
         remaining_steps
     ) > "${scratch}/closing" 2>&1
 }
 # Transition: the unit directory the closing lines read for units under the atr-webui names, which holds none here.
 closing_units="${scratch}/no-units"
+# The collector's lock the closing lines take.
+closing_lock="${scratch}/collector.lock"
 check "the closing lines print" closing "${certs}" "${GEN}.cert" yes yes yes
 check "curl is given the selected pair's root" test "$(grep -c -- \
     "^  curl -s --cacert ${certs}/${GEN}-ca.pem " "${scratch}/closing")" = 2
@@ -844,7 +853,109 @@ check "the closing lines print for a pair without a root" closing "${scratch}/ro
 check "curl is given no root the pair lacks" fails grep -q -- '--cacert' "${scratch}/closing"
 check "and still both curl lines" test "$(grep -c '^  curl -s ' "${scratch}/closing")" = 2
 
-# Some lines depend on the host's own paths (a first snapshot) and do not print above, so
+# The line that offers the first collection prints while a report has no capture, and a report the collector refuses
+# is named apart. remaining_steps reads the host's snapshot tree, so get_collection_state is taken from the script and
+# called on scratch trees: each form of tests/packaging/report-forms.sh, which tests/packaging/collector.sh runs the
+# collector over, has the state the collector gives it.
+eval "$(sed -n -e '/^get_unusable_parent() {$/,/^}$/p' -e '/^get_collection_state() {$/,/^}$/p' "${INSTALL}")"
+# shellcheck source=tests/packaging/report-forms.sh disable=SC1091
+source "${here}/report-forms.sh"
+state_is() { test "$(get_collection_state "$1" "$2")" = "$3"; }
+for form in "${!REPORT_FORMS[@]}"; do
+    tree="${scratch}/form-${form}"
+    mkdir "${tree}"
+    make_report_form "${tree}" layout "${form}"
+    check "${form}: ${REPORT_FORMS[${form}]}" state_is "${tree}" layout "${REPORT_FORMS[${form}]}"
+done
+captures_tree="${scratch}/first-collection"
+mkdir -p "${captures_tree}"
+check "a tree without reports/ is uncollected" state_is "${captures_tree}" layout uncollected
+check "and has no unusable parent" test -z "$(get_unusable_parent "${captures_tree}")"
+# A reports/ or a snapshot root that is a link or a file: every report is under it, so it is named alone.
+linked_parent="${scratch}/linked-parent"
+make_report_form "${scratch}/elsewhere-tree" layout current
+mkdir "${linked_parent}"
+ln -s "${scratch}/elsewhere-tree/reports" "${linked_parent}/reports"
+check "a reports/ that is a link puts every report under a parent the collector refuses" \
+    state_is "${linked_parent}" layout parent
+check "and is the path named" test "$(get_unusable_parent "${linked_parent}")" = "${linked_parent}/reports"
+filed_parent="${scratch}/filed-parent"
+mkdir "${filed_parent}"
+: > "${filed_parent}/reports"
+check "a reports/ that is a file is named" test "$(get_unusable_parent "${filed_parent}")" = "${filed_parent}/reports"
+ln -s "${scratch}/elsewhere-tree" "${scratch}/linked-root"
+check "a snapshot root that is a link is named" \
+    test "$(get_unusable_parent "${scratch}/linked-root")" = "${scratch}/linked-root"
+# A scan that fails is not an empty one: find fails at the link's text, then at the listing of a report without
+# a current, which a failed listing would otherwise leave uncollected.
+# state_with_failing_find <root> <report> <argument>: get_collection_state, with a find that fails where its
+# arguments hold the given one.
+state_with_failing_find() {
+    (
+        failing="$3"
+        # get_collection_state calls it.
+        # shellcheck disable=SC2317
+        find() {
+            if [[ " $* " == *" ${failing} "* ]]; then return 1; fi
+            command find "$@"
+        }
+        get_collection_state "$1" "$2"
+    )
+}
+unread="${scratch}/unread"
+make_report_form "${unread}" layout current
+make_report_form "${unread}" audit captures-without-current
+check "a link whose text cannot be read is unreadable" test "$(state_with_failing_find "${unread}" layout %l.)" = unreadable
+check "a listing that fails is unreadable, not uncollected" \
+    test "$(state_with_failing_find "${unread}" audit -regextype)" = unreadable
+earlier_tree="${scratch}/earlier-layout"
+mkdir -p "${earlier_tree}/runs/20261105T120000Z"
+ln -s runs/20261105T120000Z "${earlier_tree}/current"
+check "a current of the layout before one capture per report leaves the report uncollected" \
+    state_is "${earlier_tree}" layout uncollected
+
+# What the closing lines say of the host's snapshot tree: a report without a capture draws the first collection,
+# a report the collector refuses its move, an unreadable one its name; a reports/ that is a link draws its name alone.
+declare -A host_states=([layout]=uncollected [status]=damaged [audit]=unreadable)
+host_parent=""
+check "the closing lines print for a tree with reports the collector refuses" \
+    closing "${certs}" "${GEN}.cert" yes no yes
+check "the first collection is offered for the report without a capture" \
+    grep -q '^  sudo systemctl start atr-web-collector.service ' "${scratch}/closing"
+check "a refused report is named" grep -qx 'install.sh: the collector does not publish over /var/lib/atr-web/snapshots/reports/status, a form it did not write;' \
+    "${scratch}/closing"
+# The operator's shell runs the date.
+# shellcheck disable=SC2016
+check "with the move under the collector's lock, to a dated name" grep -qxF \
+    "            sudo flock ${closing_lock} mv -T /var/lib/atr-web/snapshots/reports/status \"/var/lib/atr-web/set-aside-status-\$(date +%Y%m%dT%H%M%S)\"" \
+    "${scratch}/closing"
+check "an unreadable report is named" grep -qx \
+    'install.sh: /var/lib/atr-web/snapshots/reports/audit could not be read, and the collector refuses it' "${scratch}/closing"
+check "a collected report is not" fails grep -q 'reports/layout\|reports/assets' "${scratch}/closing"
+host_parent=/var/lib/atr-web/snapshots/reports
+check "the closing lines print for a reports/ that is a link" closing "${certs}" "${GEN}.cert" yes no yes
+check "the parent is named" grep -qx \
+    'install.sh: /var/lib/atr-web/snapshots/reports is a link or not a directory, and the collector writes no report under it' \
+    "${scratch}/closing"
+check "and no report is offered a move through it" fails grep -q 'set-aside' "${scratch}/closing"
+# While a collection holds the lock, no report is judged: a first capture between its two renames would read as
+# refused. The closing lines say so, and offer neither a move nor the first collection.
+host_parent=""
+exec {collection}>> "${closing_lock}"
+flock -n "${collection}"
+check "the closing lines print while a collection runs" closing "${certs}" "${GEN}.cert" yes no yes
+check "they say a collection is running" grep -q '^install.sh: a collection is running, and the reports are not judged' \
+    "${scratch}/closing"
+check "and judge no report" fails grep -q 'set-aside\|first capture' "${scratch}/closing"
+exec {collection}>&-
+closing_lock="${scratch}/no-such-directory/collector.lock"
+check "the closing lines print without the collector's lock" closing "${certs}" "${GEN}.cert" yes no yes
+check "they say it could not be taken" grep -q "^install.sh: the collector's lock ${closing_lock} could not be taken" \
+    "${scratch}/closing"
+closing_lock="${scratch}/collector.lock"
+unset host_parent host_states
+
+# Some lines depend on the host's own paths (the first collection) and do not print above, so
 # every printed command is also read from the script: a command begins two spaces in, and a comment or the second
 # line of a note further in. The first check lists what may begin a line, so a command added later is classed here
 # before the suite passes; the second covers a command inside a note.

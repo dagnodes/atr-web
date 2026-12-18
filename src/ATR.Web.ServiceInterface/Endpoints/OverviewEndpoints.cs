@@ -11,7 +11,7 @@ namespace ATR.Web.ServiceInterface.Endpoints;
 
 public static class OverviewEndpoints
 {
-    /// <summary><c>GET /api/overview</c>: the run's metadata and every report's summary.</summary>
+    /// <summary><c>GET /api/overview</c>: every report's summary, each of its own latest capture.</summary>
     public static IEndpointRouteBuilder MapOverviewEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/overview", GetOverviewAsync)
@@ -24,16 +24,13 @@ public static class OverviewEndpoints
     private static async Task<Ok<GetAtrOverviewResponseDTO>> GetOverviewAsync(SnapshotReader reader,
         TimeProvider time, IOptions<SnapshotsOptions> options, CancellationToken cancellationToken)
     {
-        var snapshot = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        var readings = await reader.ReadAllCurrentAsync(cancellationToken).ConfigureAwait(false);
         var now = time.GetUtcNow();
         return TypedResults.Ok(new GetAtrOverviewResponseDTO
         {
             Result = new GetAtrOverviewResponse
             {
-                SnapshotId = snapshot.SnapshotId,
-                CollectedAt = snapshot.CollectedAt,
-                AtrVersion = snapshot.AtrVersion,
-                Reports = snapshot.Reports
+                Reports = readings
                     .Select(reading => ReportMapping.ToSummary(reading, now, options.Value.StaleAfter))
                     .ToList(),
             },

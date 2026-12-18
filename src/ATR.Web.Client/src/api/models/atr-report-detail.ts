@@ -5,6 +5,7 @@ import { AtrReportKind } from '../models/atr-report-kind';
 import { AtrSeverityCounts } from '../models/atr-severity-counts';
 import { AtrVerdict } from '../models/atr-verdict';
 export interface AtrReportDetail {
+  atrVersion?: (string | null);
   collectedAt?: (string | null);
   command?: (string | null);
   counts?: (null | AtrSeverityCounts);

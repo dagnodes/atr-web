@@ -5,8 +5,8 @@ using ATR.Web.ServiceModel.Types;
 
 namespace ATR.Web.ServiceInterface.Records;
 
-/// <summary>Where the next page of one records walk starts: the report, the run it reads and the index of its first
-/// record, under the severity filter the walk began with.</summary>
+/// <summary>Where the next page of one records walk starts: the report and the id of the capture it reads, which name
+/// the capture together, and the index of its first record, under the severity filter the walk began with.</summary>
 public sealed record RecordCursor(string Report, string SnapshotId, int Position, AtrSeverity? Severity);
 
 /// <summary>
@@ -71,7 +71,7 @@ public sealed class RecordCursorCodec
 
         if (payload is not { Version: CurrentVersion, Report: { } report, SnapshotId: { } snapshotId, Position: >= 0 }
             || !ReportNames.TryFind(report, out _)
-            || !SnapshotReader.IsRunId(snapshotId))
+            || !SnapshotIds.IsValid(snapshotId))
         {
             return null;
         }

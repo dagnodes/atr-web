@@ -11,8 +11,8 @@ as `Environment=` lines. The addresses the installed service answers on are the 
 | `Listen:Url` | `https://127.0.0.1:28626` | `https://` with `localhost` or an IP literal and a port; the service does not start on another form |
 | `Listen:AllowNonLoopback` | `false` | accept an address outside loopback for `Listen:Url` |
 | `AllowedHosts` | `atr.localhost` | the `Host` names a request may carry, separated by `;`, each a DNS name or an IP address of the certificate; a wildcard stops the start, and another name is a 400 |
-| `Snapshots:Root` | `/var/lib/atr-web/snapshots` | the directory that holds `current` and `runs/` |
-| `Snapshots:StaleAfter` | `00:45:00` | a report whose run started longer ago than this shows as stale |
+| `Snapshots:Root` | `/var/lib/atr-web/snapshots` | the directory that holds `reports/`, where each report's `current` links to its latest capture |
+| `Snapshots:StaleAfter` | `00:45:00` | a report whose capture started longer ago than this shows as stale; each report is judged by its own capture |
 | `Session:Host` | `atr.localhost` | the one DNS name, among `AllowedHosts`, under which a browser signs in and the session cookie is read |
 | `Session:IdleTimeoutDays` | `30` | a session without a request for this many days has ended; 1 to 3650, at most the absolute lifetime |
 | `Session:AbsoluteLifetimeDays` | `90` | a session ends this many days after its sign-in; 1 to 3650 |
@@ -25,3 +25,64 @@ of 1024 bytes, 10 seconds for the TLS handshake and for a request's headers, and
 No proxy stands in front of the service, so it reads no forwarding header, and
 `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` stops the start. The collector's paths are fixed:
 `/usr/local/libexec/ai-tools/ai-tools-admin` and `/usr/local/bin/ai-tools`.
+
+## The collector's timeouts
+
+`atr-web-collector.service` runs the reports one at a time, each in a process group of its own and under a timeout
+of its own. A report still running at its timeout is ended: its command gets SIGTERM, what the command leaves in its
+process group gets SIGTERM once the command is gone, and what is left of the group the kill-after time later gets
+SIGKILL. It is published as `failed` with the error code `timed-out`, and the next report runs. What a command
+leaves running in its group when it exits by itself is ended the same way. The command writes into pipes that the
+collector reads into the capture, and a capture is published only once the command's group is gone and both of its
+streams have ended, so no process writes to a published capture, whatever its group or session. A report keeps its
+previous capture where one of its streams has not ended a second after the group is gone (a process outside the
+group that holds it is one cause), where a stream passes 4 MiB, or where the time since boot cannot be read, and the
+journal says which. The deadlines are measured on that time, which a change of the wall clock does not move.
+
+A drop-in of the unit sets a timeout as an `Environment=` line, in whole seconds from 1 to 99999. A value outside
+that form stops the run before its first report, and the journal names the variable.
+
+| Variable | Default | Bounds |
+|---|---|---|
+| `ATR_WEB_TIMEOUT_LAYOUT` | `90` | `ai-tools-admin system layout --check` |
+| `ATR_WEB_TIMEOUT_POST_UPGRADE` | `120` | `ai-tools-admin system post-upgrade --check`, which may wait for the RPM database lock |
+| `ATR_WEB_TIMEOUT_ASSETS` | `60` | `ai-tools-admin assets list` |
+| `ATR_WEB_TIMEOUT_STATUS` | `60` | `ai-tools-admin status` |
+| `ATR_WEB_TIMEOUT_AUDIT` | `120` | `ai-tools audit` |
+| `ATR_WEB_TIMEOUT_VERSION` | `10` | `ai-tools-admin --version`, read once per run |
+| `ATR_WEB_TIMEOUT_KILL_AFTER` | `10` | the time from SIGTERM to SIGKILL, once per command; a group still there a second after its SIGKILL fails the capture, and the report keeps its previous one |
+
+The timeouts fit the unit, and the unit fits the timer: the five reports' timeouts, the version's, for each of the
+six commands the kill-after time, a second for its group to be gone after its SIGKILL and a second for its streams to
+end, and a minute for the writes stay under `TimeoutStartSec` (10 minutes), which stays under the timer's interval
+(15 minutes). The defaults come to 592 of the 600 seconds. A host whose reports take longer raises a timeout together
+with `TimeoutStartSec`, and the interval as well where the sum passes it:
+
+```ini
+# sudo systemctl edit atr-web-collector.service
+[Service]
+Environment=ATR_WEB_TIMEOUT_AUDIT=300
+TimeoutStartSec=14min
+```
+
+The collector does not see the unit's `TimeoutStartSec`, so it does not check the sum. After a drop-in, the values the
+unit and the timer run with are
+
+```bash
+systemctl show -p TimeoutStartUSec -p Environment atr-web-collector.service
+systemctl show -p TimersMonotonic atr-web-collector.timer
+```
+
+A report's duration on a host is the least its timeout can be there, not a default: on an EL10 test host layout took
+8 to 10 seconds, audit 21 to 22, and each other report 4 seconds or less. `TimeoutStartSec` ends a run that outlasts
+it: the report it was writing keeps its previous capture, the reports after it keep theirs, and the next run removes
+what it left. A run ended between the two renames that publish a report's first capture leaves that capture without
+a `current`, which the next run refuses; [A report the collector refuses](install.md#a-report-the-collector-refuses)
+has the move that clears it.
+
+The collector runs as root inside its unit alone. Started by hand,
+`sudo /usr/local/libexec/atr-web/atr-web-collector.sh` stops before it writes and names
+`sudo systemctl start atr-web-collector.service`, which starts a collection at once. One collection writes at a time:
+the collector holds `/run/atr-web/collector.lock`, in a directory of root's alone outside the snapshot tree, while it
+runs, and `install.sh` and the move of [A report the collector refuses](install.md#a-report-the-collector-refuses)
+take it too. A unit that reads the snapshots cannot open the file, so it cannot hold a collection back.

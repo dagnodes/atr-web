@@ -3,7 +3,8 @@ using DagNodes.ATR.Contracts.Records;
 
 namespace ATR.Web.ServiceInterface.Records;
 
-/// <summary>The <c>errorCode</c> values a <see cref="AtrVerdict.Malformed"/> report carries.</summary>
+/// <summary>The <c>errorCode</c> values: why a report is <see cref="AtrVerdict.Malformed"/>, and the one
+/// <see cref="AtrVerdict.Failed"/> report the collector ended.</summary>
 public static class ReportErrorCodes
 {
     /// <summary>Standard output is absent, or a records report's output breaks <c>ai-tools-records(5)</c>.</summary>
@@ -12,11 +13,15 @@ public static class ReportErrorCodes
     /// <summary>The captured exit disagrees with the fold of the stream's severities.</summary>
     public const string ExitFoldMismatch = "exit-fold-mismatch";
 
-    /// <summary>The run directory has no <c>meta</c> file, or the file is not in its <c>KEY=value</c> form.</summary>
+    /// <summary>The capture has no <c>meta</c> file, or the file is not in its <c>KEY=value</c> form.</summary>
     public const string MetaMissing = "meta-missing";
 
-    /// <summary>The report has files but no <c>.exit</c>, or the file is not a decimal status and a line feed.</summary>
+    /// <summary>The capture has no <c>.exit</c>, or the file is not a decimal status and a line feed.</summary>
     public const string ExitUnreadable = "exit-unreadable";
+
+    /// <summary>The command was still running at its timeout and the collector ended it; the report is
+    /// <see cref="AtrVerdict.Failed"/>.</summary>
+    public const string TimedOut = "timed-out";
 }
 
 /// <summary>A report's verdict, the code that explains a malformed one, and its counts where the stream was
@@ -27,6 +32,10 @@ public sealed record ReportOutcome(AtrVerdict Verdict, string? ErrorCode, AtrSev
 public static class Verdicts
 {
     public static ReportOutcome NotCollected { get; } = new(AtrVerdict.NotCollected, null, null);
+
+    /// <summary>A command the collector ended at its timeout: failed, whatever status the end left, and without
+    /// counts, since what it wrote is not a whole reading.</summary>
+    public static ReportOutcome TimedOut { get; } = new(AtrVerdict.Failed, ReportErrorCodes.TimedOut, null);
 
     public static ReportOutcome Malformed(string errorCode) => new(AtrVerdict.Malformed, errorCode, null);
 

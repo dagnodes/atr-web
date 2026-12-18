@@ -7,7 +7,12 @@ public sealed class AtrReportDetail
 
     public required AtrReportKind Kind { get; set; }
 
+    /// <summary>The id of the report's capture, <c>yyyyMMddTHHmmssZ</c>; a records page reads it as <c>snapshot</c>.</summary>
+    public string? SnapshotId { get; set; }
+
     public DateTimeOffset? CollectedAt { get; set; }
+
+    public string? AtrVersion { get; set; }
 
     public int? ExitCode { get; set; }
 
@@ -18,9 +23,6 @@ public sealed class AtrReportDetail
     public AtrSeverityCounts? Counts { get; set; }
 
     public string? ErrorCode { get; set; }
-
-    /// <summary>The run directory name, <c>yyyyMMddTHHmmssZ</c>.</summary>
-    public string? SnapshotId { get; set; }
 
     /// <summary>The argument vector the collector ran.</summary>
     public string? Command { get; set; }

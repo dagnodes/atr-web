@@ -1,25 +1,25 @@
 # Move an install from the `atr-webui` names
 
 **Temporary.** This guide is for a host where ATR Eye was installed while its units, account and directories were
-named `atr-webui`. It, the transition block of `packaging/install.sh` and that block's checks in
+named `atr-webui`, and for a host where it was installed while the collector saved one run of every report,
+`snapshots/runs/<id>` with one `snapshots/current`, where it now saves one capture per report under
+`snapshots/reports/`. It, the transition block of `packaging/install.sh` and that block's checks in
 `tests/packaging/install.sh` are removed before the first tagged release. [Install](install.md#installed-names)
 lists the present names.
 
 Run the blocks in order from a checkout that is built as [Install](install.md) describes, and stop at the first
-line that fails.
+line that fails. A host under the present names that holds `/var/lib/atr-web/snapshots/runs` starts at
+[An install under the present names](#an-install-under-the-present-names).
 
 ## 1. Stop the earlier units
 
 ```bash
 sudo systemctl disable --now atr-webui.socket atr-webui.service atr-webui-snapshot.timer
 sudo systemctl stop atr-webui-snapshot.service
-sudo readlink /var/lib/atr-webui/snapshots/current
 ```
 
 `atr-webui.socket` holds port 28626, which `atr-web-eye.socket` binds. The second line ends a collection that the
-timer started before it was disabled, so the collector is not writing the snapshot tree while the tree moves. The
-third prints `runs/<id>`, the snapshot the service showed last; block 4 looks for that id. On a host whose
-collector never finished a run the link is missing, the line fails, and block 4 has no id to compare.
+timer started before it was disabled, so the collector is not writing the snapshot tree while the tree moves.
 
 ## 2. Move the state and the drop-ins
 
@@ -73,27 +73,67 @@ secrets, so the root that clients trust and each browser session stay valid. It 
 prints one line that says so; it changes the group of each entry, the `current` link itself included, and does not
 change a mode or remove an entry. It reloads systemd, which reads the moved drop-ins.
 
-## 4. Read the moved snapshot with the moved key, then start the collector
+## 4. Read the overview with the moved key
 
 ```bash
 curl -sf --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
     -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/overview \
-    | grep -o '"snapshotId":"[^"]*"'
+    | grep -o '"verdict":"[^"]*"'
 ```
 
-The line prints `"snapshotId":"<id>"` with the id block 1 printed: the service read the snapshot that moved, with
-the key that moved. It does not print a line, and fails, where the service refused the key or answered with an error, since
-`-f` makes `curl` fail on such an answer, and where the service found no snapshot, since the overview then has no
-`snapshotId`. The name, the port and the root in the line are those of an install without drop-ins; a host with
-another name or port, or with an operator's certificate, uses its own. After a line that printed no id,
-`sudo journalctl -u atr-web-eye.service -n 20` has the reason the service logged.
+The line prints five verdicts: the service read the snapshot tree that moved, with the key that moved. Each is
+`"verdict":"notCollected"`, since the service reads one capture per report and the moved tree holds the earlier
+runs alone. It prints nothing, and fails, where the service refused the key or answered with an error, since `-f`
+makes `curl` fail on such an answer. The name, the port and the root in the line are those of an install without
+drop-ins; a host with another name or port, or with an operator's certificate, uses its own. After a line that
+printed nothing, `sudo journalctl -u atr-web-eye.service -n 20` has the reason the service logged.
+
+## 5. Move the earlier runs aside, then collect
 
 ```bash
+sudo mv -T /var/lib/atr-web/snapshots/runs /var/lib/atr-web/unused-earlier-runs
+sudo rm /var/lib/atr-web/snapshots/current
+sudo systemctl start atr-web-collector.service
+curl -sf --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/overview \
+    | grep -o '"snapshotId":"[^"]*"'
 sudo systemctl enable --now atr-web-eye.socket atr-web-collector.timer
 ```
 
-This line comes after the id matched: the collector's first run saves a new snapshot and makes it the current one,
-after which the overview no longer shows the one that moved.
+The first two lines take the runs and the link of the earlier layout out of the snapshot tree, while no collector
+runs; `mv -T` fails, and moves nothing, where the destination exists. The third saves the first capture of each
+report, and the `curl` line prints five `"snapshotId":"<id>"` lines, one per report. The last line enables the
+timer once they printed. The earlier runs stay in `/var/lib/atr-web/unused-earlier-runs`, which nothing reads, and
+
+```bash
+sudo rm -r /var/lib/atr-web/unused-earlier-runs
+```
+
+removes them.
+
+## An install under the present names
+
+A host installed as `atr-web-eye` while the collector saved one run of every report holds
+`/var/lib/atr-web/snapshots/runs` and `/var/lib/atr-web/snapshots/current`. The service of this checkout does not
+read them. Stop the collector, install, move them aside and collect:
+
+```bash
+sudo systemctl stop atr-web-collector.timer atr-web-collector.service
+npm ci --prefix src/ATR.Web.Client && npm run --prefix src/ATR.Web.Client build
+rm -rf publish && dotnet publish src/ATR.Web.Eye -c Release -o publish
+sudo bash packaging/install.sh
+sudo mv -T /var/lib/atr-web/snapshots/runs /var/lib/atr-web/unused-earlier-runs
+sudo rm /var/lib/atr-web/snapshots/current
+sudo systemctl restart atr-web-eye.service
+sudo systemctl start atr-web-collector.service
+curl -sf --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/overview \
+    | grep -o '"snapshotId":"[^"]*"'
+sudo systemctl start atr-web-collector.timer
+```
+
+The `curl` line prints five `"snapshotId":"<id>"` lines, one per report, from the captures the collector saved.
+`sudo rm -r /var/lib/atr-web/unused-earlier-runs` then removes the earlier runs.
 
 ## What `install.sh` does on such a host
 
@@ -115,7 +155,9 @@ the file's path, and a root kept from here on is named `atr-web-eye-root_<node>_
 ## Go back
 
 Until the earlier install is removed, its build, units, account and group are on the host, and it returns with
-the moves of block 2 reversed. The earlier units start last, after their state and their drop-ins are back:
+the moves of block 2 reversed. The earlier units start last, after their state and their drop-ins are back. Their
+service reads `snapshots/current`, which block 5 removed, so its overview has no `snapshotId` until their collector,
+which the last line below enables, saves its first run; the check before that line reads the verdicts.
 
 ```bash
 sudo systemctl disable --now atr-web-eye.socket atr-web-eye.service atr-web-collector.timer
@@ -148,14 +190,17 @@ Take back each edit made in a drop-in by hand before the reload. The earlier uni
 sudo systemctl start atr-webui.socket
 curl -sf --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem \
     -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-webui/api-key) https://atr.localhost:28626/api/overview \
-    | grep -o '"snapshotId":"[^"]*"'
+    | grep -o '"verdict":"[^"]*"'
 sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer
 ```
 
+The `curl` line prints the reports' verdicts, `notCollected` until the earlier collector's first run: the earlier
+service answered with the key that moved back. It prints nothing, and fails, where the service refused the key.
+
 ## Remove the earlier install
 
-Remove it after the line of block 4 printed the id and `sudo systemctl start atr-web-collector.service` exits 0.
-The page and `/up` answer without reading a report, so they do not show that the key and the snapshots moved.
+Remove it after the `curl` line of block 5 printed a `snapshotId` for each report. The page and `/up` answer
+without reading a report, so they do not show that the key moved.
 
 ```bash
 sudo rm /etc/systemd/system/atr-webui.socket /etc/systemd/system/atr-webui.service \

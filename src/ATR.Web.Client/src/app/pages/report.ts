@@ -24,6 +24,8 @@ const SEVERITIES: AtrSeverity[] = ['attention', 'unreadable', 'info', 'ok'];
 const NEWER_SNAPSHOT =
   'A newer snapshot replaced the one these pages came from; showing its first page.';
 const OTHER_FILTER = 'The records below are those of the filter before this one.';
+const NOT_COLLECTED = 'This report has not been collected yet.';
+const OUTPUT_UNAVAILABLE = 'The output of this capture is not available; its verdict says why.';
 
 /** One page of records to read: the report whose snapshot it is of, and the walk's state once it is shown. */
 interface RecordsRead {
@@ -47,6 +49,9 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
  * next tick sends that read again, as it was asked for, and a tick while it is on its way sends nothing. A refused
  * page is dropped once a report read names another snapshot than the page's, or none.
  *
+ * The records' actions wait for a report that names its snapshot: before the report's first capture the filter is
+ * disabled and sends nothing, so a page is never read from a capture the report shown does not name.
+ *
  * The filter the reader selects and the filter of the page shown are two values. They differ while the first page
  * of a new filter is on its way, and for as long as the service refuses it: the page shown is then the filter
  * before, which a line says, and its "previous" and "next" would walk that filter under the new one's name, so
@@ -68,8 +73,12 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
           ><app-last-checked
             [at]="report.collectedAt"
             [stale]="report.stale ?? false"
+            [captured]="!!report.snapshotId"
             [now]="now()"
         /></span>
+        @if (report.atrVersion) {
+          <span class="text-sm text-slate-500">{{ report.atrVersion }}</span>
+        }
         @if (report.exitCode !== null && report.exitCode !== undefined) {
           <span class="text-sm text-slate-500">exit {{ report.exitCode }}</span>
         }
@@ -91,15 +100,20 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
           <pre class="mt-4 overflow-x-auto rounded border border-slate-200 bg-white p-3 text-xs">{{
             report.text
           }}</pre>
-        } @else {
+        } @else if (report.text === '') {
           <p class="mt-4 text-slate-500">The command wrote nothing to standard output.</p>
+        } @else if (!report.snapshotId) {
+          <p class="mt-4 text-slate-500">{{ notCollected }}</p>
+        } @else {
+          <p class="mt-4 text-slate-500">{{ outputUnavailable }}</p>
         }
       } @else {
         <div class="mt-4 flex flex-wrap items-center gap-2 text-sm">
           <label for="severity" class="text-slate-700">Severity</label>
           <select
             id="severity"
-            class="rounded border border-slate-300 px-2 py-1"
+            class="rounded border border-slate-300 px-2 py-1 disabled:opacity-40"
+            [disabled]="!report.snapshotId"
             (change)="filter($event)"
           >
             <option value="" [selected]="!severity()">all</option>
@@ -182,7 +196,7 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
             </button>
           </div>
         } @else if (!report.snapshotId) {
-          <p class="mt-4 text-slate-500">No records.</p>
+          <p class="mt-4 text-slate-500">{{ notCollected }}</p>
         } @else if (!error() && !throttled()) {
           <p class="mt-4 text-slate-500">Loading records…</p>
         }
@@ -213,6 +227,8 @@ export class ReportPage {
     () => this.page() !== undefined && this.severity() !== this.shownSeverity(),
   );
   protected readonly otherFilterNotice = OTHER_FILTER;
+  protected readonly notCollected = NOT_COLLECTED;
+  protected readonly outputUnavailable = OUTPUT_UNAVAILABLE;
   /** The cursors of the pages before the one shown; empty on the first page. */
   protected readonly previousPageCursors = signal<(string | undefined)[]>([]);
   protected readonly notice = signal<string | undefined>(undefined);
@@ -265,8 +281,9 @@ export class ReportPage {
     const value = (event.target as HTMLSelectElement).value;
     const severity = value === '' ? undefined : (value as AtrSeverity);
     this.severity.set(severity);
+    // A report without a snapshot has no records to filter; its first capture is read with the filter selected.
     const report = this.detail();
-    if (report) {
+    if (report?.snapshotId) {
       this.loadRecordsPage({
         report,
         severity,
@@ -319,7 +336,7 @@ export class ReportPage {
   }
 
   /**
-   * Reads the report from the run `current` links to. A records report of another snapshot than the one shown
+   * Reads the report's latest capture. A records report of another snapshot than the one shown
    * replaces it once its first page arrives; `restart` restarts the walk even on the same snapshot, with that notice.
    * `resending` is true for the refused read the tick sends again, which stays the refused read until it is answered.
    */

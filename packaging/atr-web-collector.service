@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: MIT
-# Saves one run of ATR's reports into /var/lib/atr-web/snapshots for the units that read them through the group
-# atr-web-snapshots (atr-web-eye.service). The unit itself does not name the group: the collector is root, and its
-# files take the group from the setgid snapshot directory.
+# Saves a capture of each of ATR's reports into /var/lib/atr-web/snapshots for the units that read them through the
+# group atr-web-snapshots (atr-web-eye.service). The unit itself does not name the group: the collector is root, and
+# its files take the group from the setgid snapshot directory.
 # Runs as root, as ATR's report commands require, without a controlling tty. ProtectSystem=full keeps /var
 # writable: `rpm -Vv` may take the RPM database lock, and `ai-tools-admin assets list` appends to
 # /var/log/ai-tools/assets.log. ProtectHome is not set: the layout check reads each operator's ~/.config/ai-tools.
-# A oneshot unit has no start timeout by default, and the timer does not start a unit that is still active, so a hung
-# report command would stop every later run. TimeoutStartSec stops the run instead: it fails without `meta`, and
-# `current` stays on the previous run.
+# Each report runs under a timeout of its own (ATR_WEB_TIMEOUT_* in the environment, docs/configuration.md); their sum,
+# the version's, for each command the kill-after time and a second each for its group and its output to end after
+# that, and a minute for the writes stay under TimeoutStartSec, which stays under the timer's interval, so a drop-in
+# that raises one raises the others with it. A oneshot unit has no start timeout by default, and the timer does not
+# start a unit that is still active: TimeoutStartSec ends a run that outlasts it, the report it was writing keeps its
+# previous capture, and the next run removes what it left. A run ended between the two renames of a report's first
+# capture leaves it without `current`, which the next run refuses (docs/install.md, A report the collector refuses).
 #
 # The sandbox is narrower than atr-web-eye.service's because the report commands are ATR's: they switch users with sudo
 # and runuser, transition into rpm's and semodule's SELinux domains, and the entrypoint check fetches a release

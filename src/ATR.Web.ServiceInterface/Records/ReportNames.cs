@@ -4,7 +4,7 @@ using ATR.Web.ServiceModel.Types;
 namespace ATR.Web.ServiceInterface.Records;
 
 /// <summary>One report the snapshot collector saves. <see cref="Name"/> is the route segment, the <c>name</c> value
-/// on the wire and the stem of the report's files in a run directory.</summary>
+/// on the wire, the name of the report's directory under <c>reports/</c> and the stem of its files in a capture.</summary>
 public sealed record ReportDefinition(string Name, AtrReportKind Kind);
 
 /// <summary>The report identifiers, mapped by hand so that a rename of a C# member cannot change the wire.</summary>
