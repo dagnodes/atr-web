@@ -80,6 +80,9 @@ what it left. A run ended between the two renames that publish a report's first 
 a `current`, which the next run refuses; [A report the collector refuses](install.md#a-report-the-collector-refuses)
 has the move that clears it.
 
-One collection writes at a time: the collector holds `/run/atr-web/collector.lock`, in a directory of root's alone
-outside the snapshot tree, while it runs, and a second one started outside the unit stops without writing. A unit
-that reads the snapshots cannot open the file, so it cannot hold a collection back.
+The collector runs as root inside its unit alone. Started by hand,
+`sudo /usr/local/libexec/atr-web/atr-web-collector.sh` stops before it writes and names
+`sudo systemctl start atr-web-collector.service`, which starts a collection at once. One collection writes at a time:
+the collector holds `/run/atr-web/collector.lock`, in a directory of root's alone outside the snapshot tree, while it
+runs, and `install.sh` and the move of [A report the collector refuses](install.md#a-report-the-collector-refuses)
+take it too. A unit that reads the snapshots cannot open the file, so it cannot hold a collection back.

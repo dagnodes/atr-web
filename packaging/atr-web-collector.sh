@@ -8,6 +8,12 @@
 #
 #   atr-web-collector.sh
 #
+# It runs as root inside atr-web-collector.service alone: started otherwise, as `sudo .../atr-web-collector.sh` would,
+# it would run outside the unit's sandbox, in the caller's SELinux domain and environment, so it stops with exit 2
+# before it writes anything and names `sudo systemctl start atr-web-collector.service`. The test suites, which run it
+# outside the unit, set ATR_WEB_ROOT, and with it the check does not apply. It guards against a mistake, not against
+# root.
+#
 # The reports run one at a time, each command with stdin from /dev/null, in a session and process group of its own,
 # under a timeout of its own. Its stdout, stderr and exit status are saved as data: an exit of 4 or 5 (findings,
 # unreadable) and a failed command are captures like any other. A command still running at its timeout is sent
@@ -52,17 +58,18 @@
 #
 # A report whose capture cannot be written, renamed or swapped is not published: it keeps its previous capture, the
 # captures the run published before it stay, and the next report runs. A report published whose prune fails stays
-# published. Either exits 1 at the end, naming the reports. A timeout outside its form, a missing setsid(1) or
-# flock(1), or an unreadable /proc/uptime stops the script with exit 2 before it writes anything.
+# published. Either exits 1 at the end, naming the reports. A start outside the unit (above), a timeout outside its
+# form, a missing setsid(1) or flock(1), or an unreadable /proc/uptime stops the script with exit 2 before it writes
+# anything.
 #
 # Timeouts (environment, whole seconds from 1 to 99999; docs/configuration.md has the rule they follow beside the
 # unit's TimeoutStartSec): ATR_WEB_TIMEOUT_LAYOUT, ATR_WEB_TIMEOUT_POST_UPGRADE, ATR_WEB_TIMEOUT_ASSETS,
 # ATR_WEB_TIMEOUT_STATUS, ATR_WEB_TIMEOUT_AUDIT, ATR_WEB_TIMEOUT_VERSION, and ATR_WEB_TIMEOUT_KILL_AFTER, the seconds
 # from SIGTERM to SIGKILL. DEFAULT_TIMEOUTS has the values that apply without them.
 #
-# Test hooks (environment): ATR_WEB_ADMIN and ATR_WEB_CLI replace the ATR commands, ATR_WEB_ROOT the snapshot root,
-# ATR_WEB_LOCK the lock file, ATR_WEB_NOW (seconds since the epoch) the clock that names a capture, dates its `meta`
-# and drives the prune.
+# Test hooks (environment): ATR_WEB_ADMIN and ATR_WEB_CLI replace the ATR commands, ATR_WEB_ROOT the snapshot root (and
+# lifts the check that the script runs in its unit), ATR_WEB_LOCK the lock file, ATR_WEB_NOW (seconds since the epoch)
+# the clock that names a capture, dates its `meta` and drives the prune.
 set -euo pipefail
 # A background job of a shell without job control is not a group leader, so setsid(1) does not fork and $! is the
 # command's process, whose id becomes its group's.
@@ -130,6 +137,21 @@ read_monotonic_time() {
     IFS=' ' read -r uptime _ < /proc/uptime || return 1
     [[ "${uptime}" =~ ^([0-9]+)[.]([0-9]{2})$ ]] || return 1
     monotonic_centiseconds=$((10#${BASH_REMATCH[1]} * 100 + 10#${BASH_REMATCH[2]}))
+}
+
+# check_invocation: exits 2 before anything is written unless the script runs as root in atr-web-collector.service,
+# whose name /proc/self/cgroup ends with (cgroup v2, and v1's systemd hierarchy). With ATR_WEB_ROOT set (the test
+# suites) it returns at once.
+check_invocation() {
+    local line
+    [[ -z "${ATR_WEB_ROOT:-}" ]] || return 0
+    if ((EUID == 0)) && [[ -r /proc/self/cgroup ]]; then
+        while IFS= read -r line; do
+            [[ "${line}" =~ ^[0-9]+:[^:]*:(/.*)?/atr-web-collector[.]service$ ]] && return 0
+        done < /proc/self/cgroup
+    fi
+    printf 'atr-web-collector: runs as root in atr-web-collector.service alone; start a collection with: sudo systemctl start atr-web-collector.service\n' >&2
+    exit 2
 }
 
 # check_requirements: exits 2 before anything is written where setsid(1) or flock(1) is missing, or /proc/uptime
@@ -561,6 +583,7 @@ collect_and_prune_report() {
 
 main() {
     local lock_status
+    check_invocation
     read_timeouts
     check_requirements
     if ! is_real_directory "${ROOT}"; then
@@ -568,8 +591,9 @@ main() {
         exit 1
     fi
     # The lock file is root's alone, 0600, in /run/atr-web (tmpfiles.d, 0700); one the script makes, or finds with
-    # another mode, is given that mode. Neither the commands nor the readers inherit the descriptor (run_command_with_timeout), so none
-    # of them holds the lock past the run. flock -E tells a lock another collector holds from a failure.
+    # another mode, is given that mode. Neither the commands nor the readers inherit the descriptor
+    # (run_command_with_timeout), so none of them holds the lock past the run. flock -E tells a lock another collector
+    # holds from a failure.
     if ! exec {lock_fd}>> "${LOCK_FILE}"; then
         printf 'atr-web-collector: the lock %s cannot be opened; this run writes nothing\n' "${LOCK_FILE}" >&2
         exit 1

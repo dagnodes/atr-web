@@ -621,6 +621,17 @@ check "a lock flock cannot take for another reason exits 1" test "${status}" -eq
 check "naming flock's exit" \
     grep -qx "atr-web-collector: flock could not take ${locked}.lock (exit 74); this run writes nothing" "${work}/stderr"
 
+# --- A start outside atr-web-collector.service, as `sudo .../atr-web-collector.sh` would be, stops the run before
+# anything is written and names the unit's start. The suite runs outside the unit, as this user or as root, so without
+# ATR_WEB_ROOT, which lifts the check, a run here is one; the lock it would take is a scratch one.
+status=0
+(cd "${stubs}" && env -u ATR_WEB_ROOT ATR_WEB_LOCK="${work}/outside.lock" ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" \
+    ATR_WEB_NOW="${NOW}" bash "${COLLECTOR}") 2> "${work}/stderr" || status=$?
+check "a start outside the collector's unit exits 2" test "${status}" -eq 2
+check "naming the unit's start" test "$(cat "${work}/stderr")" = \
+    'atr-web-collector: runs as root in atr-web-collector.service alone; start a collection with: sudo systemctl start atr-web-collector.service'
+check "before it takes the lock" test ! -e "${work}/outside.lock"
+
 # --- A host without setsid stops the run before anything is written: its 127 would pass for each report's command.
 unlaunched="${work}/unlaunched"
 make_root "${unlaunched}"
