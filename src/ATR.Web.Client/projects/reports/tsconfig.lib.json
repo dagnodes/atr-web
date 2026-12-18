@@ -1,0 +1,10 @@
+/* The reports library's sources, for an editor: the `eye` application compiles them through `paths`. */
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": [],
+    "noEmit": true
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.spec.ts"]
+}

@@ -1,0 +1,92 @@
+import { HttpClient, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { firstValueFrom } from 'rxjs';
+import { createSession } from '../../api/functions';
+import { CreateSessionResponse } from '../../api/models';
+import { ApiError, unwrap } from './api-error';
+
+describe('unwrap', () => {
+  let http: HttpClient;
+  let backend: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    http = TestBed.inject(HttpClient);
+    backend = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => backend.verify());
+
+  const call = () =>
+    firstValueFrom(
+      createSession(http, '', { body: { apiKey: 'atr.0a1b2c3d.k' } }).pipe(
+        unwrap<CreateSessionResponse>(),
+      ),
+    );
+
+  it('returns the result of a success envelope', async () => {
+    const pending = call();
+    const result = { expiresAt: '2027-03-12T10:00:00Z' };
+    backend.expectOne('/api/session').flush({ result });
+    await expect(pending).resolves.toEqual(result);
+  });
+
+  it('throws an ApiError holding the responseStatus of an error envelope', async () => {
+    const pending = call();
+    backend.expectOne('/api/session').flush(
+      {
+        responseStatus: {
+          errorCode: 'ValidationException',
+          message: 'One or more request parameters are invalid.',
+          errors: [
+            {
+              errorCode: 'NotEmpty',
+              fieldName: 'apiKey',
+              message: 'the key is missing',
+            },
+          ],
+        },
+      },
+      { status: 400, statusText: 'Bad Request' },
+    );
+    const error = await pending.catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(ApiError);
+    const apiError = error as ApiError;
+    expect(apiError.status).toBe(400);
+    expect(apiError.responseStatus?.errorCode).toBe('ValidationException');
+    expect(apiError.fieldError('apiKey')).toBe('the key is missing');
+    expect(apiError.fieldError('cursor')).toBeUndefined();
+  });
+
+  it('throws an ApiError with status 0 and no responseStatus when no response arrives', async () => {
+    const pending = call();
+    backend
+      .expectOne('/api/session')
+      .error(new ProgressEvent('error'), { status: 0, statusText: '' });
+    const error = (await pending.catch((thrown: unknown) => thrown)) as ApiError;
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(0);
+    expect(error.responseStatus).toBeUndefined();
+  });
+
+  it('keeps the status of an error whose body is not an envelope', async () => {
+    const pending = call();
+    backend
+      .expectOne('/api/session')
+      .flush('<html>bad gateway</html>', { status: 502, statusText: 'Bad Gateway' });
+    const error = (await pending.catch((thrown: unknown) => thrown)) as ApiError;
+    expect(error.status).toBe(502);
+    expect(error.responseStatus).toBeUndefined();
+  });
+
+  it('throws an ApiError for a 200 without a result', async () => {
+    const pending = call();
+    backend.expectOne('/api/session').flush({});
+    const error = (await pending.catch((thrown: unknown) => thrown)) as ApiError;
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(200);
+  });
+});

@@ -41,8 +41,8 @@ which `src/ATR.Web.Eye/Properties/launchSettings.json` sets with `Listen__Url`, 
 Development has a name of its own because a cookie and an HSTS policy belong to a host name on every port: a
 development session under `atr.localhost` would receive the installed service's cookie. `ng serve` serves
 `https://atr-dev.localhost:4200` and forwards `/api` and `/up` to the backend with the page's `Host`
-(`src/ATR.Web.Client/proxy.conf.json`, `secure: false` for a loopback target under disposable keys), so the page's
-`Origin` is the scheme and `Host` the backend compares it with, and the `Secure` cookie is kept.
+(`src/ATR.Web.Client/projects/eye/proxy.conf.json`, `secure: false` for a loopback target under disposable keys), so
+the page's `Origin` is the scheme and `Host` the backend compares it with, and the `Secure` cookie is kept.
 
 `ai_tools_t` binds ephemeral ports alone, from 32768: a bind to an unlabeled port under 32768, such as 4200 or 28611,
 fails with `Permission denied`. In an agent session `ng serve --port 0` takes an ephemeral port. The installed

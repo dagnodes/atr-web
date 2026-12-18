@@ -29,21 +29,27 @@ gate_contract() {
     dotnet test "${SOLUTION}" -v q --nologo --filter "TestCategory=Contract"
 }
 
-# The generated client must match the committed OpenAPI snapshot: regenerating it changes no file under src/api.
+# The generated clients must match the committed OpenAPI snapshot: regenerating them changes no file the index holds
+# under a library's src/api and adds none. Comparing with the index, not with HEAD, lets a staged move pass. The
+# platform library then compiles on its own, without the paths of the other libraries, and the specs of the three
+# projects run under the eye application's test target.
 gate_client() {
     install_client
     npm run --prefix "${CLIENT}" --silent api >/dev/null
+    local -a generated=("${CLIENT}/openapi.json" "${CLIENT}"/projects/*/src/api)
     local drift
-    drift="$(git status --porcelain -- "${CLIENT}/openapi.json" "${CLIENT}/src/api")"
+    drift="$(git diff --name-status -- "${generated[@]}"
+        git ls-files --others --exclude-standard -- "${generated[@]}")"
     if [[ -n "${drift}" ]]; then
-        printf 'verify.sh client: src/api differs from openapi.json; run ./verify.sh api and commit the result\n%s\n' \
-            "${drift}" >&2
+        printf 'verify.sh client: %s\n%s\n' \
+            'a generated client differs from openapi.json; run ./verify.sh api and commit the result' "${drift}" >&2
         exit 1
     fi
-    (cd "${CLIENT}" && CI=1 npx ng test --watch=false)
+    (cd "${CLIENT}" && node node_modules/typescript/bin/tsc -p projects/platform/tsconfig.lib.json)
+    (cd "${CLIENT}" && CI=1 npx ng test eye --watch=false)
 }
 
-# Rewrites the OpenAPI snapshot from the running application's document, then regenerates the client from it.
+# Rewrites the OpenAPI snapshot from the running application's document, then regenerates each library's client from it.
 gate_api() {
     UPDATE_OPENAPI=1 dotnet test "${SOLUTION}" -v q --nologo --filter "FullyQualifiedName~OpenApiSnapshotTests"
     install_client
