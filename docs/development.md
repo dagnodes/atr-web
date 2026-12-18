@@ -26,8 +26,8 @@ inputs:
   scratch roots under `.scratch/` in the checkout, since `/tmp` is mounted `noexec` on the EL10 host; files there
   carry `ai_tools_project_t`, which `ai_tools_t` does not execute.
 - `tests/packaging/collector.sh` runs `packaging/atr-web-collector.sh` and its stub ATR commands through `bash`, so
-  its scratch directory need not execute; the one stub that has to, a version command that hangs, prints `skip`
-  where it does not. It reads the caller's groups with `id`.
+  its scratch directory need not execute: the version command's stub runs through `bash` too, by a `setsid` function
+  the collector inherits. It reads the caller's groups with `id`.
 
 Run as the operator, the gate needs no root: without it `units.sh` checks the tmpfiles modes and prints `skip` for
 their owner.

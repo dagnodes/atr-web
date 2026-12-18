@@ -31,10 +31,15 @@ No proxy stands in front of the service, so it reads no forwarding header, and
 `atr-web-collector.service` runs the reports one at a time, each in a process group of its own and under a timeout
 of its own. A report still running at its timeout is ended, with SIGTERM and then SIGKILL to its process group, and
 is published as `failed` with the error code `timed-out`; the next report runs. What a command leaves running in its
-group when it exits is ended the same way, and a capture is published only once its group is gone, so nothing of the
-command writes to it afterwards. A drop-in of the unit sets a timeout as an `Environment=` line, in whole
-seconds from 1 to 99999. A value outside that form stops the run before its first report, and the journal names the
-variable.
+group when it exits is ended the same way. The command writes into pipes that the collector reads into the capture,
+and a capture is published only once the command's group is gone and both of its streams have ended, so no process
+writes to a published capture, whatever its group or session. A report keeps its previous capture where a process
+outside the group still holds one of its streams a second after the group is gone, or where a stream passes 64 MiB,
+and the journal says which. The deadlines are measured on the time since boot, which a change of the wall clock does
+not move.
+
+A drop-in of the unit sets a timeout as an `Environment=` line, in whole seconds from 1 to 99999. A value outside
+that form stops the run before its first report, and the journal names the variable.
 
 | Variable | Default | Bounds |
 |---|---|---|
@@ -47,9 +52,10 @@ variable.
 | `ATR_WEB_TIMEOUT_KILL_AFTER` | `10` | the time from SIGTERM to SIGKILL, once per command; a group still there a second after its SIGKILL fails the capture, and the report keeps its previous one |
 
 The timeouts fit the unit, and the unit fits the timer: the five reports' timeouts, the version's, for each of the
-six commands the kill-after time and a second more, and a minute for the writes stay under `TimeoutStartSec`
-(10 minutes), which stays under the timer's interval (15 minutes). The defaults come to 586 of the 600 seconds. A host whose reports take longer
-raises a timeout together with `TimeoutStartSec`, and the interval as well where the sum passes it:
+six commands the kill-after time, a second for its group to be gone after its SIGKILL and a second for its streams to
+end, and a minute for the writes stay under `TimeoutStartSec` (10 minutes), which stays under the timer's interval
+(15 minutes). The defaults come to 592 of the 600 seconds. A host whose reports take longer raises a timeout together
+with `TimeoutStartSec`, and the interval as well where the sum passes it:
 
 ```ini
 # sudo systemctl edit atr-web-collector.service
@@ -58,7 +64,20 @@ Environment=ATR_WEB_TIMEOUT_AUDIT=300
 TimeoutStartSec=14min
 ```
 
+The collector does not see the unit's `TimeoutStartSec`, so it does not check the sum. After a drop-in, the values the
+unit and the timer run with are
+
+```bash
+systemctl show -p TimeoutStartUSec -p Environment atr-web-collector.service
+systemctl show -p TimersMonotonic atr-web-collector.timer
+```
+
 A report's duration on a host is the least its timeout can be there, not a default: on an EL10 test host layout took
 8 to 10 seconds, audit 21 to 22, and each other report 4 seconds or less. `TimeoutStartSec` ends a run that outlasts
 it: the report it was writing keeps its previous capture, the reports after it keep theirs, and the next run removes
-what it left.
+what it left. A run ended between the two renames that publish a report's first capture leaves that capture without
+a `current`, which the next run refuses; [A report the collector refuses](install.md#a-report-the-collector-refuses)
+has the move that clears it.
+
+One collection writes at a time: the collector holds a lock on `/var/lib/atr-web/snapshots` while it runs, and
+a second one started outside the unit stops without writing.

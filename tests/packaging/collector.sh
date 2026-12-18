@@ -3,20 +3,24 @@
 # Dry runs of packaging/atr-web-collector.sh against stub ATR commands that print the streams of the `findings` fixture
 # and exit 4, 5 and 1. Asserts per report: the saved bytes and status, `meta` with the run's version; the publication
 # (written as `.partial-<id>`, renamed to `<id>`, `current` swapped, an earlier report published while a later one
-# runs); the modes and the group the setgid snapshot root hands down; the prune by count and by the start of the
-# capture that replaced one; the removal of what a stopped run left; a timeout published as failed, with the next
-# report published after it, and the process group of a command ended before its capture is published; statuses
-# a command exits with by itself that are not timeouts; a write that fails for one report while the others publish;
-# a listing that fails; a link where a directory belongs and a `current` of another form; captures without
-# a `current`; a failed timestamp and a failed prune; a second run in the same second refused; the timeouts' form;
-# and the shipped timeouts against the unit's TimeoutStartSec and the timer.
+# runs, the command writing into a FIFO and without the lock's descriptor); the modes and the group the setgid
+# snapshot root hands down; the prune by count and by the start of the capture that replaced one; the removal of what
+# a stopped run left; a timeout published as failed, with the next report published after it, and the process group of
+# a command ended before its capture is published; statuses a command exits with by itself that are not timeouts;
+# a launch held past its deadline, a command that exits between the deadline's check and its SIGTERM, and one that
+# exits 0 at its SIGTERM; a group that cannot be probed; a stream held open from outside the group, and the bound on
+# a stream; a write that fails for one report while the others publish; a listing that fails; a link where
+# a directory belongs; each form of tests/packaging/report-forms.sh, which tests/packaging/install.sh names alike;
+# a failed timestamp and a failed prune; a second run in the same second refused, and one while another holds the
+# lock; the timeouts' form and a missing setsid; the shipped timeouts against the unit's TimeoutStartSec and the
+# timer; the version command.
 #
 # The stubs are bash scripts that the collector runs through bash: ATR_WEB_ADMIN and ATR_WEB_CLI name bash, and the
 # collector runs in a directory holding a script per subcommand (`system`, `assets`, `status`, `audit`), which
-# `bash system layout --check ...` opens there. The suite so executes no file it writes, and runs from a mount that
-# does not execute (/tmp on the EL10 host). The chmod that RestrictSUIDSGID=yes refuses, and the failures of find,
-# date and mv, are functions the collector inherits (export -f). The cases that need a stub to execute, a version
-# command that hangs or leaves a child behind, print `skip` where none can.
+# `bash system layout --check ...` opens there. The version command, which `bash --version` cannot stand in for, is
+# a stub script run through bash by a setsid function. The suite so executes no file it writes, and runs from a mount
+# that does not execute (/tmp on the EL10 host). The chmod that RestrictSUIDSGID=yes refuses, the failures of find,
+# date, mv and kill, and the delays of setsid and kill, are functions the collector inherits (export -f).
 # Runs without root; the group check then needs a supplementary group, and prints `skip` without one.
 #
 #   tests/packaging/collector.sh
@@ -87,6 +91,8 @@ exit 4
 EOF
 cat > "${stubs}/audit" <<'EOF'
 [[ $# -eq 0 ]] || { printf 'stub audit: unexpected arguments: %s\n' "$*" >&2; exit 64; }
+if [[ -p /dev/stdout ]]; then stdout_kind=fifo; else stdout_kind=other; fi
+root_descriptors="$(find "/proc/$$/fd" -mindepth 1 -lname "${ATR_WEB_ROOT}" | wc -l)"
 resolves() {
     local capture
     for capture in "$1"/[0-9]*; do
@@ -94,6 +100,7 @@ resolves() {
     done
 }
 {
+    printf 'stdout=%s\nroot-descriptors=%s\n' "${stdout_kind}" "${root_descriptors}"
     printf 'layout-current=%s\n' "$(resolves "${ATR_WEB_ROOT}/reports/layout")"
     printf 'audit-current=%s\n' "$(resolves "${ATR_WEB_ROOT}/reports/audit")"
     for partial in "${ATR_WEB_ROOT}"/reports/audit/.partial-*; do
@@ -190,6 +197,8 @@ check "an earlier report was published while audit ran" grep -qx "layout-current
 check "audit's current named its previous capture while audit ran" \
     grep -qx "audit-current=$(id_ago 600)" "${work}/observed"
 check "audit ran into .partial-<id>, without meta" grep -qx "partial=.partial-${NEW}" "${work}/observed"
+check "the command wrote into a FIFO, not the capture's file" grep -qx stdout=fifo "${work}/observed"
+check "and did not hold the descriptor of the lock on the snapshot root" grep -qx root-descriptors=0 "${work}/observed"
 
 capture="${root}/reports/layout/${NEW}"
 for report in layout post-upgrade assets status; do
@@ -337,6 +346,169 @@ check "a child left in the group after an exit is ended before it writes" \
     test "$(cat "${native}/reports/assets/${NEW}/assets.stdout")" = 'done'
 check "and that exit is not a timeout" lacks TIMED_OUT_AFTER "${native}/reports/assets/${NEW}/meta"
 
+# --- Deadlines against the moments around them, each delay a function the collector inherits. layout exits 0 after
+# 0.65 seconds of a one-second limit while the collector, just past a check that found it running, is held for 1.2
+# seconds (a kill function that sleeps once after such a check): it is past its deadline by then, and gets no SIGTERM
+# and no mark. post-upgrade exits 0 at its SIGTERM: the mark is the SIGTERM's, whatever the status. assets' launch
+# is held 1.5 seconds before setsid makes its group (a setsid function that sleeps first): at the deadline it is
+# ended as the process it is, and the collector neither waits for it nor runs it.
+races="${work}/races"
+make_root "${races}"
+cp -r "${stubs}" "${work}/races-stubs"
+cat > "${work}/races-stubs/system" <<'EOF'
+case "$1" in
+    layout) : > "${STUB_STARTED}"; sleep 0.65; printf 'done\n'; exit 0 ;;
+    post-upgrade) trap 'exit 0' TERM; printf 'started\n'; sleep 30 & wait ;;
+esac
+EOF
+status=0
+SECONDS=0
+(
+    # The collector calls them, through export -f, which ShellCheck does not see.
+    # shellcheck disable=SC2317
+    kill() {
+        builtin kill "$@" || return
+        if [[ "$1" == -0 && "${3-}" != -* && -e "${STUB_STARTED}" && ! -e "${STUB_HELD}" ]]; then
+            : > "${STUB_HELD}"
+            command sleep 1.2
+        fi
+    }
+    # exec runs the program setsid, not this function, in the process the collector started: `exec command setsid`
+    # would run /usr/bin/command, which starts setsid as a child of its own.
+    # shellcheck disable=SC2317
+    setsid() {
+        if [[ " $* " == *' assets list '* ]]; then command sleep 1.5 > /dev/null 2>&1; fi
+        exec setsid "$@"
+    }
+    export -f kill setsid
+    export STUB_STARTED="${work}/races-started" STUB_HELD="${work}/races-held"
+    cd "${work}/races-stubs" && ATR_WEB_ROOT="${races}" ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" \
+        ATR_WEB_NOW="${NOW}" ATR_WEB_TIMEOUT_LAYOUT=1 ATR_WEB_TIMEOUT_POST_UPGRADE=1 ATR_WEB_TIMEOUT_ASSETS=1 \
+        ATR_WEB_TIMEOUT_KILL_AFTER=1 bash "${COLLECTOR}"
+) 2> "${work}/stderr" || status=$?
+check "a run around its deadlines exits 0" test "${status}" -eq 0
+check "the collector was held past layout's deadline" test -e "${work}/races-held"
+check "a command that exited before the late SIGTERM is captured with its own status" \
+    grep -qx 0 "${races}/reports/layout/${NEW}/layout.exit"
+check "and no timeout mark" lacks TIMED_OUT_AFTER "${races}/reports/layout/${NEW}/meta"
+check "and its output whole" grep -qx 'done' "${races}/reports/layout/${NEW}/layout.stdout"
+check "a command that exits 0 at its SIGTERM has the mark" \
+    grep -qx 'TIMED_OUT_AFTER=1' "${races}/reports/post-upgrade/${NEW}/meta"
+check "and the status it exited with" grep -qx 0 "${races}/reports/post-upgrade/${NEW}/post-upgrade.exit"
+check "a launch held past its deadline is ended there, with the mark" test "$(cat \
+    "${races}/reports/assets/${NEW}/assets.exit")" = 143 -a "$(grep -c TIMED_OUT_AFTER=1 "${races}/reports/assets/${NEW}/meta")" = 1
+check "and its command did not run" test ! -s "${races}/reports/assets/${NEW}/assets.stdout"
+check "the reports after it publish" resolves_to "${races}" audit "${NEW}"
+check "and the run is not held by the launch" test "${SECONDS}" -lt 8
+
+# --- A group the collector cannot probe is not taken for gone: kill(2) refusing the probe (EPERM, a kill function
+# here) fails status, whose command exited, once the SIGKILL's wait is over, and audit after it publishes.
+unprobed="${work}/unprobed"
+make_root "${unprobed}"
+make_capture "${unprobed}" status 600
+point "${unprobed}" status 600
+cp -r "${stubs}" "${work}/unprobed-stubs"
+cat > "${work}/unprobed-stubs/status" <<'EOF'
+printf '%s' "$$" > "${STUB_DENIED}"
+printf 'status\n'
+exit 4
+EOF
+status="$(
+    # The collector calls it, through export -f, which ShellCheck does not see.
+    # shellcheck disable=SC2317
+    kill() {
+        if [[ "$1" == -0 && -s "${STUB_DENIED}" && "${3-}" == "-$(< "${STUB_DENIED}")" ]]; then
+            printf 'bash: kill: (%s) - Operation not permitted\n' "${3-}" >&2
+            return 1
+        fi
+        builtin kill "$@"
+    }
+    export -f kill
+    export STUB_DENIED="${work}/unprobed-group"
+    stubs="${work}/unprobed-stubs" collect "${unprobed}" ATR_WEB_TIMEOUT_KILL_AFTER=1
+)"
+check "a group that cannot be probed fails its report" test "${status}" -eq 1
+check "the probe was refused" test -s "${work}/unprobed-group"
+check "the report keeps its capture" resolves_to "${unprobed}" status "$(id_ago 600)"
+check "the error says the group is not gone" grep -q 'is not gone after its SIGKILL' "${work}/stderr"
+check "the report after it publishes" resolves_to "${unprobed}" audit "${NEW}"
+
+# --- Output a process outside the group holds open: layout prints `start` and leaves a child in a session of its own
+# that holds its stdout and would print `startlate` while later reports run. layout is not published and keeps its
+# capture, unchanged then and after the child's time. post-upgrade's child leaves the session without its streams,
+# which holds nothing back.
+held="${work}/held"
+make_root "${held}"
+make_capture "${held}" layout 600
+point "${held}" layout 600
+cp -r "${stubs}" "${work}/held-stubs"
+cat > "${work}/held-stubs/system" <<'EOF'
+case "$1" in
+    layout) printf 'start\n'; command setsid bash -c 'sleep 1.5; printf "startlate\n"' & exit 0 ;;
+    post-upgrade) command setsid sleep 2 < /dev/null > /dev/null 2>&1 & printf 'done\n'; exit 0 ;;
+esac
+EOF
+# The report's link and the capture it names, each entry by path, type, link text and size: not the report's
+# directory, whose size on tmpfs counts the directory the refused run left, which the next run removes.
+tree_of_layout() {
+    find "${held}/reports/layout/current" "${held}/reports/layout/$(id_ago 600)" -printf '%p|%y|%l|%s\n' | LC_ALL=C sort
+}
+layout_before="$(tree_of_layout)"
+SECONDS=0
+status="$(stubs="${work}/held-stubs" collect "${held}")"
+check "output held open from outside the group fails its report" test "${status}" -eq 1
+check "the run does not wait for the child that holds it" test "${SECONDS}" -lt 6
+check "the error says so" grep -q 'a process outside the group of .* system layout .* holds its output open' \
+    "${work}/stderr"
+check "the report keeps its capture" resolves_to "${held}" layout "$(id_ago 600)"
+check "and its tree is as it was" test "$(tree_of_layout)" = "${layout_before}"
+check "a child that left the session without the streams holds nothing back" resolves_to "${held}" post-upgrade "${NEW}"
+sleep 1.6
+check "the child's late output reaches no capture" test "$(tree_of_layout)" = "${layout_before}" \
+    -a -z "$(grep -rl startlate "${held}/reports")"
+
+# --- The bound on a stream: 64 MiB of stdout is a capture, 64 MiB and a byte of stderr fails the report.
+bounded="${work}/bounded"
+make_root "${bounded}"
+cp -r "${stubs}" "${work}/bounded-stubs"
+cat > "${work}/bounded-stubs/system" <<'EOF'
+case "$1" in
+    layout) head -c $((64 * 1024 * 1024)) /dev/zero; exit 0 ;;
+    post-upgrade) head -c $((64 * 1024 * 1024 + 1)) /dev/zero >&2; exit 0 ;;
+esac
+EOF
+status="$(stubs="${work}/bounded-stubs" collect "${bounded}")"
+check "a stream past the bound fails its report" test "${status}" -eq 1
+check "a stream at the bound is a capture" \
+    test "$(stat -c '%s' "${bounded}/reports/layout/${NEW}/layout.stdout")" -eq $((64 * 1024 * 1024))
+check "the error names the report and the stream" \
+    grep -q 'system post-upgrade .* wrote more than 67108864 bytes into .*/post-upgrade.stderr$' "${work}/stderr"
+check "the report past the bound is not published" test ! -e "${bounded}/reports/post-upgrade/current"
+check "the reports after it publish" resolves_to "${bounded}" audit "${NEW}"
+rm -rf -- "${bounded}"
+
+# --- One writer: a run while another holds the lock on the snapshot root writes nothing.
+locked="${work}/locked"
+make_root "${locked}"
+exec {held_lock}< "${locked}"
+flock -n "${held_lock}"
+check "a run while another holds the snapshot root exits 1" test "$(collect "${locked}")" -eq 1
+check "it says so" grep -qx "atr-web-collector: another collector holds ${locked}; this run writes nothing" \
+    "${work}/stderr"
+check "and writes nothing" test ! -e "${locked}/reports"
+exec {held_lock}<&-
+check "once the lock is let go, a run publishes" test "$(collect "${locked}")" -eq 0
+
+# --- A host without setsid stops the run before anything is written: its 127 would pass for each report's command.
+unlaunched="${work}/unlaunched"
+make_root "${unlaunched}"
+status=0
+(cd "${stubs}" && env PATH=/nonexistent ATR_WEB_ROOT="${unlaunched}" ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" \
+    ATR_WEB_NOW="${NOW}" "${BASH}" "${COLLECTOR}") 2> "${work}/stderr" || status=$?
+check "a host without setsid stops the run with exit 2" test "${status}" -eq 2
+check "naming it, before anything is written" \
+    test "$(cat "${work}/stderr")" = 'atr-web-collector: setsid is not found' -a ! -e "${unlaunched}/reports"
+
 # --- A capture that cannot be written: layout's command removes the directory it writes into. layout keeps its
 # previous capture, the other reports publish, and the run exits 1 naming layout.
 failing="${work}/failing"
@@ -406,47 +578,66 @@ ln -s "${elsewhere}/reports-target" "${linked}/reports"
 check "a reports/ that is a link stops the run with exit 1" test "$(collect "${linked}")" -eq 1
 check "the error names it" grep -q 'reports is not a directory$' "${work}/stderr"
 check "and nothing is written where it links" test "$(ls -A "${elsewhere}/reports-target")" = sentinel
-linked_report="${work}/linked-report"
-make_root "${linked_report}"
-mkdir "${linked_report}/reports"
-ln -s "${elsewhere}/layout-target" "${linked_report}/reports/layout"
-check "a report directory that is a link fails that report" test "$(collect "${linked_report}")" -eq 1
-check "nothing is written where it links" test "$(ls -A "${elsewhere}/layout-target")" = sentinel
-check "the report after it publishes" resolves_to "${linked_report}" post-upgrade "${NEW}"
-forms="${work}/forms"
-make_root "${forms}"
-for report in layout post-upgrade assets; do make_capture "${forms}" "${report}" 600; done
-ln -s "./$(id_ago 600)" "${forms}/reports/layout/current"
-ln -s "${forms}/reports/post-upgrade/$(id_ago 600)" "${forms}/reports/post-upgrade/current"
-printf '%s\n' "$(id_ago 600)" > "${forms}/reports/assets/current"
-check "a current of another form fails its report" test "$(collect "${forms}")" -eq 1
-check "./<id>, a path and a file named current are each refused" \
-    grep -q 'not published, each keeps its previous capture: layout post-upgrade assets$' "${work}/stderr"
-check "the link of ./<id> is left as it was" test "$(link_text "${forms}/reports/layout/current")" = "./$(id_ago 600)"
-check "and the captures stay" test -d "${forms}/reports/assets/$(id_ago 600)" -a -f "${forms}/reports/assets/current"
-check "the reports beside them publish" resolves_to "${forms}" status "${NEW}"
 
-# --- Captures without a current, as a current removed by hand leaves them, and a current that names no capture: the
-# report is refused and every capture stays, for the operator to inspect or move aside.
-unlinked="${work}/unlinked"
-make_root "${unlinked}"
-make_capture "${unlinked}" layout 600
-make_capture "${unlinked}" layout 1200
-make_capture "${unlinked}" post-upgrade 600
-make_capture "${unlinked}" assets 600
-ln -s "$(id_ago 300)" "${unlinked}/reports/assets/current"
-check "captures without a current fail their report" test "$(collect "${unlinked}")" -eq 1
-check "the error says so and what to do" \
-    grep -q "reports/layout holds captures and no current; move it aside" "${work}/stderr"
-check "the reports refused are the three" \
-    grep -q 'not published, each keeps its previous capture: layout post-upgrade assets$' "${work}/stderr"
-check "two captures without a current stay (600)" kept "${unlinked}" layout 600
-check "and both stay (1200)" kept "${unlinked}" layout 1200
-check "one capture without a current stays" kept "${unlinked}" post-upgrade 600
-check "no current is made for them" test ! -e "${unlinked}/reports/layout/current" -a ! -L "${unlinked}/reports/layout/current"
-check "a capture beside a current that names none stays" kept "${unlinked}" assets 600
-check "and the link is left as it was" test "$(link_text "${unlinked}/reports/assets/current")" = "$(id_ago 300)"
-check "the reports beside them publish" resolves_to "${unlinked}" audit "${NEW}"
+# --- Each form of tests/packaging/report-forms.sh, five reports to a run: the collector publishes over the collected
+# and uncollected ones, and refuses each damaged one, naming it and what to do, and leaves its tree as it was, while
+# the reports beside it publish.
+# shellcheck source=tests/packaging/report-forms.sh disable=SC1091
+source "${here}/report-forms.sh"
+# tree_of <root> <report>: each entry of the report's tree and of what its form keeps elsewhere, by path, type, link
+# text and size; NUL-separated, so a link text that ends in a line feed compares whole.
+tree_of() {
+    { find "$1/reports/$2" "$1/elsewhere/$2" -printf '%p|%y|%l|%s\0' 2> /dev/null || true; } | LC_ALL=C sort -z
+}
+mapfile -t forms < <(printf '%s\n' "${!REPORT_FORMS[@]}" | LC_ALL=C sort)
+check "every form is a case" test "${#forms[@]}" -eq 23
+batch=0
+for ((first = 0; first < ${#forms[@]}; first += ${#REPORTS[@]})); do
+    batch=$((batch + 1))
+    tree="${work}/forms-${batch}"
+    make_root "${tree}"
+    refused=()
+    for ((index = 0; index < ${#REPORTS[@]} && first + index < ${#forms[@]}; index++)); do
+        form="${forms[first + index]}" report="${REPORTS[index]}"
+        make_report_form "${tree}" "${report}" "${form}"
+        tree_of "${tree}" "${report}" > "${work}/tree-${form}"
+        if [[ "${REPORT_FORMS[${form}]}" == damaged ]]; then refused+=("${report}"); fi
+    done
+    status="$(collect "${tree}")"
+    check "forms ${batch}: the run exits 1 where it refuses a form, else 0" test "${status}" -eq $((${#refused[@]} > 0))
+    check "forms ${batch}: it names the reports it refuses" test "$(sed -n \
+        's/^atr-web-collector: not published, each keeps its previous capture: //p' "${work}/stderr")" = "${refused[*]}"
+    for ((index = 0; index < ${#REPORTS[@]} && first + index < ${#forms[@]}; index++)); do
+        form="${forms[first + index]}" report="${REPORTS[index]}" dir="${tree}/reports/${REPORTS[index]}"
+        if [[ "${REPORT_FORMS[${form}]}" == damaged ]]; then
+            check "${form}: refused, and its tree left as it was" \
+                cmp -s "${work}/tree-${form}" <(tree_of "${tree}" "${report}")
+            check "${form}: the error names the report and the move" \
+                grep -q "^atr-web-collector: ${dir} .*; move it aside to keep its captures" "${work}/stderr"
+        else
+            check "${form}: published" resolves_to "${tree}" "${report}" "${NEW}"
+        fi
+        case "${form}" in
+            partial-only)
+                check "${form}: the stopped run's directory is removed" test ! -e "${dir}/.partial-${FORM_NEWER}"
+                ;;
+            newer-than-current)
+                check "${form}: the capture never published is removed" test ! -e "${dir}/${FORM_NEWER}"
+                check "${form}: the one current named stays" test -d "${dir}/${FORM_OLDER}"
+                ;;
+            stale-swap-link)
+                check "${form}: no .current.tmp is left" test ! -e "${dir}/.current.tmp" -a ! -L "${dir}/.current.tmp"
+                ;;
+            unrelated-dot-entries)
+                check "${form}: the stopped run's directories are removed" \
+                    test ! -e "${dir}/.partial-${FORM_NEWER}" -a ! -e "${dir}/.pruned-${FORM_NEWEST}"
+                check "${form}: a directory the collector never names stays" test -d "${dir}/.partial-backup"
+                check "${form}: and a file" test -f "${dir}/.pruned-notes"
+                check "${form}: and a link of a stopped run's name" test -L "${dir}/.partial-${FORM_NEWEST}"
+                ;;
+        esac
+    done
+done
 
 # --- A timestamp that cannot be formatted fails the report before its capture is written, and a prune that fails
 # after the swap leaves the report published and says so apart.
@@ -517,14 +708,14 @@ for value in abc 0 1.5 100000 ' 5'; do
 done
 check "ATR_WEB_TIMEOUT_KILL_AFTER is read too" test "$(collect "${work}/absent" ATR_WEB_TIMEOUT_KILL_AFTER=0)" -eq 2
 
-# --- The shipped timeouts: each report's, the version's, for each of the six commands the kill-after time and the time
-# its group has to be gone after its SIGKILL, and a minute for the writes fit the unit's TimeoutStartSec, which is
-# shorter than the timer's interval.
+# --- The shipped timeouts: each report's, the version's, for each of the six commands the kill-after time, the time
+# its group has to be gone after its SIGKILL and the time its streams have to end after that, and a minute for the
+# writes fit the unit's TimeoutStartSec, which is shorter than the timer's interval.
 eval "$(sed -n '/^declare -rA DEFAULT_TIMEOUTS=($/,/^)$/p' "${COLLECTOR}")"
-eval "$(grep -E '^readonly GONE_AFTER_KILL_SECONDS=[0-9]+$' "${COLLECTOR}")"
+eval "$(grep -E '^readonly (POST_KILL_WAIT_SECONDS|OUTPUT_CLOSE_WAIT_SECONDS)=[0-9]+$' "${COLLECTOR}")"
 check "every report has a shipped timeout" test "${#DEFAULT_TIMEOUTS[@]}" -eq 7
 version_limit="${DEFAULT_TIMEOUTS[version]}" kill_after="${DEFAULT_TIMEOUTS[kill-after]}"
-budget=$((version_limit + 6 * (kill_after + GONE_AFTER_KILL_SECONDS) + 60))
+budget=$((version_limit + 6 * (kill_after + POST_KILL_WAIT_SECONDS + OUTPUT_CLOSE_WAIT_SECONDS) + 60))
 for report in "${REPORTS[@]}"; do
     report_limit="${DEFAULT_TIMEOUTS[${report}]}"
     budget=$((budget + report_limit))
@@ -545,16 +736,20 @@ check "TimeoutStartSec is shorter than the timer's interval" \
     test "${start_limit}" -lt "$(seconds_of "${TIMER}" OnUnitActiveSec)"
 
 # --- A version command that hangs is ended at its timeout, and every report still publishes; one that exits and leaves
-# a child holding its output is not waited for past the end of its group. It needs a stub the collector executes,
-# which a mount that does not execute refuses.
-mkdir "${work}/bin"
-cat > "${work}/bin/admin" <<EOF
-#!/usr/bin/env bash
+# a child in its group is not waited for past the end of its group, and its line is kept; one whose child leaves the
+# session holding its output gives no line, and the reports publish. ATR_WEB_ADMIN and ATR_WEB_CLI name a stub script,
+# and a setsid function the collector inherits runs it through bash: for the collector's `setsid -- <command>` it
+# execs `setsid -- bash <command>`, in the process the collector supervises.
+cat > "${work}/admin" <<EOF
 case "\$1" in
-    --probe) exit 0 ;;
     --version)
         if [[ -n "\${STUB_VERSION_CHILD:-}" ]]; then
             ( trap '' TERM; sleep 30 ) &
+            printf 'admin 1\n'
+            exit 0
+        fi
+        if [[ -n "\${STUB_VERSION_DETACHED:-}" ]]; then
+            command setsid sleep 10 &
             printf 'admin 1\n'
             exit 0
         fi
@@ -563,26 +758,46 @@ case "\$1" in
     *) cd "${stubs}" && exec "${BASH}" "\$@" ;;
 esac
 EOF
-chmod 755 "${work}/bin/admin"
-if "${work}/bin/admin" --probe 2> /dev/null; then
-    hang="${work}/hang"
-    make_root "${hang}"
-    SECONDS=0
-    check "a run whose version command hangs exits 0" test "$(collect "${hang}" ATR_WEB_ADMIN="${work}/bin/admin" \
-        ATR_WEB_TIMEOUT_VERSION=1 ATR_WEB_TIMEOUT_KILL_AFTER=1)" -eq 0
-    check "the version command is ended at its timeout" test "${SECONDS}" -lt 10
-    check "meta then has an empty version" grep -qx 'AI_TOOLS_VERSION=' "${hang}/reports/layout/${NEW}/meta"
-    check "and every report is published" test "$(find "${hang}/reports" -name current | wc -l)" -eq 5
-    child="${work}/child"
-    make_root "${child}"
-    SECONDS=0
-    check "a run whose version command leaves a child exits 0" test "$(collect "${child}" \
-        ATR_WEB_ADMIN="${work}/bin/admin" STUB_VERSION_CHILD=1 ATR_WEB_TIMEOUT_VERSION=5 ATR_WEB_TIMEOUT_KILL_AFTER=1)" -eq 0
-    check "the child is ended with its group, and not waited for" test "${SECONDS}" -lt 10
-    check "the version line it printed is kept" grep -qx 'AI_TOOLS_VERSION=admin 1' "${child}/reports/layout/${NEW}/meta"
-else
-    printf 'skip  a version command that hangs, and one that leaves a child (a stub in %s does not execute)\n' "${work}"
-fi
+# version_run <root> [VAR=value...]: collect, with the stub as both ATR commands, run through bash.
+version_run() {
+    (
+        # The collector calls it, through export -f, which ShellCheck does not see. exec runs the program setsid, not
+        # this function.
+        # shellcheck disable=SC2317
+        setsid() {
+            [[ "$1" != -- ]] || shift
+            exec setsid -- "${BASH}" "$@"
+        }
+        export -f setsid
+        collect "$@" ATR_WEB_ADMIN="${work}/admin" ATR_WEB_CLI="${work}/admin"
+    )
+}
+hang="${work}/hang"
+make_root "${hang}"
+SECONDS=0
+check "a run whose version command hangs exits 0" \
+    test "$(version_run "${hang}" ATR_WEB_TIMEOUT_VERSION=1 ATR_WEB_TIMEOUT_KILL_AFTER=1)" -eq 0
+check "the version command is ended at its timeout" test "${SECONDS}" -lt 10
+check "meta then has an empty version" grep -qx 'AI_TOOLS_VERSION=' "${hang}/reports/layout/${NEW}/meta"
+check "and every report is published" test "$(find "${hang}/reports" -name current | wc -l)" -eq 5
+check "the reports ran through the stub" grep -qx "${work}/admin system layout --check --all --format tsv" \
+    "${hang}/reports/layout/${NEW}/layout.cmd"
+child="${work}/child"
+make_root "${child}"
+SECONDS=0
+check "a run whose version command leaves a child exits 0" test "$(version_run "${child}" STUB_VERSION_CHILD=1 \
+    ATR_WEB_TIMEOUT_VERSION=5 ATR_WEB_TIMEOUT_KILL_AFTER=1)" -eq 0
+check "the child is ended with its group, and not waited for" test "${SECONDS}" -lt 10
+check "the version line it printed is kept" grep -qx 'AI_TOOLS_VERSION=admin 1' "${child}/reports/layout/${NEW}/meta"
+detached="${work}/detached-version"
+make_root "${detached}"
+SECONDS=0
+check "a run whose version command leaves a child outside its session exits 0" \
+    test "$(version_run "${detached}" STUB_VERSION_DETACHED=1 ATR_WEB_TIMEOUT_KILL_AFTER=1)" -eq 0
+check "the child is not waited for" test "${SECONDS}" -lt 6
+check "the line is not taken from output still held open" \
+    grep -qx 'AI_TOOLS_VERSION=' "${detached}/reports/layout/${NEW}/meta"
+check "and the journal says why" grep -q 'holds its output open' "${work}/stderr"
 
 # --- The unit's RestrictSUIDSGID=yes refuses a chmod whose mode carries the set-group-ID bit, also one that only keeps
 # the bit a directory has. A chmod function, which the collector inherits, stands in for that filter. On a snapshot
