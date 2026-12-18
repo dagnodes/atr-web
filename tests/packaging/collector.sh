@@ -30,6 +30,8 @@ readonly COLLECTOR="${here}/../../packaging/atr-web-collector.sh"
 readonly UNIT="${here}/../../packaging/atr-web-collector.service"
 readonly TIMER="${here}/../../packaging/atr-web-collector.timer"
 readonly REPORTS=(layout post-upgrade assets status audit)
+# The bound on each stream the collector saves, from the script.
+eval "$(grep -E '^readonly MAX_STREAM_BYTES=' "${COLLECTOR}")"
 work="$(mktemp -d)"
 readonly work
 trap 'rm -rf -- "${work}"' EXIT
@@ -92,7 +94,7 @@ EOF
 cat > "${stubs}/audit" <<'EOF'
 [[ $# -eq 0 ]] || { printf 'stub audit: unexpected arguments: %s\n' "$*" >&2; exit 64; }
 if [[ -p /dev/stdout ]]; then stdout_kind=fifo; else stdout_kind=other; fi
-root_descriptors="$(find "/proc/$$/fd" -mindepth 1 -lname "${ATR_WEB_ROOT}" | wc -l)"
+lock_descriptors="$(find "/proc/$$/fd" -mindepth 1 -lname "${ATR_WEB_LOCK}" | wc -l)"
 resolves() {
     local capture
     for capture in "$1"/[0-9]*; do
@@ -100,7 +102,7 @@ resolves() {
     done
 }
 {
-    printf 'stdout=%s\nroot-descriptors=%s\n' "${stdout_kind}" "${root_descriptors}"
+    printf 'stdout=%s\nlock-descriptors=%s\n' "${stdout_kind}" "${lock_descriptors}"
     printf 'layout-current=%s\n' "$(resolves "${ATR_WEB_ROOT}/reports/layout")"
     printf 'audit-current=%s\n' "$(resolves "${ATR_WEB_ROOT}/reports/audit")"
     for partial in "${ATR_WEB_ROOT}"/reports/audit/.partial-*; do
@@ -111,13 +113,13 @@ printf 'ai-tools audit: the audit trail could not be read\n' >&2
 exit 1
 EOF
 
-# collect <root> [VAR=value...]: one run in the stub directory, with the given environment; prints the exit status and
-# keeps standard error in ${work}/stderr.
+# collect <root> [VAR=value...]: one run in the stub directory, with the given environment and <root>.lock for its
+# lock; prints the exit status and keeps standard error in ${work}/stderr.
 collect() {
     local root="$1" status=0
     shift
-    (cd "${stubs}" && env ATR_WEB_ROOT="${root}" ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" ATR_WEB_NOW="${NOW}" \
-        "$@" bash "${COLLECTOR}") 2> "${work}/stderr" || status=$?
+    (cd "${stubs}" && env ATR_WEB_ROOT="${root}" ATR_WEB_LOCK="${root}.lock" ATR_WEB_ADMIN="${BASH}" \
+        ATR_WEB_CLI="${BASH}" ATR_WEB_NOW="${NOW}" "$@" bash "${COLLECTOR}") 2> "${work}/stderr" || status=$?
     printf '%s\n' "${status}"
 }
 
@@ -198,7 +200,7 @@ check "audit's current named its previous capture while audit ran" \
     grep -qx "audit-current=$(id_ago 600)" "${work}/observed"
 check "audit ran into .partial-<id>, without meta" grep -qx "partial=.partial-${NEW}" "${work}/observed"
 check "the command wrote into a FIFO, not the capture's file" grep -qx stdout=fifo "${work}/observed"
-check "and did not hold the descriptor of the lock on the snapshot root" grep -qx root-descriptors=0 "${work}/observed"
+check "and did not hold the descriptor of the lock" grep -qx lock-descriptors=0 "${work}/observed"
 
 capture="${root}/reports/layout/${NEW}"
 for report in layout post-upgrade assets status; do
@@ -289,7 +291,7 @@ printf 'early\n'
 sleep 30
 EOF
 status=0
-(cd "${work}/slow-stubs" && ATR_WEB_ROOT="${slow}" ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" ATR_WEB_NOW="${NOW}" \
+(cd "${work}/slow-stubs" && ATR_WEB_ROOT="${slow}" ATR_WEB_LOCK="${slow}.lock" ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" ATR_WEB_NOW="${NOW}" \
     ATR_WEB_TIMEOUT_LAYOUT=1 ATR_WEB_TIMEOUT_POST_UPGRADE=1 ATR_WEB_TIMEOUT_STATUS=1 ATR_WEB_TIMEOUT_KILL_AFTER=1 \
     bash "${COLLECTOR}") 2> /dev/null || status=$?
 check "a run whose reports time out exits 0" test "${status}" -eq 0
@@ -333,7 +335,7 @@ cat > "${work}/native-stubs/assets" <<'EOF'
 printf 'done\n'
 EOF
 status=0
-(cd "${work}/native-stubs" && ATR_WEB_ROOT="${native}" ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" \
+(cd "${work}/native-stubs" && ATR_WEB_ROOT="${native}" ATR_WEB_LOCK="${native}.lock" ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" \
     ATR_WEB_NOW="${NOW}" ATR_WEB_TIMEOUT_LAYOUT=1 ATR_WEB_TIMEOUT_POST_UPGRADE=2 ATR_WEB_TIMEOUT_ASSETS=2 \
     ATR_WEB_TIMEOUT_KILL_AFTER=1 bash "${COLLECTOR}") 2> /dev/null || status=$?
 check "a run whose commands exit 124 and 137 by themselves exits 0" test "${status}" -eq 0
@@ -347,11 +349,13 @@ check "a child left in the group after an exit is ended before it writes" \
 check "and that exit is not a timeout" lacks TIMED_OUT_AFTER "${native}/reports/assets/${NEW}/meta"
 
 # --- Deadlines against the moments around them, each delay a function the collector inherits. layout exits 0 after
-# 0.65 seconds of a one-second limit while the collector, just past a check that found it running, is held for 1.2
-# seconds (a kill function that sleeps once after such a check): it is past its deadline by then, and gets no SIGTERM
-# and no mark. post-upgrade exits 0 at its SIGTERM: the mark is the SIGTERM's, whatever the status. assets' launch
-# is held 1.5 seconds before setsid makes its group (a setsid function that sleeps first): at the deadline it is
-# ended as the process it is, and the collector neither waits for it nor runs it.
+# 0.65 seconds of a one-second limit while the collector, just past a check that found its job running, is held for
+# 1.2 seconds (a jobs function that sleeps once after such a check): it is past its deadline by then, and gets no
+# SIGTERM and no mark. post-upgrade exits 0 at its SIGTERM: the mark is the SIGTERM's, whatever the status. assets'
+# launch is held 1.5 seconds before setsid makes its group (a setsid function that sleeps first): at the deadline it is
+# ended as the process it is, and the collector neither waits for it nor runs it. status still runs at its deadline,
+# with a child in its group, and its SIGTERM is held 0.6 seconds (a kill function), in which status exits 0: the
+# SIGTERM reaches no command, so there is no mark, and the child gets the group's SIGTERM after.
 races="${work}/races"
 make_root "${races}"
 cp -r "${stubs}" "${work}/races-stubs"
@@ -361,17 +365,33 @@ case "$1" in
     post-upgrade) trap 'exit 0' TERM; printf 'started\n'; sleep 30 & wait ;;
 esac
 EOF
+cat > "${work}/races-stubs/status" <<'EOF'
+sleep 30 &
+sleep 0.85
+: > "${STUB_LATE}"
+sleep 0.45
+printf 'complete\n'
+exit 0
+EOF
 status=0
 SECONDS=0
 (
     # The collector calls them, through export -f, which ShellCheck does not see.
     # shellcheck disable=SC2317
-    kill() {
-        builtin kill "$@" || return
-        if [[ "$1" == -0 && "${3-}" != -* && -e "${STUB_STARTED}" && ! -e "${STUB_HELD}" ]]; then
+    jobs() {
+        builtin jobs "$@"
+        if [[ -e "${STUB_STARTED}" && ! -e "${STUB_HELD}" ]]; then
             : > "${STUB_HELD}"
             command sleep 1.2
         fi
+    }
+    # shellcheck disable=SC2317
+    kill() {
+        if [[ "$1" == -s && "$2" == TERM && -e "${STUB_LATE}" && ! -e "${STUB_TERM_HELD}" ]]; then
+            : > "${STUB_TERM_HELD}"
+            command sleep 0.6
+        fi
+        builtin kill "$@"
     }
     # exec runs the program setsid, not this function, in the process the collector started: `exec command setsid`
     # would run /usr/bin/command, which starts setsid as a child of its own.
@@ -380,11 +400,12 @@ SECONDS=0
         if [[ " $* " == *' assets list '* ]]; then command sleep 1.5 > /dev/null 2>&1; fi
         exec setsid "$@"
     }
-    export -f kill setsid
-    export STUB_STARTED="${work}/races-started" STUB_HELD="${work}/races-held"
-    cd "${work}/races-stubs" && ATR_WEB_ROOT="${races}" ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" \
-        ATR_WEB_NOW="${NOW}" ATR_WEB_TIMEOUT_LAYOUT=1 ATR_WEB_TIMEOUT_POST_UPGRADE=1 ATR_WEB_TIMEOUT_ASSETS=1 \
-        ATR_WEB_TIMEOUT_KILL_AFTER=1 bash "${COLLECTOR}"
+    export -f jobs kill setsid
+    export STUB_STARTED="${work}/races-started" STUB_HELD="${work}/races-held" STUB_LATE="${work}/races-late" \
+        STUB_TERM_HELD="${work}/races-term-held"
+    cd "${work}/races-stubs" && ATR_WEB_ROOT="${races}" ATR_WEB_LOCK="${races}.lock" ATR_WEB_ADMIN="${BASH}" \
+        ATR_WEB_CLI="${BASH}" ATR_WEB_NOW="${NOW}" ATR_WEB_TIMEOUT_LAYOUT=1 ATR_WEB_TIMEOUT_POST_UPGRADE=1 \
+        ATR_WEB_TIMEOUT_ASSETS=1 ATR_WEB_TIMEOUT_STATUS=1 ATR_WEB_TIMEOUT_KILL_AFTER=1 bash "${COLLECTOR}"
 ) 2> "${work}/stderr" || status=$?
 check "a run around its deadlines exits 0" test "${status}" -eq 0
 check "the collector was held past layout's deadline" test -e "${work}/races-held"
@@ -398,8 +419,61 @@ check "and the status it exited with" grep -qx 0 "${races}/reports/post-upgrade/
 check "a launch held past its deadline is ended there, with the mark" test "$(cat \
     "${races}/reports/assets/${NEW}/assets.exit")" = 143 -a "$(grep -c TIMED_OUT_AFTER=1 "${races}/reports/assets/${NEW}/meta")" = 1
 check "and its command did not run" test ! -s "${races}/reports/assets/${NEW}/assets.stdout"
-check "the reports after it publish" resolves_to "${races}" audit "${NEW}"
-check "and the run is not held by the launch" test "${SECONDS}" -lt 8
+check "status's SIGTERM was held past its exit" test -e "${work}/races-term-held"
+check "a command that exited before its SIGTERM was sent has no mark, though its child was signalled" \
+    lacks TIMED_OUT_AFTER "${races}/reports/status/${NEW}/meta"
+check "and its status and output" test "$(cat "${races}/reports/status/${NEW}/status.exit")" = 0 \
+    -a "$(cat "${races}/reports/status/${NEW}/status.stdout")" = complete
+check "the reports after them publish" resolves_to "${races}" audit "${NEW}"
+check "and the run is not held by the launch" test "${SECONDS}" -lt 10
+
+# --- A clock that cannot be read while a report runs (a read function the collector inherits, failing the read of
+# /proc/uptime once after a stub asks for it): while layout's command runs, while post-upgrade's is ended (its TERM
+# handler asks), and while assets' output is saved (its child, outside the group, asks). Each command is ended with
+# SIGKILL, each report keeps its previous capture or has none, and status and audit after them publish.
+clock="${work}/clock"
+make_root "${clock}"
+make_capture "${clock}" layout 600
+point "${clock}" layout 600
+cp -r "${stubs}" "${work}/clock-stubs"
+cat > "${work}/clock-stubs/system" <<'EOF'
+case "$1" in
+    layout) : > "${STUB_CLOCK}"; sleep 5 ;;
+    post-upgrade) trap ': > "${STUB_CLOCK}"' TERM; while :; do sleep 0.1; done ;;
+esac
+EOF
+cat > "${work}/clock-stubs/assets" <<'EOF'
+command setsid bash -c 'sleep 0.3; : > "${STUB_CLOCK}"; sleep 1.5' 2> /dev/null &
+printf 'done\n'
+EOF
+SECONDS=0
+status="$(
+    # The collector calls it, through export -f, which ShellCheck does not see.
+    # shellcheck disable=SC2317
+    read() {
+        if [[ "$*" == '-r uptime _' && -e "${STUB_CLOCK}" ]]; then
+            rm -f -- "${STUB_CLOCK}"
+            return 1
+        fi
+        # The caller's arguments, -r among them.
+        # shellcheck disable=SC2162
+        builtin read "$@"
+    }
+    export -f read
+    export STUB_CLOCK="${work}/clock-fails"
+    stubs="${work}/clock-stubs" collect "${clock}" ATR_WEB_TIMEOUT_POST_UPGRADE=1 ATR_WEB_TIMEOUT_KILL_AFTER=2
+)"
+check "a clock that fails while reports run exits 1" test "${status}" -eq 1
+check "the reports it failed are named" \
+    grep -q 'not published, each keeps its previous capture: layout post-upgrade assets$' "${work}/stderr"
+check "while a command ran" \
+    test "$(grep -c '/proc/uptime could not be read while .* ran; it was ended' "${work}/stderr")" -eq 2
+check "while its output was saved" grep -q '/proc/uptime could not be read while the output of .* assets list' \
+    "${work}/stderr"
+check "the report keeps its capture" resolves_to "${clock}" layout "$(id_ago 600)"
+check "no capture has a mark it did not earn" test -z "$(grep -rl TIMED_OUT_AFTER "${clock}/reports" || true)"
+check "the reports after them publish" resolves_to "${clock}" audit "${NEW}"
+check "and the run is not held" test "${SECONDS}" -lt 10
 
 # --- A group the collector cannot probe is not taken for gone: kill(2) refusing the probe (EPERM, a kill function
 # here) fails status, whose command exited, once the SIGKILL's wait is over, and audit after it publishes.
@@ -433,10 +507,12 @@ check "the report keeps its capture" resolves_to "${unprobed}" status "$(id_ago 
 check "the error says the group is not gone" grep -q 'is not gone after its SIGKILL' "${work}/stderr"
 check "the report after it publishes" resolves_to "${unprobed}" audit "${NEW}"
 
-# --- Output a process outside the group holds open: layout prints `start` and leaves a child in a session of its own
-# that holds its stdout and would print `startlate` while later reports run. layout is not published and keeps its
-# capture, unchanged then and after the child's time. post-upgrade's child leaves the session without its streams,
-# which holds nothing back.
+# --- A stream a process outside the group holds open: layout prints `start` and leaves a child in a session of its own
+# that holds its stdout alone and would print `startlate` while later reports run; post-upgrade's child holds its
+# stderr alone. Neither is published, layout keeps its capture, unchanged then and after the children's time, and the
+# error names the stream. assets' child leaves the session without its streams, which holds nothing back. The readers
+# that wait for those streams are left to end with them: no process is signalled by its number in the run (a kill
+# function that logs each signal).
 held="${work}/held"
 make_root "${held}"
 make_capture "${held}" layout 600
@@ -444,9 +520,13 @@ point "${held}" layout 600
 cp -r "${stubs}" "${work}/held-stubs"
 cat > "${work}/held-stubs/system" <<'EOF'
 case "$1" in
-    layout) printf 'start\n'; command setsid bash -c 'sleep 1.5; printf "startlate\n"' & exit 0 ;;
-    post-upgrade) command setsid sleep 2 < /dev/null > /dev/null 2>&1 & printf 'done\n'; exit 0 ;;
+    layout) printf 'start\n'; command setsid bash -c 'sleep 1.5; printf "startlate\n"' 2> /dev/null & exit 0 ;;
+    post-upgrade) command setsid bash -c 'sleep 1.5; printf "startlate\n" >&2' > /dev/null & exit 0 ;;
 esac
+EOF
+cat > "${work}/held-stubs/assets" <<'EOF'
+command setsid sleep 2 < /dev/null > /dev/null 2>&1 &
+printf 'done\n'
 EOF
 # The report's link and the capture it names, each entry by path, type, link text and size: not the report's
 # directory, whose size on tmpfs counts the directory the refused run left, which the next run removes.
@@ -455,56 +535,99 @@ tree_of_layout() {
 }
 layout_before="$(tree_of_layout)"
 SECONDS=0
-status="$(stubs="${work}/held-stubs" collect "${held}")"
-check "output held open from outside the group fails its report" test "${status}" -eq 1
-check "the run does not wait for the child that holds it" test "${SECONDS}" -lt 6
-check "the error says so" grep -q 'a process outside the group of .* system layout .* holds its output open' \
-    "${work}/stderr"
+status="$(
+    # The collector calls it, through export -f, which ShellCheck does not see.
+    # shellcheck disable=SC2317
+    kill() {
+        if [[ "$1" == -s ]]; then printf '%s\n' "$*" >> "${STUB_SIGNALS}"; fi
+        builtin kill "$@"
+    }
+    export -f kill
+    export STUB_SIGNALS="${work}/held-signals"
+    stubs="${work}/held-stubs" collect "${held}"
+)"
+check "a stream held open from outside the group fails its report" test "${status}" -eq 1
+check "the run does not wait for the children that hold them" test "${SECONDS}" -lt 6
+check "the error names stdout" \
+    grep -q 'the stdout of .* system layout .* did not end within 1 s of its process group' "${work}/stderr"
+check "and stderr" \
+    grep -q 'the stderr of .* system post-upgrade .* did not end within 1 s of its process group' "${work}/stderr"
+check "and not the stream that ended" lacks 'the stderr of .* system layout' "${work}/stderr"
+check "the reports refused are the two" \
+    grep -q 'not published, each keeps its previous capture: layout post-upgrade$' "${work}/stderr"
 check "the report keeps its capture" resolves_to "${held}" layout "$(id_ago 600)"
 check "and its tree is as it was" test "$(tree_of_layout)" = "${layout_before}"
-check "a child that left the session without the streams holds nothing back" resolves_to "${held}" post-upgrade "${NEW}"
+check "a child that left the session without the streams holds nothing back" resolves_to "${held}" assets "${NEW}"
+check "the groups were signalled" grep -q '^-s TERM -- -[0-9]' "${work}/held-signals"
+check "and no process by its number" test -z "$(grep -E '^-s [A-Z]+ -- [0-9]' "${work}/held-signals" || true)"
 sleep 1.6
-check "the child's late output reaches no capture" test "$(tree_of_layout)" = "${layout_before}" \
-    -a -z "$(grep -rl startlate "${held}/reports")"
+check "the children's late output reaches no published capture" test "$(tree_of_layout)" = "${layout_before}" \
+    -a -z "$(grep -rl --exclude-dir='.partial-*' startlate "${held}/reports" || true)"
 
-# --- The bound on a stream: 64 MiB of stdout is a capture, 64 MiB and a byte of stderr fails the report.
+# --- The bound on a stream, 4 MiB: the bound is a capture and a byte more fails the report, on stdout (layout, assets)
+# and on stderr (status, post-upgrade).
+check "a stream is bounded at 4 MiB" test "${MAX_STREAM_BYTES}" -eq $((4 * 1024 * 1024))
 bounded="${work}/bounded"
 make_root "${bounded}"
 cp -r "${stubs}" "${work}/bounded-stubs"
-cat > "${work}/bounded-stubs/system" <<'EOF'
-case "$1" in
-    layout) head -c $((64 * 1024 * 1024)) /dev/zero; exit 0 ;;
-    post-upgrade) head -c $((64 * 1024 * 1024 + 1)) /dev/zero >&2; exit 0 ;;
+cat > "${work}/bounded-stubs/system" <<EOF
+case "\$1" in
+    layout) head -c ${MAX_STREAM_BYTES} /dev/zero; exit 0 ;;
+    post-upgrade) head -c $((MAX_STREAM_BYTES + 1)) /dev/zero >&2; exit 0 ;;
 esac
 EOF
+printf 'head -c %s /dev/zero\n' $((MAX_STREAM_BYTES + 1)) > "${work}/bounded-stubs/assets"
+printf 'head -c %s /dev/zero >&2\n' "${MAX_STREAM_BYTES}" > "${work}/bounded-stubs/status"
 status="$(stubs="${work}/bounded-stubs" collect "${bounded}")"
 check "a stream past the bound fails its report" test "${status}" -eq 1
-check "a stream at the bound is a capture" \
-    test "$(stat -c '%s' "${bounded}/reports/layout/${NEW}/layout.stdout")" -eq $((64 * 1024 * 1024))
-check "the error names the report and the stream" \
-    grep -q 'system post-upgrade .* wrote more than 67108864 bytes into .*/post-upgrade.stderr$' "${work}/stderr"
-check "the report past the bound is not published" test ! -e "${bounded}/reports/post-upgrade/current"
-check "the reports after it publish" resolves_to "${bounded}" audit "${NEW}"
+check "the bound's bytes of stdout are a capture" \
+    test "$(stat -c '%s' "${bounded}/reports/layout/${NEW}/layout.stdout")" -eq "${MAX_STREAM_BYTES}"
+check "and of stderr" \
+    test "$(stat -c '%s' "${bounded}/reports/status/${NEW}/status.stderr")" -eq "${MAX_STREAM_BYTES}"
+check "a byte more of stderr is named, with its report" grep -q \
+    "system post-upgrade .* wrote more than ${MAX_STREAM_BYTES} bytes into .*/post-upgrade.stderr\$" "${work}/stderr"
+check "and of stdout" \
+    grep -q "assets list wrote more than ${MAX_STREAM_BYTES} bytes into .*/assets.stdout\$" "${work}/stderr"
+check "the reports past the bound are not published" \
+    grep -q 'not published, each keeps its previous capture: post-upgrade assets$' "${work}/stderr"
+check "the report after them publishes" resolves_to "${bounded}" audit "${NEW}"
 rm -rf -- "${bounded}"
 
-# --- One writer: a run while another holds the lock on the snapshot root writes nothing.
+# --- One writer: a run while another holds the lock file writes nothing; a shared lock on the snapshot root, which
+# a unit that reads the snapshots can take, holds nothing back; the lock file is the run's owner's alone; and a lock
+# flock cannot take for another reason is named apart (a flock function).
 locked="${work}/locked"
 make_root "${locked}"
-exec {held_lock}< "${locked}"
+exec {held_lock}>> "${locked}.lock"
 flock -n "${held_lock}"
-check "a run while another holds the snapshot root exits 1" test "$(collect "${locked}")" -eq 1
-check "it says so" grep -qx "atr-web-collector: another collector holds ${locked}; this run writes nothing" \
+check "a run while another holds the lock exits 1" test "$(collect "${locked}")" -eq 1
+check "it says so" grep -qx "atr-web-collector: another collector holds ${locked}.lock; this run writes nothing" \
     "${work}/stderr"
 check "and writes nothing" test ! -e "${locked}/reports"
-exec {held_lock}<&-
-check "once the lock is let go, a run publishes" test "$(collect "${locked}")" -eq 0
+exec {held_lock}>&-
+exec {reader_lock}< "${locked}"
+flock -s -n "${reader_lock}"
+check "a shared lock on the snapshot root does not stop a run" test "$(collect "${locked}")" -eq 0
+exec {reader_lock}<&-
+check "the lock file is 0600" test "$(stat -c '%a' "${locked}.lock")" = 600
+status="$(
+    # The collector calls it, through export -f, which ShellCheck does not see.
+    # shellcheck disable=SC2317
+    flock() { return 74; }
+    export -f flock
+    collect "${locked}" ATR_WEB_NOW=$((NOW + 1))
+)"
+check "a lock flock cannot take for another reason exits 1" test "${status}" -eq 1
+check "naming flock's exit" \
+    grep -qx "atr-web-collector: flock could not take ${locked}.lock (exit 74); this run writes nothing" "${work}/stderr"
 
 # --- A host without setsid stops the run before anything is written: its 127 would pass for each report's command.
 unlaunched="${work}/unlaunched"
 make_root "${unlaunched}"
 status=0
-(cd "${stubs}" && env PATH=/nonexistent ATR_WEB_ROOT="${unlaunched}" ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" \
-    ATR_WEB_NOW="${NOW}" "${BASH}" "${COLLECTOR}") 2> "${work}/stderr" || status=$?
+(cd "${stubs}" && env PATH=/nonexistent ATR_WEB_ROOT="${unlaunched}" ATR_WEB_LOCK="${unlaunched}.lock" \
+    ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" ATR_WEB_NOW="${NOW}" "${BASH}" "${COLLECTOR}") \
+    2> "${work}/stderr" || status=$?
 check "a host without setsid stops the run with exit 2" test "${status}" -eq 2
 check "naming it, before anything is written" \
     test "$(cat "${work}/stderr")" = 'atr-web-collector: setsid is not found' -a ! -e "${unlaunched}/reports"
@@ -523,7 +646,7 @@ case "$1" in
 esac
 EOF
 status=0
-(cd "${work}/failing-stubs" && ATR_WEB_ROOT="${failing}" ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" \
+(cd "${work}/failing-stubs" && ATR_WEB_ROOT="${failing}" ATR_WEB_LOCK="${failing}.lock" ATR_WEB_ADMIN="${BASH}" ATR_WEB_CLI="${BASH}" \
     ATR_WEB_NOW="${NOW}" bash "${COLLECTOR}") 2> "${work}/stderr" || status=$?
 check "the collector exits 1 when a capture cannot be written" test "${status}" -eq 1
 check "the report keeps its previous capture" resolves_to "${failing}" layout "$(id_ago 600)"
@@ -737,7 +860,8 @@ check "TimeoutStartSec is shorter than the timer's interval" \
 
 # --- A version command that hangs is ended at its timeout, and every report still publishes; one that exits and leaves
 # a child in its group is not waited for past the end of its group, and its line is kept; one whose child leaves the
-# session holding its output gives no line, and the reports publish. ATR_WEB_ADMIN and ATR_WEB_CLI name a stub script,
+# session holding its output gives no line, and the reports publish; one that writes past the bound on stderr gives no
+# line either. ATR_WEB_ADMIN and ATR_WEB_CLI name a stub script,
 # and a setsid function the collector inherits runs it through bash: for the collector's `setsid -- <command>` it
 # execs `setsid -- bash <command>`, in the process the collector supervises.
 cat > "${work}/admin" <<EOF
@@ -746,6 +870,11 @@ case "\$1" in
         if [[ -n "\${STUB_VERSION_CHILD:-}" ]]; then
             ( trap '' TERM; sleep 30 ) &
             printf 'admin 1\n'
+            exit 0
+        fi
+        if [[ -n "\${STUB_VERSION_STDERR:-}" ]]; then
+            head -c $((MAX_STREAM_BYTES + 1)) /dev/zero >&2
+            printf 'OVER\n'
             exit 0
         fi
         if [[ -n "\${STUB_VERSION_DETACHED:-}" ]]; then
@@ -797,7 +926,14 @@ check "a run whose version command leaves a child outside its session exits 0" \
 check "the child is not waited for" test "${SECONDS}" -lt 6
 check "the line is not taken from output still held open" \
     grep -qx 'AI_TOOLS_VERSION=' "${detached}/reports/layout/${NEW}/meta"
-check "and the journal says why" grep -q 'holds its output open' "${work}/stderr"
+check "and the journal says why" grep -q 'the stdout of .*admin --version did not end' "${work}/stderr"
+loud="${work}/loud-version"
+make_root "${loud}"
+check "a run whose version command writes past the bound on stderr exits 0" \
+    test "$(version_run "${loud}" STUB_VERSION_STDERR=1)" -eq 0
+check "the line it printed is not taken" grep -qx 'AI_TOOLS_VERSION=' "${loud}/reports/layout/${NEW}/meta"
+check "and the journal names the stream" grep -q "admin --version wrote more than ${MAX_STREAM_BYTES} bytes into .*/version.stderr\$" \
+    "${work}/stderr"
 
 # --- The unit's RestrictSUIDSGID=yes refuses a chmod whose mode carries the set-group-ID bit, also one that only keeps
 # the bit a directory has. A chmod function, which the collector inherits, stands in for that filter. On a snapshot

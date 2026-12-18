@@ -162,9 +162,9 @@ done
 check "no unit sets PrivateUsers=identity" \
     test -z "$(for unit in "${UNITS[@]}"; do settings "${PACKAGING}/${unit}"; done | grep -i '^PrivateUsers=identity' || true)"
 
-check "tmpfiles.d gives both directories to root and ${SNAPSHOT_GROUP}" test "$(settings \
-    "${PACKAGING}/tmpfiles.d/atr-web.conf" | tr -s ' ' | tr '\n' ';')" = \
-    "d /var/lib/atr-web 0750 root ${SNAPSHOT_GROUP} -;d /var/lib/atr-web/snapshots 2750 root ${SNAPSHOT_GROUP} -;"
+check "tmpfiles.d gives both directories to root and ${SNAPSHOT_GROUP}, and the lock's directory to root alone" \
+    test "$(settings "${PACKAGING}/tmpfiles.d/atr-web.conf" | tr -s ' ' | tr '\n' ';')" = \
+    "d /var/lib/atr-web 0750 root ${SNAPSHOT_GROUP} -;d /var/lib/atr-web/snapshots 2750 root ${SNAPSHOT_GROUP} -;d /run/atr-web 0700 root root -;"
 readonly TMPFILES="${root}/etc/tmpfiles.d/atr-web.conf"
 if ((EUID == 0)); then
     cp "${PACKAGING}/tmpfiles.d/atr-web.conf" "${TMPFILES}"
@@ -175,6 +175,7 @@ if ((EUID == 0)); then
         test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-web")" = "750 0:990"
     check "/var/lib/atr-web/snapshots is 2750 root:${SNAPSHOT_GROUP}" \
         test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-web/snapshots")" = "2750 0:990"
+    check "/run/atr-web is 0700 root:root" test "$(stat -c '%a %u:%g' "${root}/run/atr-web")" = "700 0:0"
 else
     # Only root can give a directory to root:atr-web-snapshots. Without it the copy's owner and group become "-", the
     # invoking user's, and the modes are checked alone.
@@ -182,6 +183,7 @@ else
     systemd-tmpfiles --root="${root}" --create "${TMPFILES}"
     check "/var/lib/atr-web is 0750" test "$(stat -c '%a' "${root}/var/lib/atr-web")" = "750"
     check "/var/lib/atr-web/snapshots is 2750" test "$(stat -c '%a' "${root}/var/lib/atr-web/snapshots")" = "2750"
+    check "/run/atr-web is 0700" test "$(stat -c '%a' "${root}/run/atr-web")" = "700"
     printf 'skip  owner check (root:atr-web-snapshots) of the scratch directories: expected without root; sudo ./verify.sh packaging runs it\n'
 fi
 

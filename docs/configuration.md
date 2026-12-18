@@ -29,14 +29,15 @@ No proxy stands in front of the service, so it reads no forwarding header, and
 ## The collector's timeouts
 
 `atr-web-collector.service` runs the reports one at a time, each in a process group of its own and under a timeout
-of its own. A report still running at its timeout is ended, with SIGTERM and then SIGKILL to its process group, and
-is published as `failed` with the error code `timed-out`; the next report runs. What a command leaves running in its
-group when it exits is ended the same way. The command writes into pipes that the collector reads into the capture,
-and a capture is published only once the command's group is gone and both of its streams have ended, so no process
-writes to a published capture, whatever its group or session. A report keeps its previous capture where a process
-outside the group still holds one of its streams a second after the group is gone, or where a stream passes 64 MiB,
-and the journal says which. The deadlines are measured on the time since boot, which a change of the wall clock does
-not move.
+of its own. A report still running at its timeout is ended: its command gets SIGTERM, what the command leaves in its
+process group gets SIGTERM once the command is gone, and what is left of the group the kill-after time later gets
+SIGKILL. It is published as `failed` with the error code `timed-out`, and the next report runs. What a command
+leaves running in its group when it exits by itself is ended the same way. The command writes into pipes that the
+collector reads into the capture, and a capture is published only once the command's group is gone and both of its
+streams have ended, so no process writes to a published capture, whatever its group or session. A report keeps its
+previous capture where one of its streams has not ended a second after the group is gone (a process outside the
+group that holds it is one cause), where a stream passes 4 MiB, or where the time since boot cannot be read, and the
+journal says which. The deadlines are measured on that time, which a change of the wall clock does not move.
 
 A drop-in of the unit sets a timeout as an `Environment=` line, in whole seconds from 1 to 99999. A value outside
 that form stops the run before its first report, and the journal names the variable.
@@ -79,5 +80,6 @@ what it left. A run ended between the two renames that publish a report's first 
 a `current`, which the next run refuses; [A report the collector refuses](install.md#a-report-the-collector-refuses)
 has the move that clears it.
 
-One collection writes at a time: the collector holds a lock on `/var/lib/atr-web/snapshots` while it runs, and
-a second one started outside the unit stops without writing.
+One collection writes at a time: the collector holds `/run/atr-web/collector.lock`, in a directory of root's alone
+outside the snapshot tree, while it runs, and a second one started outside the unit stops without writing. A unit
+that reads the snapshots cannot open the file, so it cannot hold a collection back.
