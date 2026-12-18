@@ -15,12 +15,12 @@ internal sealed partial class TemporaryRoot : IDisposable
 
     public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "atr-web-" + Guid.NewGuid());
 
-    public string ReportDirectory(string report) => System.IO.Path.Combine(Path, "reports", report);
+    public string GetReportDirectoryPath(string report) => System.IO.Path.Combine(Path, "reports", report);
 
-    public string Capture(string report, string id) => System.IO.Path.Combine(ReportDirectory(report), id);
+    public string GetCapturePath(string report, string id) => System.IO.Path.Combine(GetReportDirectoryPath(report), id);
 
     /// <summary>The id of the capture the fixture publishes for the report.</summary>
-    public static string FixtureId(string fixture, string report) =>
+    public static string GetFixtureSnapshotId(string fixture, string report) =>
         new FileInfo(System.IO.Path.Combine(RepositoryPaths.Fixture(fixture), "reports", report, "current")).LinkTarget
         ?? throw new InvalidOperationException(fixture + " publishes no capture of " + report);
 
@@ -28,8 +28,8 @@ internal sealed partial class TemporaryRoot : IDisposable
     /// dated by that id, and does not publish it.</summary>
     public void CopyCapture(string fixture, string report, string id)
     {
-        var source = System.IO.Path.Combine(RepositoryPaths.Fixture(fixture), "reports", report, FixtureId(fixture, report));
-        var target = Directory.CreateDirectory(Capture(report, id)).FullName;
+        var source = System.IO.Path.Combine(RepositoryPaths.Fixture(fixture), "reports", report, GetFixtureSnapshotId(fixture, report));
+        var target = Directory.CreateDirectory(GetCapturePath(report, id)).FullName;
         foreach (var file in Directory.GetFiles(source))
         {
             File.Copy(file, System.IO.Path.Combine(target, System.IO.Path.GetFileName(file)));
@@ -57,7 +57,7 @@ internal sealed partial class TemporaryRoot : IDisposable
         {
             if (File.Exists(System.IO.Path.Combine(RepositoryPaths.Fixture(fixture), "reports", report, "current")))
             {
-                var id = FixtureId(fixture, report);
+                var id = GetFixtureSnapshotId(fixture, report);
                 CopyCapture(fixture, report, id);
                 Publish(report, id);
             }
@@ -68,10 +68,10 @@ internal sealed partial class TemporaryRoot : IDisposable
     /// it, so a reader finds the earlier link or the new one.</summary>
     public void Publish(string report, string id)
     {
-        var temporary = System.IO.Path.Combine(ReportDirectory(report), ".current.tmp");
+        var temporary = System.IO.Path.Combine(GetReportDirectoryPath(report), ".current.tmp");
         File.Delete(temporary);
         File.CreateSymbolicLink(temporary, id);
-        if (Rename(temporary, System.IO.Path.Combine(ReportDirectory(report), "current")) != 0)
+        if (Rename(temporary, System.IO.Path.Combine(GetReportDirectoryPath(report), "current")) != 0)
         {
             throw new IOException("rename failed with errno " + Marshal.GetLastPInvokeError());
         }
@@ -80,8 +80,8 @@ internal sealed partial class TemporaryRoot : IDisposable
     /// <summary>Renames the capture out of the id's form and deletes it, as the collector's prune does.</summary>
     public void Prune(string report, string id)
     {
-        var retired = System.IO.Path.Combine(ReportDirectory(report), ".pruned-" + id);
-        Directory.Move(Capture(report, id), retired);
+        var retired = System.IO.Path.Combine(GetReportDirectoryPath(report), ".pruned-" + id);
+        Directory.Move(GetCapturePath(report, id), retired);
         Directory.Delete(retired, recursive: true);
     }
 

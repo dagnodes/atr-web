@@ -24,7 +24,7 @@ public static class OverviewEndpoints
     private static async Task<Ok<GetAtrOverviewResponseDTO>> GetOverviewAsync(SnapshotReader reader,
         TimeProvider time, IOptions<SnapshotsOptions> options, CancellationToken cancellationToken)
     {
-        var readings = await reader.ReadAllAsync(cancellationToken).ConfigureAwait(false);
+        var readings = await reader.ReadAllCurrentAsync(cancellationToken).ConfigureAwait(false);
         var now = time.GetUtcNow();
         return TypedResults.Ok(new GetAtrOverviewResponseDTO
         {

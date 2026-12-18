@@ -32,14 +32,14 @@ public sealed class SnapshotReaderTests
         Action<string>? beforeFile = null) =>
         new(Options.Create(new SnapshotsOptions { Root = root }), NullLogger<SnapshotReader>.Instance)
         {
-            AfterResolve = afterResolve,
-            BeforeFile = beforeFile,
+            AfterCurrentResolved = afterResolve,
+            BeforeFileRead = beforeFile,
         };
 
     private static ReportDefinition Definition(string name) => ReportNames.All.Single(r => r.Name == name);
 
     private static Task<IReadOnlyList<ReportReading>> ReadFixtureAsync(string name) =>
-        Reader(RepositoryPaths.Fixture(name)).ReadAllAsync(default);
+        Reader(RepositoryPaths.Fixture(name)).ReadAllCurrentAsync(default);
 
     private static ReportReading Report(IReadOnlyList<ReportReading> readings, string name) =>
         readings.Single(r => r.Report.Name == name);
@@ -245,7 +245,7 @@ public sealed class SnapshotReaderTests
         using var root = new TemporaryRoot();
         root.CopyCapture("timed-out", "layout", LayoutId);
         root.Publish("layout", LayoutId);
-        var path = Path.Combine(root.Capture("layout", LayoutId), "layout.exit");
+        var path = Path.Combine(root.GetCapturePath("layout", LayoutId), "layout.exit");
         if (exit.Length == 0)
         {
             File.Delete(path);
@@ -255,7 +255,7 @@ public sealed class SnapshotReaderTests
             await File.WriteAllTextAsync(path, exit).ConfigureAwait(false);
         }
 
-        var reading = await Reader(root.Path).ReadAsync(Definition("layout"), default).ConfigureAwait(false);
+        var reading = await Reader(root.Path).ReadCurrentAsync(Definition("layout"), default).ConfigureAwait(false);
 
         Assert.That((reading.Outcome.Verdict, reading.Outcome.ErrorCode, reading.ExitCode),
             Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitUnreadable, (int?)null)));
@@ -270,9 +270,9 @@ public sealed class SnapshotReaderTests
         Assert.That(File.ResolveLinkTarget(Path.Combine(root, "reports", "layout", "current"), false),
             Is.Not.Null, "the fixture's current is a link");
 
-        var thrown = await Assert.ThrowsAsync<SnapshotUnavailableException>(() => reader.ReadAsync(Definition("layout"), default))
+        var thrown = await Assert.ThrowsAsync<SnapshotUnavailableException>(() => reader.ReadCurrentAsync(Definition("layout"), default))
             .ConfigureAwait(false);
-        var status = await reader.ReadAsync(Definition("status"), default).ConfigureAwait(false);
+        var status = await reader.ReadCurrentAsync(Definition("status"), default).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -282,7 +282,7 @@ public sealed class SnapshotReaderTests
             Assert.That(status.Outcome.Verdict, Is.EqualTo(AtrVerdict.Clean));
         }
 
-        await Assert.ThrowsAsync<SnapshotUnavailableException>(() => reader.ReadAllAsync(default), "the list needs every report")
+        await Assert.ThrowsAsync<SnapshotUnavailableException>(() => reader.ReadAllCurrentAsync(default), "the list needs every report")
             .ConfigureAwait(false);
     }
 
@@ -303,7 +303,7 @@ public sealed class SnapshotReaderTests
             }
         });
 
-        var reading = await reader.ReadAsync(Definition("layout"), default).ConfigureAwait(false);
+        var reading = await reader.ReadCurrentAsync(Definition("layout"), default).ConfigureAwait(false);
 
         Assert.That((reading.SnapshotId, reading.Outcome.Verdict), Is.EqualTo(((string?)LaterId, AtrVerdict.Attention)));
     }
@@ -326,7 +326,7 @@ public sealed class SnapshotReaderTests
             }
         });
 
-        var reading = await reader.ReadAsync(Definition("layout"), default).ConfigureAwait(false);
+        var reading = await reader.ReadCurrentAsync(Definition("layout"), default).ConfigureAwait(false);
 
         Assert.That((reading.SnapshotId, reading.Outcome.Verdict), Is.EqualTo(((string?)LaterId, AtrVerdict.Attention)),
             "meta and the exit were read from the first capture, and the read starts again rather than mixing them");
@@ -338,11 +338,11 @@ public sealed class SnapshotReaderTests
         using var root = new TemporaryRoot();
         Directory.Delete(Path.Combine(root.Path, "reports"));
 
-        var readings = await Reader(root.Path).ReadAllAsync(default).ConfigureAwait(false);
+        var readings = await Reader(root.Path).ReadAllCurrentAsync(default).ConfigureAwait(false);
 
         Assert.That(readings.Select(r => r.Outcome), Is.All.EqualTo(Verdicts.NotCollected));
         await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
-            Reader(Path.Combine(root.Path, "absent")).ReadAllAsync(default)).ConfigureAwait(false);
+            Reader(Path.Combine(root.Path, "absent")).ReadAllCurrentAsync(default)).ConfigureAwait(false);
     }
 
     [TestCase("../layout/" + LayoutId)]
@@ -356,11 +356,11 @@ public sealed class SnapshotReaderTests
     {
         using var root = new TemporaryRoot();
         root.CopyCapture("clean", "layout", LayoutId);
-        File.CreateSymbolicLink(Path.Combine(root.ReportDirectory("layout"), "current"), target);
+        File.CreateSymbolicLink(Path.Combine(root.GetReportDirectoryPath("layout"), "current"), target);
         var attempts = new List<(string, int)>();
 
         await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
-            Reader(root.Path, (report, attempt) => attempts.Add((report, attempt))).ReadAsync(Definition("layout"), default))
+            Reader(root.Path, (report, attempt) => attempts.Add((report, attempt))).ReadCurrentAsync(Definition("layout"), default))
             .ConfigureAwait(false);
         Assert.That(attempts, Is.Empty);
     }
@@ -375,14 +375,14 @@ public sealed class SnapshotReaderTests
         using var root = new TemporaryRoot();
         root.CopyCapture("clean", "layout", LayoutId);
         root.Publish("layout", LayoutId);
-        var control = await Reader(root.Path).ReadAsync(Definition("layout"), default).ConfigureAwait(false);
+        var control = await Reader(root.Path).ReadCurrentAsync(Definition("layout"), default).ConfigureAwait(false);
         var path = Path.Combine(root.Path, entry);
         Directory.Move(path, path + ".real");
         File.CreateSymbolicLink(path, path + ".real");
 
         Assert.That(control.Outcome.Verdict, Is.EqualTo(AtrVerdict.Clean), "control: the same tree without the link");
         await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
-            Reader(root.Path).ReadAsync(Definition("layout"), default)).ConfigureAwait(false);
+            Reader(root.Path).ReadCurrentAsync(Definition("layout"), default)).ConfigureAwait(false);
     }
 
     [TestCase("reports/layout/current", true)]
@@ -415,7 +415,7 @@ public sealed class SnapshotReaderTests
         }
 
         await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
-            Reader(root.Path).ReadAsync(Definition("layout"), default)).ConfigureAwait(false);
+            Reader(root.Path).ReadCurrentAsync(Definition("layout"), default)).ConfigureAwait(false);
     }
 
     [Test]
@@ -425,7 +425,7 @@ public sealed class SnapshotReaderTests
         using var root = new TemporaryRoot();
         root.CopyCapture("findings", "layout", LayoutId);
         root.Publish("layout", LayoutId);
-        var directory = root.ReportDirectory("layout");
+        var directory = root.GetReportDirectoryPath("layout");
         File.SetUnixFileMode(directory, UnixFileMode.None);
         try
         {
@@ -440,7 +440,7 @@ public sealed class SnapshotReaderTests
 
             var reader = Reader(root.Path);
             await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
-                reader.ReadAsync(Definition("layout"), default)).ConfigureAwait(false);
+                reader.ReadCurrentAsync(Definition("layout"), default)).ConfigureAwait(false);
             await Assert.ThrowsAsync<SnapshotUnavailableException>(() =>
                 reader.ReadPinnedAsync(Definition("layout"), LayoutId, default)).ConfigureAwait(false);
         }
@@ -479,7 +479,7 @@ public sealed class SnapshotReaderTests
             reader.ReadPinnedAsync(Definition("post-upgrade"), LayoutId, default), "a report without current").ConfigureAwait(false);
         await Assert.ThrowsAsync<CursorExpiredException>(() =>
             reader.ReadPinnedAsync(Definition("assets"), LayoutId, default), "a report without a directory").ConfigureAwait(false);
-        Assert.That((await reader.ReadAsync(Definition("layout"), default).ConfigureAwait(false)).SnapshotId,
+        Assert.That((await reader.ReadCurrentAsync(Definition("layout"), default).ConfigureAwait(false)).SnapshotId,
             Is.EqualTo(LayoutId), "control: current reads its capture");
     }
 
@@ -554,9 +554,9 @@ public sealed class SnapshotReaderTests
         using var root = new TemporaryRoot();
         root.CopyCapture("clean", "layout", LayoutId);
         root.Publish("layout", LayoutId);
-        await File.WriteAllTextAsync(Path.Combine(root.Capture("layout", LayoutId), "meta"), meta).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(root.GetCapturePath("layout", LayoutId), "meta"), meta).ConfigureAwait(false);
 
-        var reading = await Reader(root.Path).ReadAsync(Definition("layout"), default).ConfigureAwait(false);
+        var reading = await Reader(root.Path).ReadCurrentAsync(Definition("layout"), default).ConfigureAwait(false);
 
         Assert.That((reading.Outcome.ErrorCode, reading.SnapshotId), Is.EqualTo((ReportErrorCodes.MetaMissing, (string?)LayoutId)));
     }
@@ -572,10 +572,10 @@ public sealed class SnapshotReaderTests
         using var root = new TemporaryRoot();
         root.CopyCapture("clean", "layout", LayoutId);
         root.Publish("layout", LayoutId);
-        await File.WriteAllTextAsync(Path.Combine(root.Capture("layout", LayoutId), "layout.exit"), exit)
+        await File.WriteAllTextAsync(Path.Combine(root.GetCapturePath("layout", LayoutId), "layout.exit"), exit)
             .ConfigureAwait(false);
 
-        var reading = await Reader(root.Path).ReadAsync(Definition("layout"), default).ConfigureAwait(false);
+        var reading = await Reader(root.Path).ReadCurrentAsync(Definition("layout"), default).ConfigureAwait(false);
 
         Assert.That((reading.Outcome.Verdict, reading.Outcome.ErrorCode, reading.ExitCode),
             Is.EqualTo((AtrVerdict.Malformed, ReportErrorCodes.ExitUnreadable, (int?)null)));

@@ -41,20 +41,20 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 
     /// <summary>Called with the report's name and the attempt between resolving <c>current</c> and reading the capture,
     /// so a test can swap or prune the capture.</summary>
-    internal Action<string, int>? AfterResolve { get; init; }
+    internal Action<string, int>? AfterCurrentResolved { get; init; }
 
     /// <summary>Called with a file's name before the reader opens it in a capture, so a test can prune the capture
     /// between two of its files.</summary>
-    internal Action<string>? BeforeFile { get; init; }
+    internal Action<string>? BeforeFileRead { get; init; }
 
     /// <summary>Each report's latest capture, in <see cref="ReportNames.All"/> order. A report whose capture cannot be
     /// read throws <see cref="SnapshotUnavailableException"/> for the whole list.</summary>
-    public async Task<IReadOnlyList<ReportReading>> ReadAllAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ReportReading>> ReadAllCurrentAsync(CancellationToken cancellationToken)
     {
         var readings = new List<ReportReading>(ReportNames.All.Count);
         foreach (var report in ReportNames.All)
         {
-            readings.Add(await ReadAsync(report, cancellationToken).ConfigureAwait(false));
+            readings.Add(await ReadCurrentAsync(report, cancellationToken).ConfigureAwait(false));
         }
 
         return readings;
@@ -62,15 +62,15 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 
     /// <summary>The capture the report's <c>current</c> links to, or a <see cref="AtrVerdict.NotCollected"/> reading
     /// without one.</summary>
-    public async Task<ReportReading> ReadAsync(ReportDefinition report, CancellationToken cancellationToken)
+    public async Task<ReportReading> ReadCurrentAsync(ReportDefinition report, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(report);
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                var id = ResolveCurrent(report);
-                AfterResolve?.Invoke(report.Name, attempt);
+                var id = ResolveCurrentSnapshotId(report);
+                AfterCurrentResolved?.Invoke(report.Name, attempt);
                 return id is null
                     ? NotCollected(report)
                     : await ReadCaptureAsync(report, id, cancellationToken).ConfigureAwait(false);
@@ -106,7 +106,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 
         try
         {
-            var current = ResolveCurrent(report);
+            var current = ResolveCurrentSnapshotId(report);
             if (current is null || string.CompareOrdinal(snapshotId, current) > 0)
             {
                 throw new CursorExpiredException(CaptureNoLongerKept, null);
@@ -116,7 +116,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            if (IsGone(report, snapshotId))
+            if (IsCaptureMissing(report, snapshotId))
             {
                 throw new CursorExpiredException(CaptureNoLongerKept, exception);
             }
@@ -125,10 +125,10 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         }
     }
 
-    private string ReportDirectory(ReportDefinition report) => Path.Combine(_root, "reports", report.Name);
+    private string GetReportDirectoryPath(ReportDefinition report) => Path.Combine(_root, "reports", report.Name);
 
     /// <summary>Returns the id the report's <c>current</c> links to, or null when the report has none.</summary>
-    private string? ResolveCurrent(ReportDefinition report)
+    private string? ResolveCurrentSnapshotId(ReportDefinition report)
     {
         if (!Directory.Exists(_root))
         {
@@ -136,43 +136,43 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         }
 
         var reports = Path.Combine(_root, "reports");
-        var directory = ReportDirectory(report);
+        var directory = GetReportDirectoryPath(report);
         if (!IsDirectory(reports, "reports") || !IsDirectory(directory, "a report directory"))
         {
             return null;
         }
 
         var current = Path.Combine(directory, "current");
-        switch (Probe(current))
+        switch (GetEntryKind(current))
         {
-            case Entry.Missing:
+            case FileSystemEntryKind.Missing:
                 return null;
-            case Entry.Link:
+            case FileSystemEntryKind.Link:
                 var target = new FileInfo(current).LinkTarget;
                 return SnapshotIds.IsValid(target)
                     ? target
-                    : throw Unexpected("current does not link to an id alone");
+                    : throw CreateInvalidLayoutException("current does not link to an id alone");
             default:
-                throw Unexpected("current is not a symbolic link");
+                throw CreateInvalidLayoutException("current is not a symbolic link");
         }
     }
 
     /// <summary>True for a directory, false for a missing entry; throws for any other entry, a link included.</summary>
-    private static bool IsDirectory(string path, string what) => Probe(path) switch
+    private static bool IsDirectory(string path, string what) => GetEntryKind(path) switch
     {
-        Entry.Directory => true,
-        Entry.Missing => false,
-        _ => throw Unexpected(what + " is not a directory"),
+        FileSystemEntryKind.Directory => true,
+        FileSystemEntryKind.Missing => false,
+        _ => throw CreateInvalidLayoutException(what + " is not a directory"),
     };
 
     /// <summary>True when the capture's directory is absent under a root that is in place; false when the root is
     /// gone or the entry cannot be inspected, which is storage that fails and not a capture that was pruned.</summary>
-    private bool IsGone(ReportDefinition report, string snapshotId)
+    private bool IsCaptureMissing(ReportDefinition report, string snapshotId)
     {
         try
         {
             return Directory.Exists(_root)
-                && Probe(Path.Combine(ReportDirectory(report), snapshotId)) == Entry.Missing;
+                && GetEntryKind(Path.Combine(GetReportDirectoryPath(report), snapshotId)) == FileSystemEntryKind.Missing;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -183,18 +183,18 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
     private async Task<ReportReading> ReadCaptureAsync(ReportDefinition report, string id,
         CancellationToken cancellationToken)
     {
-        var capture = Path.Combine(ReportDirectory(report), id);
-        switch (Probe(capture))
+        var capture = Path.Combine(GetReportDirectoryPath(report), id);
+        switch (GetEntryKind(capture))
         {
-            case Entry.Missing:
+            case FileSystemEntryKind.Missing:
                 throw new DirectoryNotFoundException("The capture does not exist.");
-            case Entry.Directory:
+            case FileSystemEntryKind.Directory:
                 break;
             default:
-                throw Unexpected("a capture is not a directory");
+                throw CreateInvalidLayoutException("a capture is not a directory");
         }
 
-        var meta = ParseMeta(await TryReadAsync(capture, "meta", cancellationToken).ConfigureAwait(false));
+        var meta = ParseMeta(await ReadOptionalFileAsync(capture, "meta", cancellationToken).ConfigureAwait(false));
         if (meta is null)
         {
             Log.MetaMissing(logger, report.Name, id);
@@ -202,45 +202,45 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
                 null, null, null, null, null, null, null);
         }
 
-        var exitBytes = await TryReadAsync(capture, report.Name + ".exit", cancellationToken).ConfigureAwait(false);
-        var stdout = await TryReadAsync(capture, report.Name + ".stdout", cancellationToken).ConfigureAwait(false);
-        var stderr = await TryReadAsync(capture, report.Name + ".stderr", cancellationToken).ConfigureAwait(false);
-        var command = await TryReadAsync(capture, report.Name + ".cmd", cancellationToken).ConfigureAwait(false);
+        var exitBytes = await ReadOptionalFileAsync(capture, report.Name + ".exit", cancellationToken).ConfigureAwait(false);
+        var stdout = await ReadOptionalFileAsync(capture, report.Name + ".stdout", cancellationToken).ConfigureAwait(false);
+        var stderr = await ReadOptionalFileAsync(capture, report.Name + ".stderr", cancellationToken).ConfigureAwait(false);
+        var command = await ReadOptionalFileAsync(capture, report.Name + ".cmd", cancellationToken).ConfigureAwait(false);
 
         var stderrText = stderr is null || stderr.Length == 0 ? null : RecordMapping.Display(stderr);
         var commandText = command is null ? null : RecordMapping.Display(command).TrimEnd('\n');
-        ReportReading Reading(ReportOutcome outcome, int? exitCode, IReadOnlyList<AtrRecordInfo>? records, string? text) =>
+        ReportReading CreateReading(ReportOutcome outcome, int? exitCode, IReadOnlyList<AtrRecordInfo>? records, string? text) =>
             new(report, id, outcome, exitCode, meta.StartedAt, meta.AtrVersion, records, text, stderrText, commandText);
 
         var exitCode = ParseExit(exitBytes);
         if (exitCode is null)
         {
             Log.ReportMalformed(logger, report.Name, id, ReportErrorCodes.ExitUnreadable, "no decimal exit status");
-            return Reading(Verdicts.Malformed(ReportErrorCodes.ExitUnreadable), null, null, null);
+            return CreateReading(Verdicts.Malformed(ReportErrorCodes.ExitUnreadable), null, null, null);
         }
 
-        if (meta.TimedOutAfter is not null)
+        if (meta.TimeoutSeconds is not null)
         {
             // What a text report wrote until its timeout is shown; a records stream that was cut off is not a reading.
             var partial = report.Kind == AtrReportKind.Text && stdout is not null ? RecordMapping.Display(stdout) : null;
-            return Reading(Verdicts.TimedOut, exitCode, null, partial);
+            return CreateReading(Verdicts.TimedOut, exitCode, null, partial);
         }
 
         if (stdout is null)
         {
             Log.ReportMalformed(logger, report.Name, id, ReportErrorCodes.StreamMalformed, "no standard output file");
-            return Reading(Verdicts.Malformed(ReportErrorCodes.StreamMalformed), exitCode, null, null);
+            return CreateReading(Verdicts.Malformed(ReportErrorCodes.StreamMalformed), exitCode, null, null);
         }
 
         if (report.Kind == AtrReportKind.Text)
         {
-            return Reading(Verdicts.ForText(exitCode.Value), exitCode, null, RecordMapping.Display(stdout));
+            return CreateReading(Verdicts.ForText(exitCode.Value), exitCode, null, RecordMapping.Display(stdout));
         }
 
         if (exitCode is not (0 or 4 or 5))
         {
             // Not a reading: whatever the command printed is not counted.
-            return Reading(Verdicts.ForRecords(exitCode.Value, []), exitCode, null, null);
+            return CreateReading(Verdicts.ForRecords(exitCode.Value, []), exitCode, null, null);
         }
 
         List<Dictionary<string, byte[]>> rows;
@@ -253,7 +253,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         catch (FormatException exception)
         {
             Log.ReportMalformed(logger, report.Name, id, ReportErrorCodes.StreamMalformed, exception.Message);
-            return Reading(Verdicts.Malformed(ReportErrorCodes.StreamMalformed), exitCode, null, null);
+            return CreateReading(Verdicts.Malformed(ReportErrorCodes.StreamMalformed), exitCode, null, null);
         }
 
         var outcome = Verdicts.ForRecords(exitCode.Value,
@@ -261,32 +261,32 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         if (outcome.Verdict == AtrVerdict.Malformed)
         {
             Log.ReportMalformed(logger, report.Name, id, outcome.ErrorCode!, "the exit status differs from the fold");
-            return Reading(outcome, exitCode, null, null);
+            return CreateReading(outcome, exitCode, null, null);
         }
 
-        return Reading(outcome, exitCode, records, null);
+        return CreateReading(outcome, exitCode, records, null);
     }
 
     /// <summary>Returns the file's bytes, or null when it does not exist in a capture that still does. A file missing
     /// because the capture itself is gone throws, so the read starts again or the pin is gone.</summary>
-    private async Task<byte[]?> TryReadAsync(string capture, string name, CancellationToken cancellationToken)
+    private async Task<byte[]?> ReadOptionalFileAsync(string capture, string name, CancellationToken cancellationToken)
     {
-        BeforeFile?.Invoke(name);
+        BeforeFileRead?.Invoke(name);
         var path = Path.Combine(capture, name);
-        switch (Probe(path))
+        switch (GetEntryKind(path))
         {
-            case Entry.File:
+            case FileSystemEntryKind.File:
                 return await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
-            case Entry.Missing when Probe(capture) == Entry.Directory:
+            case FileSystemEntryKind.Missing when GetEntryKind(capture) == FileSystemEntryKind.Directory:
                 return null;
-            case Entry.Missing:
+            case FileSystemEntryKind.Missing:
                 throw new DirectoryNotFoundException("The capture was removed while it was read.");
             default:
-                throw Unexpected(name + " is not a regular file");
+                throw CreateInvalidLayoutException(name + " is not a regular file");
         }
     }
 
-    private enum Entry
+    private enum FileSystemEntryKind
     {
         Missing,
         Directory,
@@ -296,23 +296,23 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 
     /// <summary>The kind of the entry at <paramref name="path"/>, without following a link. An entry that cannot be
     /// inspected (a directory above it that does not open) throws.</summary>
-    private static Entry Probe(string path)
+    private static FileSystemEntryKind GetEntryKind(string path)
     {
         var attributes = new FileInfo(path).Attributes;
         if ((int)attributes == -1)
         {
-            return Entry.Missing;
+            return FileSystemEntryKind.Missing;
         }
 
         if (attributes.HasFlag(FileAttributes.ReparsePoint))
         {
-            return Entry.Link;
+            return FileSystemEntryKind.Link;
         }
 
-        return attributes.HasFlag(FileAttributes.Directory) ? Entry.Directory : Entry.File;
+        return attributes.HasFlag(FileAttributes.Directory) ? FileSystemEntryKind.Directory : FileSystemEntryKind.File;
     }
 
-    private static SnapshotUnavailableException Unexpected(string detail) =>
+    private static SnapshotUnavailableException CreateInvalidLayoutException(string detail) =>
         new("The report snapshot is not in its expected form.", new InvalidDataException(detail));
 
     private static ReportReading NotCollected(ReportDefinition report) =>
@@ -332,7 +332,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
     }
 
     private sealed record CaptureMeta(DateTimeOffset StartedAt, DateTimeOffset FinishedAt, string? AtrVersion,
-        int? TimedOutAfter);
+        int? TimeoutSeconds);
 
     /// <summary>
     /// Parses <c>meta</c>: <c>KEY=value</c> lines, each ending in a line feed, keys <c>[A-Z_]+</c> appearing once, values
@@ -365,20 +365,20 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
             return null;
         }
 
-        int? timedOutAfter = null;
+        int? timeoutSeconds = null;
         if (values.TryGetValue("TIMED_OUT_AFTER", out var seconds))
         {
-            if (!SecondsPattern().IsMatch(seconds))
+            if (!TimeoutSecondsPattern().IsMatch(seconds))
             {
                 return null;
             }
 
-            timedOutAfter = int.Parse(seconds, NumberStyles.None, CultureInfo.InvariantCulture);
+            timeoutSeconds = int.Parse(seconds, NumberStyles.None, CultureInfo.InvariantCulture);
         }
 
         var version = values.GetValueOrDefault("AI_TOOLS_VERSION");
         return new CaptureMeta(started.Value, finished.Value, string.IsNullOrEmpty(version) ? null : version,
-            timedOutAfter);
+            timeoutSeconds);
     }
 
     private static DateTimeOffset? ParseTimestamp(string? value) =>
@@ -392,7 +392,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 
     // The collector's form for a timeout: 1 to 99999 seconds.
     [GeneratedRegex(@"^[1-9][0-9]{0,4}\z", RegexOptions.CultureInvariant)]
-    private static partial Regex SecondsPattern();
+    private static partial Regex TimeoutSecondsPattern();
 
     private static partial class Log
     {

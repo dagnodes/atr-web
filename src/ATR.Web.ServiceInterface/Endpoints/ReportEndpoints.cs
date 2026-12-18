@@ -43,7 +43,7 @@ public static class ReportEndpoints
     private static async Task<Ok<ListAtrReportsResponseDTO>> ListReportsAsync(SnapshotReader reader,
         TimeProvider time, IOptions<SnapshotsOptions> options, CancellationToken cancellationToken)
     {
-        var readings = await reader.ReadAllAsync(cancellationToken).ConfigureAwait(false);
+        var readings = await reader.ReadAllCurrentAsync(cancellationToken).ConfigureAwait(false);
         var now = time.GetUtcNow();
         return TypedResults.Ok(new ListAtrReportsResponseDTO
         {
@@ -65,7 +65,7 @@ public static class ReportEndpoints
             return EnvelopeErrorResult.NotFound(UnknownReport);
         }
 
-        var reading = await reader.ReadAsync(definition, cancellationToken).ConfigureAwait(false);
+        var reading = await reader.ReadCurrentAsync(definition, cancellationToken).ConfigureAwait(false);
         return TypedResults.Ok(new GetAtrReportResponseDTO
         {
             Result = new GetAtrReportResponse
@@ -103,7 +103,7 @@ public static class ReportEndpoints
 
         var reading = query.SnapshotId is { } pinned
             ? await reader.ReadPinnedAsync(definition, pinned, cancellationToken).ConfigureAwait(false)
-            : await reader.ReadAsync(definition, cancellationToken).ConfigureAwait(false);
+            : await reader.ReadCurrentAsync(definition, cancellationToken).ConfigureAwait(false);
         var records = (reading.Records ?? [])
             .Where(record => query.Severity is null || record.Severity == query.Severity)
             .ToList();
