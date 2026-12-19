@@ -30,9 +30,10 @@ gate_contract() {
 }
 
 # The generated clients must match the committed OpenAPI snapshot: regenerating them changes no file the index holds
-# under a library's src/api and adds none. Comparing with the index, not with HEAD, lets a staged move pass. The
-# platform library then compiles on its own, without the paths of the other libraries, and the specs of the three
-# projects run under the eye application's test target.
+# under a library's src/api and adds none. Comparing with the index, not with HEAD, lets a staged move pass. Prettier
+# then checks the sources a person writes: the projects' TypeScript, styles and pages outside src/api, and the
+# scripts. The platform library compiles on its own, without the paths of the other libraries, and the specs of the
+# three projects run under the eye application's test target.
 gate_client() {
     install_client
     npm run --prefix "${CLIENT}" --silent api >/dev/null
@@ -45,6 +46,9 @@ gate_client() {
             'a generated client differs from openapi.json; run ./verify.sh api and commit the result' "${drift}" >&2
         exit 1
     fi
+    # The globs are quoted: Prettier expands them, and reads the one that starts with `!` as an exclusion.
+    (cd "${CLIENT}" && node node_modules/prettier/bin/prettier.cjs --check --log-level warn \
+        'projects/*/src/**/*.{ts,css,html}' '!**/src/api/**' 'scripts/*.mjs')
     (cd "${CLIENT}" && node node_modules/typescript/bin/tsc -p projects/platform/tsconfig.lib.json)
     (cd "${CLIENT}" && CI=1 npx ng test eye --watch=false)
 }
