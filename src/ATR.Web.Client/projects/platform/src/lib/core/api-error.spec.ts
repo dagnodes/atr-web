@@ -124,6 +124,27 @@ describe('unwrap', () => {
   });
 });
 
+describe('ApiError', () => {
+  it("takes the service's message as its own", () => {
+    expect(new ApiError(403, { errorCode: 'Forbidden', message: 'refused' }).message).toBe(
+      'refused',
+    );
+  });
+
+  // A page shows the message as its line, and a line that is empty is no line.
+  it.each([
+    ['no responseStatus', undefined],
+    ['no message', { errorCode: 'Forbidden' }],
+    ['a null message', { errorCode: 'Forbidden', message: null }],
+    ['an empty message', { errorCode: 'Forbidden', message: '' }],
+    ['a message of white space', { errorCode: 'Forbidden', message: ' \t\n' }],
+  ])('names the status where the service gave %s', (_, responseStatus) => {
+    const error = new ApiError(403, responseStatus);
+    expect(error.message).toBe('The request failed with status 403.');
+    expect(error.responseStatus).toBe(responseStatus);
+  });
+});
+
 describe('isInvalidAnswer', () => {
   it.each([200, 201, 204, 299])('is true for an ApiError of status %i', (status) => {
     expect(isInvalidAnswer(new ApiError(status))).toBe(true);

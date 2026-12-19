@@ -3,13 +3,17 @@ import { Observable, catchError, map, throwError } from 'rxjs';
 import { ResponseStatus } from '../../api/models';
 import { StrictHttpResponse } from '../../api/strict-http-response';
 
-/** A failed API call: the HTTP status (0 when no response arrived) and the envelope's responseStatus, if any. */
+/**
+ * A failed API call: the HTTP status (0 when no response arrived) and the envelope's responseStatus, if any. Its
+ * message is the service's, and names the status where the service gave none or one of white space alone: a page
+ * shows the message as its line, and an empty line would show as no failure.
+ */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly responseStatus?: ResponseStatus,
   ) {
-    super(responseStatus?.message ?? `The request failed with status ${status}.`);
+    super(responseStatus?.message?.trim() || `The request failed with status ${status}.`);
     this.name = 'ApiError';
   }
 

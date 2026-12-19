@@ -165,6 +165,33 @@ describe('OverviewPage', () => {
     expect(text(element)).not.toContain(REFRESH_FAILED);
   });
 
+  // The line is the service's message, and the page shows a line by its text: an empty one showed "Loading…" on the
+  // first read and no line over the tiles.
+  it.each([[''], [' \n'], [undefined]])(
+    'says the status of a refusal whose message is %j, on the first read and over its tiles',
+    async (message) => {
+      const refusal = { responseStatus: { errorCode: 'Forbidden', message } };
+      const line = 'The request failed with status 403.';
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      read().flush(refusal, { status: 403, statusText: 'Forbidden' });
+      await fixture.whenStable();
+      expect(text(element)).toContain(line);
+      expect(text(element)).not.toContain('Loading');
+
+      ticks.next();
+      read().flush(overview('clean'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(line);
+
+      ticks.next();
+      read().flush(refusal, { status: 403, statusText: 'Forbidden' });
+      await fixture.whenStable();
+      expect(element.querySelector('[role=alert]')?.textContent).toBe(`${REFRESH_FAILED} ${line}`);
+      expect(text(element)).toContain('Clean');
+    },
+  );
+
   // A 2xx the client cannot take as an answer: an envelope without a result, and one with an error beside it.
   const INVALID: [string, object][] = [
     ['holds no result', {}],

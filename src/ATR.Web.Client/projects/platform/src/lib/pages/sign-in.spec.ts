@@ -161,6 +161,24 @@ describe('SignInPage', () => {
     expect(alert).not.toContain('refused this page as the origin');
   });
 
+  it.each([[''], ['  '], [undefined]])(
+    'says the line of a 403 when the refusal of this host name carries the message %j and no host',
+    async (message) => {
+      await open();
+      await submit(KEY);
+      backend
+        .expectOne('/api/session')
+        .flush(
+          { responseStatus: { errorCode: 'WrongSessionHost', message } },
+          { status: 403, statusText: 'X' },
+        );
+      await fixture.whenStable();
+      expect(page().querySelector('[role=alert]')?.textContent).toContain(
+        'refused this page as the origin',
+      );
+    },
+  );
+
   it('sends nothing for an empty field', async () => {
     await open();
     await submit('   ');
