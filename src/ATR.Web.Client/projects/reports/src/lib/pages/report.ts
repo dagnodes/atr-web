@@ -158,14 +158,17 @@ interface DisplayedRecordsPage {
  * it, and a read slower than a tick would then never be answered.
  *
  * A failure has the line of its read. The report's stays until a report is answered; the records' stays until rows
- * are shown or the walk ends. A page that failed is read again after the next tick, by the report that tick reads;
- * a report that was on its way when the page failed does not ask for it.
+ * are shown or the walk ends. While the filter selected still needs its first page after a page that failed, the
+ * retry for the same report waits for the next tick: a report that answers before that tick does not ask for the
+ * page, and one that answers after it does, whenever it was sent. A next or previous page that failed leaves the
+ * rows shown, and the reader asks again. A refused cursor does not wait: the report is read at once.
  *
  * The filter the reader selects and the filter of the rows shown are two values. They differ while the first page
  * of a new filter is on its way, and for as long as the service refuses it: the rows shown are then the filter
  * before, which a line says, and "previous" and "next" would walk that filter under the new one's name, so both are
- * disabled. A first page of the filter selected that failed is read again as any failed page is, after the next
- * tick. The filter selected is kept while the report has no records to load, and the next that has is read with it.
+ * disabled. A first page of the filter selected that failed is read again as any failed first page is, after the
+ * next tick. The filter selected is kept while the report has no records to load, and the next that has is read
+ * with it.
  */
 @Component({
   selector: 'app-report',
