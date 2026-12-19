@@ -923,6 +923,40 @@ describe('ReportPage', () => {
       expect(element.querySelector('select')!.disabled).toBe(false);
     });
 
+    // A snapshot becomes the pin of a records request. One that is not an id of the service's form is not sent:
+    // the request builder throws on a string it cannot encode, before a request exists to wait for.
+    it.each<[string, string]>([
+      ['an unpaired surrogate', '\ud800'],
+      ['white space alone', '   '],
+      ['an id and a line feed', FIRST + '\n'],
+      ['an id with a letter in its date', '2026110XT120000Z'],
+      ['an id and more', FIRST + '0'],
+    ])(
+      'takes a report whose snapshot is %s for no answer, and reads the next valid one',
+      async (_name, snapshotId) => {
+        const fixture = await openWithRecords(ATTENTION);
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        reports().flush(answer(createRecordsReport('clean', snapshotId)));
+        await fixture.whenStable();
+        noRecords();
+        expect(text(element)).toContain(`${REFRESH_FAILED} ${INVALID_ANSWER}`);
+        expect(badge(element)).toBe('Needs attention');
+        expect(text(element)).toContain('/opt/r1');
+        expect(text(element)).not.toContain('Loading');
+
+        ticks.next();
+        reports().flush(answer(createRecordsReport('clean', NEWER)));
+        const first = records();
+        expect(snapshotOf(first)).toBe(NEWER);
+        first.flush(page(createRecordsReport('clean', NEWER), 'r9'));
+        await fixture.whenStable();
+        expect(badge(element)).toBe('Clean');
+        expect(text(element)).toContain('/opt/r9');
+        expect(text(element)).not.toContain(INVALID_ANSWER);
+      },
+    );
+
     it('takes a report with nothing but its name for no answer on the first read', async () => {
       const fixture = await open();
       const element = fixture.nativeElement as HTMLElement;

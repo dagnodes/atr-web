@@ -38,6 +38,8 @@ import { isKnownKind } from '../shared/report-kind';
 import { VerdictBadge } from '../shared/verdict-badge';
 
 const PAGE_SIZE = 50;
+/** The form of a snapshot's id, as the contract states it for the `snapshot` parameter of a records request. */
+const SNAPSHOT_ID = /^[0-9]{8}T[0-9]{6}Z$/;
 /**
  * The filter's options in the order shown, each severity with its label. A token added to the generated union does
  * not compile until it has an entry here, and `applySeverityFilter` refuses a value that is not a key of this
@@ -684,8 +686,9 @@ function inFlight(request: Subscription | undefined): boolean {
 /**
  * True for an answer the page can show as the report of `name`: what the page decides by has its type. The kind
  * and the verdict are tokens, known to this client or not; `stale` is a boolean; a snapshot, where there is one, is
- * a string to pin a page to; counts, where there are any, are the four numbers the page compares and adds up. What
- * the page only shows (the times, the version, the output) is not checked here.
+ * an id of the service's form, since it becomes the pin of a request, and the request builder throws on a string it
+ * cannot encode; counts, where there are any, are the four numbers the page compares and adds up. What the page only
+ * shows (the times, the version, the output) is not checked here.
  */
 function isReportOf(report: unknown, name: string): report is AtrReportDetail {
   if (typeof report !== 'object' || report === null) {
@@ -704,13 +707,17 @@ function isReportOf(report: unknown, name: string): report is AtrReportDetail {
     isToken(kind) &&
     isToken(verdict) &&
     typeof stale === 'boolean' &&
-    ((snapshotId ?? null) === null || isToken(snapshotId)) &&
+    ((snapshotId ?? null) === null || isSnapshotId(snapshotId)) &&
     ((counts ?? null) === null || isCounts(counts))
   );
 }
 
 function isToken(value: unknown): value is string {
   return typeof value === 'string' && value !== '';
+}
+
+function isSnapshotId(value: unknown): boolean {
+  return typeof value === 'string' && SNAPSHOT_ID.test(value);
 }
 
 function isCounts(counts: unknown): boolean {
