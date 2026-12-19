@@ -1858,6 +1858,60 @@ describe('ReportPage', () => {
       expect(text(element)).toContain(SAME_CAPTURE);
     });
 
+    // The read of the report that follows a refused cursor is the recovery: while it is on its way the page does
+    // not say that the records wait for the next refresh, since its answer starts the first page without one.
+    it.each(['sent for the refused cursor', 'already on its way'])(
+      'does not say that records reload on the next refresh while the read of the report is %s',
+      async (state) => {
+        const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        if (state === 'already on its way') {
+          ticks.next();
+        }
+        button(element, 'Next').click();
+        records().flush(GONE, { status: 410, statusText: 'Gone' });
+        await fixture.whenStable();
+        const recovery = reports();
+        expect(text(element)).not.toContain('/opt/r1');
+        expect(text(element)).not.toContain(RELOAD);
+
+        recovery.flush(answer(ATTENTION));
+        const first = records();
+        await fixture.whenStable();
+        expect(text(element)).toContain('Loading records…');
+        expect(text(element)).not.toContain(RELOAD);
+        first.flush(page(ATTENTION, 'r1', 'c1'));
+        await fixture.whenStable();
+        expect(text(element)).toContain(SAME_CAPTURE);
+      },
+    );
+
+    it('says that records reload on the next refresh until that refresh starts', async () => {
+      const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush(GONE, { status: 410, statusText: 'Gone' });
+      reports().flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
+      await fixture.whenStable();
+      expect(text(element)).toContain(RELOAD);
+
+      ticks.next();
+      const refresh = reports();
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(RELOAD);
+      // The route changes while that read is on its way: the other report's read is the one the page waits for.
+      fixture.componentRef.setInput('name', 'assets');
+      await fixture.whenStable();
+      expect(refresh.cancelled).toBe(true);
+      backend
+        .expectOne('/api/reports/assets')
+        .flush(answer({ ...createRecordsReport('clean', NEWER), name: 'assets' }));
+      const first = backend.expectOne((request) => request.url === '/api/reports/assets/records');
+      first.flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(RELOAD);
+    });
+
     // The rows are gone and nothing is on its way: the page does not say that records are loading.
     it('says that records reload on the next refresh when the read after a refused cursor fails', async () => {
       const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');

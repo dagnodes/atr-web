@@ -22,7 +22,7 @@ import {
   isThrottled,
   ownValue,
 } from '@dagnodes/atr-web-platform';
-import { Subscription } from 'rxjs';
+import { Subscription, finalize } from 'rxjs';
 import {
   AtrRecordSeverity,
   AtrRecordSeverityCounts,
@@ -328,7 +328,7 @@ interface DisplayedRecordsPage {
           }
         } @else if (isLoadingRecords()) {
           <p class="mt-4 text-slate-500">Loading records…</p>
-        } @else if (!recordsFailure() && !isAnyRequestThrottled()) {
+        } @else if (!recordsFailure() && !isAnyRequestThrottled() && !isLoadingReport()) {
           <p class="mt-4 text-slate-500">{{ reloadOnRefresh }}</p>
         }
       }
@@ -388,6 +388,11 @@ export class ReportPage {
   protected readonly detailFailure = signal<string | undefined>(undefined);
   /** The line of the last page read that failed, until rows are shown or the walk ends. */
   protected readonly recordsFailure = signal<string | undefined>(undefined);
+  /**
+   * True while a read of the report is on its way. Without rows its answer asks for the first page, so the page
+   * does not say meanwhile that the records wait for the next refresh.
+   */
+  protected readonly isLoadingReport = signal(false);
   /** True from a read of the report the service refused with a 429 until a read of it is answered. */
   private readonly isReportThrottled = signal(false);
   private readonly pendingPage = signal<PendingRecordsRequest | undefined>(undefined);
@@ -512,10 +517,15 @@ export class ReportPage {
     if (inFlight(this.reportSubscription)) {
       return;
     }
-    this.reportSubscription = this.api.report(this.name()).subscribe({
-      next: ({ report }) => this.showReport(report),
-      error: (error: unknown) => this.failReport(error),
-    });
+    this.isLoadingReport.set(true);
+    this.reportSubscription = this.api
+      .report(this.name())
+      // On an answer, a failure, and a request that is ended, by the page or by the interceptor.
+      .pipe(finalize(() => this.isLoadingReport.set(false)))
+      .subscribe({
+        next: ({ report }) => this.showReport(report),
+        error: (error: unknown) => this.failReport(error),
+      });
   }
 
   /** Shows the report answered, and ends or starts the loading of its records as the report says. */
