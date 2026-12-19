@@ -47,8 +47,11 @@ const SEVERITIES: Record<AtrRecordSeverity, string> = {
   unreadable: 'unreadable',
   info: 'info',
   ok: 'ok',
-};
-/** The severities, which are also the members of a report's counts: a count the contract adds needs its severity. */
+} satisfies Record<keyof AtrRecordSeverityCounts, string>;
+/**
+ * The severities, which are also the members of a report's counts: the record above is checked against both, so
+ * a count the contract adds does not compile until it is a severity here, and is then compared with the others.
+ */
 const SEVERITY_TOKENS = Object.keys(SEVERITIES) as (keyof AtrRecordSeverityCounts &
   AtrRecordSeverity)[];
 
@@ -507,9 +510,9 @@ export class ReportPage {
   private showReport(report: AtrReportDetail): void {
     this.now.set(Date.now());
     this.detailRefused.set(false);
-    // The answer is typed by a cast. One without a report, or with the report of another name than the route's, is
-    // no answer to what the page asked.
-    if (report?.name !== this.name()) {
+    // The answer is typed by a cast. One without a report, with the report of another name than the route's, or
+    // without what the page decides by, is no answer to what the page asked, and what is shown stays.
+    if (!isReportOf(report, this.name())) {
       this.detailFailure.set(INVALID_ANSWER);
       return;
     }
@@ -664,6 +667,49 @@ function isSeverity(value: string): value is AtrRecordSeverity {
 /** True while a request has been sent and not yet answered. */
 function inFlight(request: Subscription | undefined): boolean {
   return request !== undefined && !request.closed;
+}
+
+/**
+ * True for an answer the page can show as the report of `name`: what the page decides by has its type. The kind
+ * and the verdict are tokens, known to this client or not; `stale` is a boolean; a snapshot, where there is one, is
+ * a string to pin a page to; counts, where there are any, are the four numbers the page compares and adds up. What
+ * the page only shows (the times, the version, the output) is not checked here.
+ */
+function isReportOf(report: unknown, name: string): report is AtrReportDetail {
+  if (typeof report !== 'object' || report === null) {
+    return false;
+  }
+  const {
+    name: itsName,
+    kind,
+    verdict,
+    stale,
+    snapshotId,
+    counts,
+  } = report as Record<string, unknown>;
+  return (
+    itsName === name &&
+    isToken(kind) &&
+    isToken(verdict) &&
+    typeof stale === 'boolean' &&
+    ((snapshotId ?? null) === null || isToken(snapshotId)) &&
+    ((counts ?? null) === null || isCounts(counts))
+  );
+}
+
+function isToken(value: unknown): value is string {
+  return typeof value === 'string' && value !== '';
+}
+
+function isCounts(counts: unknown): boolean {
+  return (
+    typeof counts === 'object' &&
+    counts !== null &&
+    SEVERITY_TOKENS.every((token) => {
+      const count = (counts as Record<string, unknown>)[token];
+      return typeof count === 'number' && Number.isInteger(count) && count >= 0;
+    })
+  );
 }
 
 /**

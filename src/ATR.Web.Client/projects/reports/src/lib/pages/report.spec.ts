@@ -66,6 +66,7 @@ function reading(verdict: Reading = 'attention', snapshotId = FIRST, changes: Re
 }
 
 const ATTENTION = reading();
+const ATTENTION_COUNTS = READINGS.attention.counts;
 const CLEAN = reading('clean');
 const NONE: Report = { name: 'layout', kind: 'records', verdict: 'notCollected', stale: false };
 /** A records report of a capture without records: the properties of a capture, and no counts. */
@@ -812,6 +813,56 @@ describe('ReportPage', () => {
       expect(text(element)).toContain(`${REFRESH_FAILED} ${INVALID_ANSWER}`);
       expect(badge(element)).toBe('Needs attention');
       expect(text(element)).toContain('/opt/r1');
+    });
+
+    // The answer is typed by a cast. What the page decides by is checked before the answer takes the place of
+    // a report shown: its kind, its verdict and `stale`, the snapshot a page is pinned to, and the counts.
+    it.each<[string, Report]>([
+      ['nothing but its name', { name: 'layout' }],
+      ['no kind', { ...ATTENTION, kind: undefined }],
+      ['an empty kind', { ...ATTENTION, kind: '' }],
+      ['a kind that is no string', { ...ATTENTION, kind: 7 }],
+      ['no verdict', { ...ATTENTION, verdict: undefined }],
+      ['an empty verdict', { ...ATTENTION, verdict: '' }],
+      ['a verdict that is no string', { ...ATTENTION, verdict: ['clean'] }],
+      ['no stale', { ...ATTENTION, stale: undefined }],
+      ['a stale that is no boolean', { ...ATTENTION, stale: 'false' }],
+      ['a snapshot that is a list', { ...ATTENTION, snapshotId: [] }],
+      ['an empty snapshot', { ...ATTENTION, snapshotId: '' }],
+      ['a snapshot that is a number', { ...ATTENTION, snapshotId: 20261105 }],
+      ['counts without their members', { ...ATTENTION, counts: {} }],
+      ['counts that are a list', { ...ATTENTION, counts: [] }],
+      ['a count that is a string', { ...ATTENTION, counts: { ...ATTENTION_COUNTS, ok: '2' } }],
+      ['a count below zero', { ...ATTENTION, counts: { ...ATTENTION_COUNTS, info: -1 } }],
+      [
+        'a count that is no integer',
+        { ...ATTENTION, counts: { ...ATTENTION_COUNTS, attention: 1.5 } },
+      ],
+      [
+        'a count that is missing',
+        { ...ATTENTION, counts: { attention: 3, unreadable: 0, info: 0 } },
+      ],
+    ])('takes a report with %s for no answer, and keeps what is shown', async (_name, broken) => {
+      const fixture = await shown(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      ticks.next();
+      reports().flush(answer(broken));
+      await fixture.whenStable();
+      // backend.verify() in afterEach fails on a records request the answer would have started.
+      expect(text(element)).toContain(`${REFRESH_FAILED} ${INVALID_ANSWER}`);
+      expect(badge(element)).toBe('Needs attention');
+      expect(text(element)).toContain('/opt/r1');
+      expect(element.querySelector('select')!.disabled).toBe(false);
+    });
+
+    it('takes a report with nothing but its name for no answer on the first read', async () => {
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      reports().flush(answer({ name: 'layout' }));
+      await fixture.whenStable();
+      expect(text(element)).toContain(INVALID_ANSWER);
+      expect(element.querySelector('app-verdict-badge')).toBeNull();
+      expect(text(element)).not.toContain('Loading');
     });
 
     it('takes an answer without a report for no answer', async () => {
