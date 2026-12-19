@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ErrorPage } from '@dagnodes/atr-web-platform';
+import { ErrorPage, PLATFORM_TEXTS } from '@dagnodes/atr-web-platform';
 import { appConfig } from './app.config';
 
 /** ATR Eye's texts on the platform's error page, under the providers the application starts with. */
@@ -25,6 +25,11 @@ describe('appConfig', () => {
     expect(page.querySelector('p')?.textContent).toContain(
       'The report snapshot could not be read.',
     );
+  });
+
+  it('names the application where the key page says at which address to open it', () => {
+    TestBed.configureTestingModule({ providers: appConfig.providers });
+    expect(TestBed.inject(PLATFORM_TEXTS).application).toBe('ATR Web Eye');
   });
 
   it('links back to the overview, by its name', async () => {
