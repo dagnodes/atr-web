@@ -192,6 +192,27 @@ describe('OverviewPage', () => {
     },
   );
 
+  // A message that is no string does not cost the failure its status: the quota's line and the invalid answer's
+  // are chosen by it.
+  it.each([[5], [['quota']], [{ text: 'quota' }]])(
+    'tells a 429 and a failed 200 by their status when the message is %j',
+    async (message) => {
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      read().flush({ responseStatus: { errorCode: 'QuotaExceeded', message } }, TOO_MANY);
+      await fixture.whenStable();
+      expect(element.querySelector('[role=status]')?.textContent).toBe(THROTTLED);
+      expect(text(element)).not.toContain('TypeError');
+
+      ticks.next();
+      read().flush({ ...overview('clean'), responseStatus: { errorCode: 'Conflict', message } });
+      await fixture.whenStable();
+      expect(text(element)).toContain(INVALID_ANSWER);
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).not.toContain('TypeError');
+    },
+  );
+
   // A 2xx the client cannot take as an answer: an envelope without a result, and one with an error beside it.
   const INVALID: [string, object][] = [
     ['holds no result', {}],

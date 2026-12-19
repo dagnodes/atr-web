@@ -1,31 +1,57 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, catchError, map, throwError } from 'rxjs';
-import { ResponseStatus } from '../../api/models';
+import { ResponseError, ResponseStatus } from '../../api/models';
 import { StrictHttpResponse } from '../../api/strict-http-response';
 
 /**
  * A failed API call: the HTTP status (0 when no response arrived) and the envelope's responseStatus, if any. Its
- * message is the service's, and names the status where the service gave none or one of white space alone: a page
- * shows the message as its line, and an empty line would show as no failure.
+ * message is `serviceMessage`, and names the status where there is none: a page shows the message as its line, and
+ * an empty line would show as no failure.
+ *
+ * The responseStatus is a response body typed by a cast, so what is read from it here is checked for its type. A
+ * message or a list of errors of another type is read as absent, and the error keeps its status, by which a page
+ * tells a 429 and a failed 2xx from the rest.
  */
 export class ApiError extends Error {
+  /** The service's message without the white space around it; undefined where it is no string or has no text. */
+  readonly serviceMessage: string | undefined;
+
   constructor(
     readonly status: number,
     readonly responseStatus?: ResponseStatus,
   ) {
-    super(responseStatus?.message?.trim() || `The request failed with status ${status}.`);
+    const serviceMessage = textOf(responseStatus?.message);
+    super(serviceMessage ?? `The request failed with status ${status}.`);
     this.name = 'ApiError';
+    this.serviceMessage = serviceMessage;
   }
 
   /** The message the server gave for one request field, such as `cursor`. */
   fieldError(fieldName: string): string | undefined {
-    return this.responseStatus?.errors?.find((error) => error.fieldName === fieldName)?.message;
+    return textOf(this.errorsNaming(fieldName)[0]?.message);
   }
 
   /** True when the server's errors name the request field, whatever message it gave for it. */
   namesField(fieldName: string): boolean {
-    return this.responseStatus?.errors?.some((error) => error.fieldName === fieldName) ?? false;
+    return this.errorsNaming(fieldName).length > 0;
   }
+
+  private errorsNaming(fieldName: string): ResponseError[] {
+    const errors: unknown = this.responseStatus?.errors;
+    return Array.isArray(errors)
+      ? errors.filter(
+          (error: unknown): error is ResponseError =>
+            typeof error === 'object' &&
+            error !== null &&
+            (error as ResponseError).fieldName === fieldName,
+        )
+      : [];
+  }
+}
+
+/** `value` without the white space around it where it is a string with text, and undefined otherwise. */
+function textOf(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 }
 
 /**

@@ -106,7 +106,7 @@ export class SignInPage {
       const address = signInAddress(error.responseStatus.meta?.['sessionHost'], this.page);
       return address
         ? `A browser signs in to this service at ${address}, not at this address. Open that address and enter the key there.`
-        : error.responseStatus.message?.trim() || this.messages[403];
+        : (error.serviceMessage ?? this.messages[403]);
     }
     return this.messages[error.status] ?? error.message;
   }

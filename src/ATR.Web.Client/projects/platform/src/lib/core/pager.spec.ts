@@ -69,6 +69,14 @@ describe('Pager', () => {
     expect(new Pager().restarts(refusal(400, 'snapshot'))).toBe(false);
   });
 
+  it('does not restart, and does not throw, for a 400 whose errors are no list', () => {
+    const error = new ApiError(400, {
+      errorCode: 'ValidationException',
+      errors: 'cursor',
+    } as never);
+    expect(new Pager(['snapshot']).restarts(error)).toBe(false);
+  });
+
   it('restarts for a 400 that names the cursor without a message', () => {
     const error = new ApiError(400, {
       errorCode: 'ValidationException',

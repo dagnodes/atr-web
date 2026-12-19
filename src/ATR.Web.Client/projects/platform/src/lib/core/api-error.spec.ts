@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { createSession } from '../../api/functions';
 import { CreateSessionResponse } from '../../api/models';
-import { ApiError, isInvalidAnswer, unwrap } from './api-error';
+import { ApiError, isInvalidAnswer, isThrottled, unwrap } from './api-error';
 
 describe('unwrap', () => {
   let http: HttpClient;
@@ -115,6 +115,38 @@ describe('unwrap', () => {
     await expect(pending).resolves.toEqual(result);
   });
 
+  // The body is typed by a cast: where a message is no string, the error still carries its status, by which a page
+  // tells a 429 and a failed 2xx from the rest.
+  it.each([[5], [['refused']], [{ text: 'refused' }], [true]])(
+    'keeps the status of a 429 whose message is %j',
+    async (message) => {
+      const pending = call();
+      backend
+        .expectOne('/api/session')
+        .flush(
+          { responseStatus: { errorCode: 'QuotaExceeded', message } },
+          { status: 429, statusText: 'Too Many Requests' },
+        );
+      const error = (await pending.catch((thrown: unknown) => thrown)) as ApiError;
+      expect(error).toBeInstanceOf(ApiError);
+      expect(isThrottled(error)).toBe(true);
+      expect(error.responseStatus?.errorCode).toBe('QuotaExceeded');
+      expect(error.serviceMessage).toBeUndefined();
+      expect(error.message).toBe('The request failed with status 429.');
+    },
+  );
+
+  it('keeps the status of a 200 that carries an error whose message is no string', async () => {
+    const pending = call();
+    backend.expectOne('/api/session').flush({
+      result: { expiresAt: '2027-03-12T10:00:00Z' },
+      responseStatus: { errorCode: 'Conflict', message: ['x'] },
+    });
+    const error = (await pending.catch((thrown: unknown) => thrown)) as ApiError;
+    expect(error).toBeInstanceOf(ApiError);
+    expect(isInvalidAnswer(error)).toBe(true);
+  });
+
   it('throws an ApiError for a 200 without a result', async () => {
     const pending = call();
     backend.expectOne('/api/session').flush({});
@@ -125,10 +157,34 @@ describe('unwrap', () => {
 });
 
 describe('ApiError', () => {
-  it("takes the service's message as its own", () => {
-    expect(new ApiError(403, { errorCode: 'Forbidden', message: 'refused' }).message).toBe(
-      'refused',
-    );
+  it("takes the service's message as its own, without the white space around it", () => {
+    const error = new ApiError(403, { errorCode: 'Forbidden', message: ' refused\n' });
+    expect(error.message).toBe('refused');
+    expect(error.serviceMessage).toBe('refused');
+  });
+
+  // Errors that are no list of objects name no field: a list is searched, and `find` of another value would throw.
+  it.each([['cursor'], [5], [{ fieldName: 'cursor' }], [[null, 'cursor', 5]], [null], [undefined]])(
+    'names no field where the errors are %j',
+    (errors) => {
+      const error = new ApiError(400, { errorCode: 'ValidationException', errors } as never);
+      expect(error.namesField('cursor')).toBe(false);
+      expect(error.fieldError('cursor')).toBeUndefined();
+    },
+  );
+
+  it('names the field of an error that stands beside values that are no error', () => {
+    const errors = [null, 5, { errorCode: 'Invalid', fieldName: 'cursor', message: 'refused' }];
+    const error = new ApiError(400, { errorCode: 'ValidationException', errors } as never);
+    expect(error.namesField('cursor')).toBe(true);
+    expect(error.fieldError('cursor')).toBe('refused');
+  });
+
+  it('gives no message for a field whose message is no string', () => {
+    const errors = [{ errorCode: 'Invalid', fieldName: 'cursor', message: 5 }];
+    const error = new ApiError(400, { errorCode: 'ValidationException', errors } as never);
+    expect(error.namesField('cursor')).toBe(true);
+    expect(error.fieldError('cursor')).toBeUndefined();
   });
 
   // A page shows the message as its line, and a line that is empty is no line.
@@ -138,9 +194,13 @@ describe('ApiError', () => {
     ['a null message', { errorCode: 'Forbidden', message: null }],
     ['an empty message', { errorCode: 'Forbidden', message: '' }],
     ['a message of white space', { errorCode: 'Forbidden', message: ' \t\n' }],
+    ['a number as its message', { errorCode: 'Forbidden', message: 5 }],
+    ['a list as its message', { errorCode: 'Forbidden', message: ['refused'] }],
+    ['an object as its message', { errorCode: 'Forbidden', message: { text: 'refused' } }],
   ])('names the status where the service gave %s', (_, responseStatus) => {
-    const error = new ApiError(403, responseStatus);
+    const error = new ApiError(403, responseStatus as never);
     expect(error.message).toBe('The request failed with status 403.');
+    expect(error.serviceMessage).toBeUndefined();
     expect(error.responseStatus).toBe(responseStatus);
   });
 });

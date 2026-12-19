@@ -161,7 +161,7 @@ describe('SignInPage', () => {
     expect(alert).not.toContain('refused this page as the origin');
   });
 
-  it.each([[''], ['  '], [undefined]])(
+  it.each([[''], ['  '], [undefined], [5], [['server text']], [{ text: 'server text' }]])(
     'says the line of a 403 when the refusal of this host name carries the message %j and no host',
     async (message) => {
       await open();
@@ -176,6 +176,34 @@ describe('SignInPage', () => {
       expect(page().querySelector('[role=alert]')?.textContent).toContain(
         'refused this page as the origin',
       );
+    },
+  );
+
+  it("says the service's message when the refusal of this host name carries one and no host", async () => {
+    await open();
+    await submit(KEY);
+    backend
+      .expectOne('/api/session')
+      .flush(
+        { responseStatus: { errorCode: 'WrongSessionHost', message: ' server text ' } },
+        { status: 403, statusText: 'X' },
+      );
+    await fixture.whenStable();
+    expect(page().querySelector('[role=alert]')?.textContent).toBe('server text');
+  });
+
+  it.each([[5], [['server text']]])(
+    'says that the answer was invalid when a 200 carries an error whose message is %j',
+    async (message) => {
+      await open();
+      await submit(KEY);
+      backend.expectOne('/api/session').flush({
+        result: { expiresAt: '2027-03-12T10:00:00Z' },
+        responseStatus: { errorCode: 'Conflict', message },
+      });
+      await fixture.whenStable();
+      expect(page().querySelector('[role=alert]')?.textContent).toBe(INVALID_ANSWER);
+      expect(button().disabled).toBe(false);
     },
   );
 
