@@ -11,9 +11,11 @@ namespace ATR.Web.Platform.Endpoints;
 /// a getter or a converter (<see cref="EndpointConventions.ProducesEnvelope{TEnvelope}"/>).
 /// <para>The body is written to the connection a segment at a time, each after the one before it left the
 /// server's buffer, so the server does not hold a second copy of a long answer while a client reads it. The
-/// listener counts its minimum send rate for each write, which for a segment comes to the grace period, so the
-/// time the whole answer has is kept here: <see cref="Listen.TimeToSend"/> of its length by the injected clock,
-/// after which the connection is closed and the request gives back the memory and the place it holds.</para>
+/// listener's minimum send rate gives each write its grace period at the least, counted from that write, so it
+/// closes the connection of a client that leaves one segment waiting longer, and not of one that takes each
+/// segment inside it, however long the whole answer then takes. The time the whole answer has is kept here:
+/// <see cref="Listen.TimeToSend"/> of its length by the injected clock, after which the connection is closed and
+/// the request gives back the memory and the place it holds.</para>
 /// </summary>
 internal sealed partial class WholeEnvelopeResult(WholeEnvelopeBody body) : IResult
 {

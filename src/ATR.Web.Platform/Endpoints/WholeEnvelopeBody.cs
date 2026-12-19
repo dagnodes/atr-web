@@ -24,8 +24,8 @@ internal sealed class WholeEnvelopeBody : IBufferWriter<byte>
     internal const int SegmentBytes = 64 * 1024;
 
     /// <summary>The characters of a string written in one call. A longer string is written in segments of this
-    /// many: for each the writer rents six times as many characters at the most and asks the body for three
-    /// bytes for each of those, which is under <see cref="SegmentBytes"/>.</summary>
+    /// many: to escape one the writer rents six times as many characters at the most, an array of 24 KiB, which
+    /// is what the shared pool then keeps for a thread in place of one sized by the whole string.</summary>
     internal const int SegmentCharacters = 2048;
 
     // The application's options and the converter below, made once for each options instance. The application's

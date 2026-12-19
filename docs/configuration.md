@@ -42,8 +42,8 @@ at one time. `Concurrency:MaxRequests` is that count:
   shows the answer's message and reads again on its next refresh; a script waits and asks again.
 - A request without an accepted credential does not wait and does not take a place: the sign-in, the sign-out,
   `/up`, the client's files and every 401.
-- The journal has one line a minute while requests are refused, which names the count and this key, and one line
-  for each connection closed over an answer that was not taken.
+- The journal has one line a minute while requests are refused, which names the count and its setting, and one line
+  for each connection the service closes at the end of an answer's time.
 
 The default of 4 serves the pages of a few readers, which read one or two requests each on a refresh: with the
 captures of an ordinary host an answer takes milliseconds, and a request that waits does so for as long. The count
@@ -57,11 +57,11 @@ over to one process; and the runtime's heap held to 384 MiB, which is what it ta
 
 | `Concurrency:MaxRequests` | Answers | Peak resident memory |
 |---|---|---|
-| 4 | every request answered, a 503 `ServiceBusy` among them where a batch took longer than the wait | 410 MiB |
-| 8 | every request answered | 499 MiB |
-| 100, a place for each connection | 500s for lack of memory in most batches; the process ended in two | up to 503 MiB |
+| 4 | every request answered, a 503 `ServiceBusy` among them where a batch took longer than the wait | 431 MiB |
+| 8 | as at 4 | 499 MiB |
+| 100, a place for each connection | 500s for lack of memory in four of the measure's six cases, and the process ended in a fifth | 503 MiB |
 
-An idle backend holds about 85 MiB, so a place comes to about 80 MiB of the peak at the default. The measure did
+An idle backend holds about 85 MiB, so a place comes to about 90 MiB of the peak at the default. The measure did
 not run under a cgroup, where the kernel counts the memory and ends a process at the limit.
 
 A host with more readers raises the count and the memory together, in one drop-in, with 100 MiB of `MemoryMax` for
