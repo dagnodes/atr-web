@@ -301,7 +301,9 @@ export class ReportPage {
     const value = select.value;
     // The value is the element's, which a script or an extension can set to an option the page did not render. For
     // a value that is not a severity, the filter stays, no request is sent, and the element shows the filter again.
-    if (value !== '' && !isSeverity(value)) {
+    // So it is for an element left without a selection, by a value none of its options has: its value then reads as
+    // the empty string, which is the option "all".
+    if (select.selectedIndex < 0 || (value !== '' && !isSeverity(value))) {
       select.value = this.severity() ?? '';
       return;
     }

@@ -752,6 +752,36 @@ describe('ReportPage', () => {
     },
   );
 
+  // A value that none of the element's options has leaves the element without a selection, and its value reads as
+  // the empty string, which is the option "all".
+  it('sends nothing and keeps the filter selected when the selector is left without a selection', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1', 'c1'));
+    await fixture.whenStable();
+    const select = element.querySelector('select')!;
+    select.value = 'unreadable';
+    select.dispatchEvent(new Event('change'));
+    records().flush(page('r5', 'c5'));
+    await fixture.whenStable();
+
+    select.value = 'critical';
+    expect(select.selectedIndex).toBe(-1);
+    expect(select.value).toBe('');
+    select.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    // backend.verify() in afterEach fails on the unfiltered request this change would send.
+    expect(select.value).toBe('unreadable');
+    expect(text(element)).toContain('/opt/r5');
+    expect(text(element)).not.toContain('filter before this one');
+
+    select.selectedIndex = 0;
+    select.dispatchEvent(new Event('change'));
+    const all = records();
+    expect(all.request.params.get('severity')).toBeNull();
+    all.flush(page('r1', 'c1'));
+  });
+
   it.each(['degraded', 'constructor', '__proto__'])(
     'shows the verdict %s as an unknown verdict with the token, not as Clean and not empty',
     async (verdict) => {
