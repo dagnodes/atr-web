@@ -93,6 +93,7 @@ const NOT_COLLECTED = 'This report has not been collected yet.';
 const OUTPUT_UNAVAILABLE = 'The output of this capture is not available; its verdict says why.';
 const STREAM_TOO_LARGE = "A captured stream exceeds the service's size limit.";
 const RECORDS_UNAVAILABLE = 'Records are unavailable.';
+const RELOAD_ON_REFRESH = 'Records will reload on the next refresh.';
 
 /** A report with records to read (`isReading`). */
 type Reading = AtrReportDetail & { snapshotId: string; counts: AtrRecordSeverityCounts };
@@ -314,8 +315,10 @@ interface Rows {
           @if (unavailable(); as line) {
             <p class="mt-4 text-slate-500">{{ line }}</p>
           }
-        } @else if (!recordsFailure() && !throttled()) {
+        } @else if (loadingRecords()) {
           <p class="mt-4 text-slate-500">Loading records…</p>
+        } @else if (!recordsFailure() && !throttled()) {
+          <p class="mt-4 text-slate-500">{{ reloadOnRefresh }}</p>
         }
       }
     } @else if (detailFailure(); as failure) {
@@ -376,6 +379,15 @@ export class ReportPage {
   /** True from a read of the report the service refused with a 429 until a read of it is answered. */
   private readonly detailRefused = signal(false);
   private readonly pending = signal<PendingRead | undefined>(undefined);
+  /**
+   * True while a page is on its way that no tick sent again. Without rows the page then says that records are
+   * loading; while a read waits for the tick, the failure or the quota's line says why, or a line of its own does.
+   */
+  protected readonly loadingRecords = computed(() => {
+    const pending = this.pending();
+    return pending !== undefined && pending.due === undefined;
+  });
+  protected readonly reloadOnRefresh = RELOAD_ON_REFRESH;
   protected readonly throttled = computed(
     () => this.detailRefused() || this.pending()?.due === 'refused',
   );
@@ -410,7 +422,9 @@ export class ReportPage {
         // requests, or a sign-out is ending them.
         if (pending?.due) {
           if (!inFlight(this.pageRequest)) {
-            this.readPage(pending.read, pending.due);
+            // A refused read stays refused, under its line, until it is answered. One a sign-out ended goes as
+            // a page asked for anew.
+            this.readPage(pending.read, pending.due === 'refused' ? 'refused' : undefined);
           }
         } else {
           this.readReport();
@@ -539,10 +553,10 @@ export class ReportPage {
   }
 
   /**
-   * Reads one page of records, in place of the page read before it. `due` is set for a read a tick sends again,
-   * which stays due until it is answered.
+   * Reads one page of records, in place of the page read before it. `due` is set for a refused read a tick sends
+   * again, which stays refused until it is answered.
    */
-  private readPage(read: PageRead, due?: 'refused' | 'ended'): void {
+  private readPage(read: PageRead, due?: 'refused'): void {
     const { cursor } = read.position;
     this.pageRequest?.unsubscribe();
     this.pending.set({ read, due });

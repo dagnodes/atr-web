@@ -31,6 +31,7 @@ const DISAGREEMENT =
 const NEWER_CAPTURE = 'A newer capture is available. Showing its first page.';
 const SAME_CAPTURE = 'Showing the first page of this capture again.';
 const OTHER_FILTER = 'those of the filter before';
+const RELOAD = 'Records will reload on the next refresh.';
 const STREAM_TOO_LARGE = "A captured stream exceeds the service's size limit.";
 
 type Report = Record<string, unknown>;
@@ -644,6 +645,22 @@ describe('ReportPage', () => {
       first.flush(page(ATTENTION, 'r1'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r1');
+    });
+
+    it('says that records are loading while a first page is on its way, under a refused refresh too', async () => {
+      const fixture = await open(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      const first = records();
+      expect(text(element)).toContain('Loading records…');
+
+      ticks.next();
+      reports().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+      expect(text(element)).toContain('Loading records…');
+      first.flush(page(ATTENTION, 'r1'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain('Loading');
     });
 
     it('sends one read of the report at a time', async () => {
@@ -1688,6 +1705,32 @@ describe('ReportPage', () => {
       expect(text(element)).toContain(SAME_CAPTURE);
     });
 
+    // The rows are gone and nothing is on its way: the page does not say that records are loading.
+    it('says that records reload on the next refresh when the read after a refused cursor fails', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush(GONE, { status: 410, statusText: 'Gone' });
+      await fixture.whenStable();
+      reports().flush({ result: {} });
+      await fixture.whenStable();
+      noRecords();
+      expect(text(element)).toContain(`${REFRESH_FAILED} ${INVALID_ANSWER}`);
+      expect(text(element)).not.toContain('Loading');
+      expect(text(element)).toContain(RELOAD);
+
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      const first = records();
+      await fixture.whenStable();
+      expect(text(element)).toContain('Loading records…');
+      expect(text(element)).not.toContain(RELOAD);
+      first.flush(page(ATTENTION, 'r1'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r1');
+      expect(text(element)).not.toContain(RELOAD);
+    });
+
     it('still reads the first page after a refused cursor when the read of the report is refused with a 429', async () => {
       const fixture = await shown(ATTENTION, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
@@ -1699,6 +1742,9 @@ describe('ReportPage', () => {
       await fixture.whenStable();
       expect(text(element)).toContain(THROTTLED);
       expect(text(element)).not.toContain('/opt/r1');
+      // The quota line says that the page reads again; the records have no line beside it.
+      expect(text(element)).not.toContain('Loading');
+      expect(text(element)).not.toContain(RELOAD);
 
       ticks.next();
       reports().flush(answer(ATTENTION));
@@ -1741,6 +1787,7 @@ describe('ReportPage', () => {
           noRecords();
           expect(text(element)).toContain(line);
           expect(text(element)).not.toContain('Loading');
+          expect(text(element)).not.toContain(RELOAD);
           expect(badge(element)).toBe('Needs attention');
 
           ticks.next();
@@ -2228,6 +2275,37 @@ describe('ReportPage, when a sign-out ends its reads', () => {
     backend.expectOne('/api/reports/layout').flush(answer(ATTENTION));
     await fixture.whenStable();
     expect(element.textContent).toContain('/opt/r1');
+  });
+
+  it('says that records reload on the next refresh after a sign-out ended a first page, and that they are loading once the tick sends it', async () => {
+    ticks.next();
+    backend.expectOne('/api/reports/layout').flush(answer(reading('attention', NEWER)));
+    const first = records();
+    await fixture.whenStable();
+    expect(element.textContent).toContain('Loading records…');
+
+    signOut();
+    expect(first.cancelled).toBe(true);
+    session().flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
+    await fixture.whenStable();
+    expect(element.textContent).not.toContain('Loading');
+    expect(element.textContent).toContain(RELOAD);
+
+    ticks.next();
+    const again = records();
+    expect(again.request.params.get('snapshot')).toBe(NEWER);
+    await fixture.whenStable();
+    expect(element.textContent).toContain('Loading records…');
+    expect(element.textContent).not.toContain(RELOAD);
+
+    // The page is on its way as any first page is: the tick after it reads the report and leaves it to finish.
+    ticks.next();
+    backend.expectNone(isRecords);
+    backend.expectOne('/api/reports/layout').flush(answer(reading('attention', NEWER)));
+    expect(again.cancelled).toBe(false);
+    again.flush(page(reading('attention', NEWER), 'r9'));
+    await fixture.whenStable();
+    expect(element.textContent).toContain('/opt/r9');
   });
 
   it('sends no read once the key page is open', async () => {
