@@ -37,13 +37,17 @@ const STREAM_TOO_LARGE = "A captured stream exceeds the service's size limit.";
 type Report = Record<string, unknown>;
 type Reading = 'attention' | 'clean' | 'unreadable';
 
-/** What the service states of a reading by its verdict: the exit that verdict comes from and counts that fold to it. */
+/**
+ * What the service states of a reading by its verdict: the exit that verdict comes from and counts that fold to it.
+ * Each has more than one page of 50, and more than one page under the severity of its verdict: an attention report
+ * has no unreadable row, since one would make it unreadable.
+ */
 const READINGS: Record<Reading, { exitCode: number; counts: Record<string, number> }> = {
-  attention: { exitCode: 4, counts: { attention: 3, unreadable: 0, info: 0, ok: 2 } },
-  clean: { exitCode: 0, counts: { attention: 0, unreadable: 0, info: 1, ok: 4 } },
-  unreadable: { exitCode: 5, counts: { attention: 1, unreadable: 1, info: 0, ok: 0 } },
+  attention: { exitCode: 4, counts: { attention: 60, unreadable: 0, info: 0, ok: 20 } },
+  clean: { exitCode: 0, counts: { attention: 0, unreadable: 0, info: 20, ok: 60 } },
+  unreadable: { exitCode: 5, counts: { attention: 30, unreadable: 60, info: 0, ok: 0 } },
 };
-/** The severity a row of a reading has, so a page's rows agree with its summary's verdict. */
+/** The severity a row of an unfiltered page has, so a page's rows agree with its summary's verdict. */
 const ROW_SEVERITY: Record<Reading, string> = {
   attention: 'attention',
   clean: 'ok',
@@ -106,15 +110,39 @@ function summary(report: Report): Report {
 }
 
 /**
- * One page of `report`'s records: its summary, and a row per id whose severity agrees with the report's verdict. A
- * page that disagrees with its report is a test's own, by `changes` to the summary.
+ * One page of `report`'s records, as the service would answer it: its summary, and rows of the severity asked for,
+ * or of the report's verdict without a filter. A page with a next cursor is a full one of 50 rows, the first with
+ * the id given; a page without one has the rows given, since the client does not count the rows of a last page. The
+ * helper refuses rows the report's counts do not have, so a filter that matches nothing is answered with no rows.
+ * A page that disagrees with its report is a test's own, by `changes` to the summary.
  */
-function page(report: Report, ids: string | string[], nextCursor?: string, changes: Report = {}) {
-  const severity = ROW_SEVERITY[report['verdict'] as Reading] ?? 'attention';
+function page(
+  report: Report,
+  ids: string | string[],
+  nextCursor?: string,
+  changes: Report = {},
+  filter?: string,
+) {
+  const severity = filter ?? ROW_SEVERITY[report['verdict'] as Reading] ?? 'attention';
+  const rows =
+    typeof ids !== 'string'
+      ? ids
+      : nextCursor
+        ? Array.from({ length: 50 }, (_, row) => (row === 0 ? ids : `${ids}.${row + 1}`))
+        : [ids];
+  const counts = report['counts'] as Record<string, number> | null | undefined;
+  if (counts && Object.keys(changes).length === 0) {
+    const matching = filter
+      ? (counts[filter] ?? 0)
+      : Object.values(counts).reduce((sum, count) => sum + count, 0);
+    if (rows.length > matching || (nextCursor !== undefined && matching <= 50)) {
+      throw new Error(`The report has ${matching} records under ${filter ?? 'no filter'}.`);
+    }
+  }
   return {
     result: {
       report: { ...summary(report), ...changes },
-      items: (typeof ids === 'string' ? [ids] : ids).map((recordId) => ({
+      items: rows.map((recordId) => ({
         recordId,
         severity,
         finding: 'mode-drift',
@@ -130,6 +158,16 @@ function page(report: Report, ids: string | string[], nextCursor?: string, chang
       ...(nextCursor ? { nextCursor } : {}),
     },
   };
+}
+
+/** One page of `report`'s records under the filter `severity`: rows of that severity alone. */
+function filteredPage(
+  report: Report,
+  severity: string,
+  ids: string | string[],
+  nextCursor?: string,
+) {
+  return page(report, ids, nextCursor, {}, severity);
 }
 
 /** A 400 that names one field of the request, as the service refuses a cursor or a pin. */
@@ -155,6 +193,8 @@ describe('ReportPage', () => {
    */
   async function open(first?: Report) {
     ticks = new Subject<void>();
+    // A test that fails can leave its module instantiated, and the tests after it would fail on configuring theirs.
+    TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       imports: [ReportPage],
       providers: [
@@ -239,18 +279,27 @@ describe('ReportPage', () => {
       const fixture = await shown(ATTENTION);
       const element = fixture.nativeElement as HTMLElement;
 
-      select(element, 'unreadable');
+      select(element, 'attention');
       const filtered = records();
-      expect(severityOf(filtered)).toBe('unreadable');
+      expect(severityOf(filtered)).toBe('attention');
       expect(snapshotOf(filtered)).toBe(FIRST);
-      filtered.flush(page(ATTENTION, 'r5', 'c5'));
+      filtered.flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
       await fixture.whenStable();
+      const shownSeverities = Array.from(element.querySelectorAll('tbody tr td:first-child')).map(
+        (cell) => cell.textContent?.trim(),
+      );
+      expect(shownSeverities).toHaveLength(50);
+      expect(new Set(shownSeverities)).toEqual(new Set(['attention']));
 
       button(element, 'Next').click();
       const next = records();
-      expect(severityOf(next)).toBeNull();
+      expect(next.request.params.keys().sort()).toEqual(['cursor', 'limit', 'snapshot']);
       expect(cursorOf(next)).toBe('c5');
-      next.flush(page(ATTENTION, 'r6'));
+      expect(snapshotOf(next)).toBe(FIRST);
+      next.flush(filteredPage(ATTENTION, 'attention', 'r6'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r6');
+      expect(text(element)).toContain('page 2');
     });
 
     it('reads the report again on a refresh and keeps the walk on its snapshot', async () => {
@@ -303,7 +352,7 @@ describe('ReportPage', () => {
     it('leaves what it held of one report when the route opens another', async () => {
       const fixture = await shown(ATTENTION, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
-      select(element, 'unreadable');
+      select(element, 'attention');
       records().flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
       await fixture.whenStable();
       expect(text(element)).toContain('refused by the service');
@@ -358,8 +407,8 @@ describe('ReportPage', () => {
         const fixture = await shown(ATTENTION, 'r1', 'c1');
         const element = fixture.nativeElement as HTMLElement;
         const control = element.querySelector('select')!;
-        select(element, 'unreadable');
-        records().flush(page(ATTENTION, 'r5', 'c5'));
+        select(element, 'attention');
+        records().flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
         await fixture.whenStable();
 
         control.add(new Option(value, value));
@@ -368,7 +417,7 @@ describe('ReportPage', () => {
         control.dispatchEvent(new Event('change'));
         await fixture.whenStable();
         // backend.verify() in afterEach fails on a records request this change would send.
-        expect(control.value).toBe('unreadable');
+        expect(control.value).toBe('attention');
         expect(text(element)).toContain('/opt/r5');
         expect(text(element)).not.toContain(OTHER_FILTER);
         expect(button(element, 'Next').disabled).toBe(false);
@@ -376,7 +425,7 @@ describe('ReportPage', () => {
         button(element, 'Next').click();
         const next = records();
         expect(cursorOf(next)).toBe('c5');
-        next.flush(page(ATTENTION, 'r6'));
+        next.flush(filteredPage(ATTENTION, 'attention', 'r6'));
       },
     );
 
@@ -386,8 +435,8 @@ describe('ReportPage', () => {
       const fixture = await shown(ATTENTION, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
       const control = element.querySelector('select')!;
-      select(element, 'unreadable');
-      records().flush(page(ATTENTION, 'r5', 'c5'));
+      select(element, 'attention');
+      records().flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
       await fixture.whenStable();
 
       control.value = 'critical';
@@ -396,7 +445,7 @@ describe('ReportPage', () => {
       control.dispatchEvent(new Event('change'));
       await fixture.whenStable();
       // backend.verify() in afterEach fails on the unfiltered request this change would send.
-      expect(control.value).toBe('unreadable');
+      expect(control.value).toBe('attention');
       expect(text(element)).toContain('/opt/r5');
       expect(text(element)).not.toContain(OTHER_FILTER);
 
@@ -412,7 +461,7 @@ describe('ReportPage', () => {
       const element = fixture.nativeElement as HTMLElement;
       expect(button(element, 'Next').disabled).toBe(false);
 
-      select(element, 'unreadable');
+      select(element, 'attention');
       await fixture.whenStable();
       // The page shown is still the unfiltered one, whose cursor would walk it under the new filter's name, and
       // a line says whose records they are for as long as the new filter's page is on its way.
@@ -420,7 +469,7 @@ describe('ReportPage', () => {
       expect(text(element)).toContain('/opt/r1');
       expect(text(element)).toContain(OTHER_FILTER);
 
-      records().flush(page(ATTENTION, 'r5', 'c5'));
+      records().flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
       await fixture.whenStable();
       expect(button(element, 'Next').disabled).toBe(false);
       expect(text(element)).not.toContain(OTHER_FILTER);
@@ -433,7 +482,7 @@ describe('ReportPage', () => {
       records().flush(page(ATTENTION, 'r2', 'c2'));
       await fixture.whenStable();
 
-      select(element, 'unreadable');
+      select(element, 'attention');
       const filtered = records();
       await fixture.whenStable();
       expect(button(element, 'Previous').disabled).toBe(true);
@@ -443,7 +492,7 @@ describe('ReportPage', () => {
       button(element, 'Previous').dispatchEvent(new Event('click'));
       noRecords();
       expect(filtered.cancelled).toBe(false);
-      filtered.flush(page(ATTENTION, 'r5'));
+      filtered.flush(filteredPage(ATTENTION, 'attention', 'r5'));
     });
   });
 
@@ -593,18 +642,18 @@ describe('ReportPage', () => {
     it('keeps the filter selected across captures', async () => {
       const fixture = await shown(ATTENTION);
       const element = fixture.nativeElement as HTMLElement;
-      select(element, 'unreadable');
-      records().flush(page(ATTENTION, 'r5'));
+      select(element, 'attention');
+      records().flush(filteredPage(ATTENTION, 'attention', 'r5'));
       await fixture.whenStable();
 
       ticks.next();
       reports().flush(answer(reading('attention', NEWER)));
       const first = records();
       expect(snapshotOf(first)).toBe(NEWER);
-      expect(severityOf(first)).toBe('unreadable');
+      expect(severityOf(first)).toBe('attention');
       first.flush(page(reading('attention', NEWER), 'r9'));
       await fixture.whenStable();
-      expect(element.querySelector('select')!.value).toBe('unreadable');
+      expect(element.querySelector('select')!.value).toBe('attention');
       expect(text(element)).toContain(NEWER_CAPTURE);
     });
 
@@ -840,7 +889,7 @@ describe('ReportPage', () => {
       ],
       [
         'a count that is missing',
-        { ...ATTENTION, counts: { attention: 3, unreadable: 0, info: 0 } },
+        { ...ATTENTION, counts: { attention: 60, unreadable: 0, info: 0 } },
       ],
     ])('takes a report with %s for no answer, and keeps what is shown', async (_name, broken) => {
       const fixture = await shown(ATTENTION);
@@ -890,10 +939,10 @@ describe('ReportPage', () => {
       ['verdict', { verdict: 'unreadable' }],
       ['snapshotErrorCode', { snapshotErrorCode: 'exit-fold-mismatch' }],
       ['counts, omitted', { counts: undefined }],
-      ['counts.attention', { counts: { attention: 4, unreadable: 0, info: 0, ok: 2 } }],
-      ['counts.unreadable', { counts: { attention: 3, unreadable: 1, info: 0, ok: 2 } }],
-      ['counts.info', { counts: { attention: 3, unreadable: 0, info: 1, ok: 2 } }],
-      ['counts.ok', { counts: { attention: 3, unreadable: 0, info: 0, ok: 3 } }],
+      ['counts.attention', { counts: { ...ATTENTION_COUNTS, attention: 61 } }],
+      ['counts.unreadable', { counts: { ...ATTENTION_COUNTS, unreadable: 1 } }],
+      ['counts.info', { counts: { ...ATTENTION_COUNTS, info: 1 } }],
+      ['counts.ok', { counts: { ...ATTENTION_COUNTS, ok: 21 } }],
     ])('shows no rows of a page whose summary differs in %s', async (_name, changes) => {
       const fixture = await open(ATTENTION);
       const element = fixture.nativeElement as HTMLElement;
@@ -1095,7 +1144,7 @@ describe('ReportPage', () => {
       records().flush(QUOTA, TOO_MANY);
       await fixture.whenStable();
 
-      select(element, 'unreadable');
+      select(element, 'attention');
       const filtered = records();
       expect(cursorOf(filtered)).toBeNull();
       await fixture.whenStable();
@@ -1107,7 +1156,7 @@ describe('ReportPage', () => {
       reports().flush(answer(ATTENTION));
       await fixture.whenStable();
       expect(filtered.cancelled).toBe(false);
-      filtered.flush(page(ATTENTION, 'r5'));
+      filtered.flush(filteredPage(ATTENTION, 'attention', 'r5'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r5');
     });
@@ -1116,7 +1165,7 @@ describe('ReportPage', () => {
       const fixture = await shown(ATTENTION, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
 
-      select(element, 'unreadable');
+      select(element, 'attention');
       records().flush(QUOTA, TOO_MANY);
       await fixture.whenStable();
       expect(text(element)).toContain(THROTTLED);
@@ -1130,9 +1179,9 @@ describe('ReportPage', () => {
 
       ticks.next();
       const again = records();
-      expect(severityOf(again)).toBe('unreadable');
+      expect(severityOf(again)).toBe('attention');
       expect(cursorOf(again)).toBeNull();
-      again.flush(page(ATTENTION, 'r5', 'c5'));
+      again.flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
       await fixture.whenStable();
       expect(text(element)).not.toContain(THROTTLED);
       expect(text(element)).not.toContain(OTHER_FILTER);
@@ -1142,7 +1191,7 @@ describe('ReportPage', () => {
       button(element, 'Next').click();
       const next = records();
       expect(cursorOf(next)).toBe('c5');
-      next.flush(page(ATTENTION, 'r6'));
+      next.flush(filteredPage(ATTENTION, 'attention', 'r6'));
     });
 
     it('says that the service limits the key when its first read of the report is refused with a 429, and recovers', async () => {
@@ -1503,7 +1552,7 @@ describe('ReportPage', () => {
         await fixture.whenStable();
         // The rows of the filter before stay until those of the filter selected arrive.
         expect(text(element)).toContain('/opt/r1');
-        again.flush(page(ATTENTION, 'r5', 'c5'));
+        again.flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
         await fixture.whenStable();
         expect(text(element)).toContain('/opt/r5');
         expect(text(element)).not.toContain(line);
@@ -1731,8 +1780,8 @@ describe('ReportPage', () => {
       expect(text(element)).toContain('/opt/r9');
 
       // A filter change ends the notice as a move does.
-      select(element, 'unreadable');
-      records().flush(page(reading('attention', NEWER), 'r5'));
+      select(element, 'attention');
+      records().flush(filteredPage(reading('attention', NEWER), 'attention', 'r5'));
       await fixture.whenStable();
       expect(text(element)).not.toContain(NEWER_CAPTURE);
     });
@@ -1885,7 +1934,7 @@ describe('ReportPage', () => {
         expect(snapshotOf(again)).toBe(FIRST);
         expect(severityOf(again)).toBe('attention');
         expect(cursorOf(again)).toBeNull();
-        again.flush(page(ATTENTION, 'r5'));
+        again.flush(filteredPage(ATTENTION, 'attention', 'r5'));
         await fixture.whenStable();
         expect(text(element)).toContain('/opt/r5');
       },
@@ -1927,7 +1976,7 @@ describe('ReportPage', () => {
       select(element, 'attention');
       const filtered = records();
       expect(severityOf(filtered)).toBe('attention');
-      filtered.flush(page(ATTENTION, 'r5'));
+      filtered.flush(filteredPage(ATTENTION, 'attention', 'r5'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r5');
       expect(text(element)).not.toContain('no such snapshot');
@@ -1936,7 +1985,7 @@ describe('ReportPage', () => {
     it('drops the rows of the filter before when the pin of a new filter is refused, and reads that filter on the tick', async () => {
       const fixture = await shown(ATTENTION, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
-      select(element, 'unreadable');
+      select(element, 'attention');
       records().flush(refusedField('snapshot', 'no such snapshot'), BAD_REQUEST);
       await fixture.whenStable();
       noReports();
@@ -1947,9 +1996,9 @@ describe('ReportPage', () => {
       ticks.next();
       reports().flush(answer(reading('attention', NEWER)));
       const first = records();
-      expect(severityOf(first)).toBe('unreadable');
+      expect(severityOf(first)).toBe('attention');
       expect(snapshotOf(first)).toBe(NEWER);
-      first.flush(page(reading('attention', NEWER), 'r5'));
+      first.flush(filteredPage(reading('attention', NEWER), 'attention', 'r5'));
       await fixture.whenStable();
       expect(text(element)).not.toContain('no such snapshot');
       expect(text(element)).toContain('/opt/r5');
@@ -1990,15 +2039,23 @@ describe('ReportPage', () => {
       await fixture.whenStable();
       // The rows shown are still the unfiltered ones.
       expect(text(element)).not.toContain('No records');
-      records().flush(page(ATTENTION, []));
+      records().flush(filteredPage(ATTENTION, 'unreadable', []));
       await fixture.whenStable();
       expect(text(element)).toContain('No records match this filter.');
       expect(text(element)).not.toContain('No records.');
 
-      // The line is of the filter shown: back under "all", an empty page is not the filter's doing.
       select(element, '');
-      records().flush(page(ATTENTION, []));
+      records().flush(page(ATTENTION, 'r1'));
       await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r1');
+      expect(text(element)).not.toContain('No records');
+    });
+
+    // An answer the service does not give: no row without a filter, under counts that are not zero. The line is of
+    // the filter shown, and there is none for an empty page to be the doing of.
+    it('does not say that a filter left no records under an empty page without a filter, whatever the counts', async () => {
+      const fixture = await shown(ATTENTION, []);
+      const element = fixture.nativeElement as HTMLElement;
       expect(text(element)).toContain('No records.');
       expect(text(element)).not.toContain('match this filter');
     });
@@ -2007,7 +2064,7 @@ describe('ReportPage', () => {
       const fixture = await shown(ATTENTION);
       const element = fixture.nativeElement as HTMLElement;
       select(element, 'unreadable');
-      records().flush(page(ATTENTION, []));
+      records().flush(filteredPage(ATTENTION, 'unreadable', []));
       await fixture.whenStable();
       expect(text(element)).toContain('No records match this filter.');
 
@@ -2020,7 +2077,7 @@ describe('ReportPage', () => {
       expect(text(element)).toContain(OTHER_FILTER);
 
       ticks.next();
-      records().flush(page(ATTENTION, 'r5'));
+      records().flush(filteredPage(ATTENTION, 'attention', 'r5'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r5');
       expect(text(element)).not.toContain('No records match');
@@ -2214,6 +2271,7 @@ describe('ReportPage, when a sign-out ends its reads', () => {
 
   beforeEach(async () => {
     ticks = new Subject<void>();
+    TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       imports: [Shell],
       providers: [
@@ -2252,7 +2310,7 @@ describe('ReportPage, when a sign-out ends its reads', () => {
 
   it('sends the first page of a filter again on the tick after a sign-out the service refused, and nothing while it waits', async () => {
     const control = element.querySelector('select')!;
-    control.value = 'unreadable';
+    control.value = 'attention';
     control.dispatchEvent(new Event('change'));
     const filtered = records();
 
@@ -2272,9 +2330,9 @@ describe('ReportPage, when a sign-out ends its reads', () => {
     ticks.next();
     backend.expectNone('/api/reports/layout');
     const again = records();
-    expect(again.request.params.get('severity')).toBe('unreadable');
+    expect(again.request.params.get('severity')).toBe('attention');
     expect(again.request.params.get('cursor')).toBeNull();
-    again.flush(page(ATTENTION, 'r5', 'c5'));
+    again.flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
     await fixture.whenStable();
     expect(element.textContent).toContain('/opt/r5');
     expect(element.textContent).not.toContain(OTHER_FILTER);
@@ -2361,7 +2419,7 @@ describe('ReportPage, when a sign-out ends its reads', () => {
 
   it('sends no read once the key page is open', async () => {
     const control = element.querySelector('select')!;
-    control.value = 'unreadable';
+    control.value = 'attention';
     control.dispatchEvent(new Event('change'));
     const filtered = records();
 
