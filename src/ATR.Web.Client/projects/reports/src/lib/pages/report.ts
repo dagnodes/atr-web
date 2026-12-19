@@ -422,7 +422,7 @@ export class ReportPage {
    * failed page is read again on a tick: a read of the report that was on its way when the page failed answers
    * before one, and would ask for the page again with what the service has just refused.
    */
-  private isRetryDeferred = false;
+  private isPageRetryDeferred = false;
   private reportSubscription?: Subscription;
   private recordsSubscription?: Subscription;
 
@@ -436,12 +436,12 @@ export class ReportPage {
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
         this.now.set(Date.now());
-        this.isRetryDeferred = false;
+        this.isPageRetryDeferred = false;
         const pending = this.pendingPage();
         // One request for the tick. A page that is due again goes first, and alone: the service is limiting
         // requests, or a sign-out is ending them.
         if (pending?.retryReason) {
-          if (!inFlight(this.recordsSubscription)) {
+          if (!isRequestInFlight(this.recordsSubscription)) {
             // A refused read stays refused, under its line, until it is answered. One a sign-out ended goes as
             // a page asked for anew.
             this.loadRecordsPage(
@@ -484,19 +484,19 @@ export class ReportPage {
 
   protected loadNextPage(page: QueryAtrReportRecordsResponse): void {
     if (page.nextCursor) {
-      this.move(this.pager.next(page.nextCursor));
+      this.loadPageAt(this.pager.next(page.nextCursor));
     }
   }
 
   protected loadPreviousPage(): void {
     const position = this.pager.previous();
     if (position) {
-      this.move(position);
+      this.loadPageAt(position);
     }
   }
 
   /** Reads another page of the walk the rows shown belong to; while they are of another filter, there is none. */
-  private move(position: PagePosition): void {
+  private loadPageAt(position: PagePosition): void {
     const report = this.detail();
     const displayed = this.displayedPage();
     if (report && isQueryableRecordsReport(report) && displayed && !this.hasFilterMismatch()) {
@@ -517,7 +517,7 @@ export class ReportPage {
 
   /** Reads the report's latest capture, unless a read of it is on its way. */
   private loadReportDetail(): void {
-    if (inFlight(this.reportSubscription)) {
+    if (isRequestInFlight(this.reportSubscription)) {
       return;
     }
     this.isLoadingReport.set(true);
@@ -537,7 +537,7 @@ export class ReportPage {
     this.isReportThrottled.set(false);
     // The answer is typed by a cast. One without a report, with the report of another name than the route's, or
     // without what the page decides by, is no answer to what the page asked, and what is shown stays.
-    if (!isReportOf(report, this.name())) {
+    if (!hasRequiredReportFields(report, this.name())) {
       this.detailFailure.set(INVALID_ANSWER);
       return;
     }
@@ -552,13 +552,12 @@ export class ReportPage {
       this.replacedSnapshotId = undefined;
       return;
     }
-    // The first page under the filter selected is owed while no rows are shown, and while the rows shown are of
+    // The first page under the filter selected is needed while no rows are shown, and while the rows shown are of
     // the filter before, whose own first page failed. A pending read is that page, and is left to finish: asking
     // again would end it, and a first page slower than a tick would never arrive. A page that failed waits for the
     // tick.
-    const displayed = this.displayedPage();
-    const owed = !displayed || displayed.severity !== this.selectedSeverity();
-    if (owed && !this.pendingPage() && !this.isRetryDeferred) {
+    const needsFirstPage = !this.displayedPage() || this.hasFilterMismatch();
+    if (needsFirstPage && !this.pendingPage() && !this.isPageRetryDeferred) {
       this.loadRecordsPage({
         snapshot: report.snapshotId,
         severity: this.selectedSeverity(),
@@ -590,7 +589,7 @@ export class ReportPage {
     const { cursor } = request.position;
     this.recordsSubscription?.unsubscribe();
     this.pendingPage.set({ request, retryReason });
-    this.isRetryDeferred = false;
+    this.isPageRetryDeferred = false;
     let answered = false;
     this.recordsSubscription = this.api
       .records(this.name(), {
@@ -624,14 +623,14 @@ export class ReportPage {
     this.pendingPage.set(undefined);
     // The answer is typed by a cast: without a summary to compare or a list of rows it is no answer.
     if (!page.report || !Array.isArray(page.items)) {
-      this.isRetryDeferred = true;
+      this.isPageRetryDeferred = true;
       this.recordsFailure.set(INVALID_ANSWER);
       return;
     }
     const report = this.detail();
     if (!report || !matchesReportState(report, page.report)) {
       this.clearRecordsState();
-      this.isRetryDeferred = true;
+      this.isPageRetryDeferred = true;
       this.recordsFailure.set(DISAGREEMENT);
       return;
     }
@@ -662,7 +661,7 @@ export class ReportPage {
       // A first page whose pin is refused: reading the report again at once would repeat without an end while the
       // service refuses, so the failure shows and the next tick reads again.
     }
-    this.isRetryDeferred = true;
+    this.isPageRetryDeferred = true;
     const line = getRequestErrorMessage(error);
     if (line) {
       this.recordsFailure.set(line);
@@ -677,7 +676,7 @@ export class ReportPage {
     this.recordsSubscription?.unsubscribe();
     this.pendingPage.set(undefined);
     this.recordsFailure.set(undefined);
-    this.isRetryDeferred = false;
+    this.isPageRetryDeferred = false;
     const displayed = this.displayedPage();
     if (displayed) {
       this.replacedSnapshotId = displayed.page.report.snapshotId ?? undefined;
@@ -692,23 +691,23 @@ function isSeverity(value: string): value is AtrRecordSeverity {
 }
 
 /** True while a request has been sent and not yet answered. */
-function inFlight(request: Subscription | undefined): boolean {
-  return request !== undefined && !request.closed;
+function isRequestInFlight(subscription: Subscription | undefined): boolean {
+  return subscription !== undefined && !subscription.closed;
 }
 
 /**
- * True for an answer the page can show as the report of `name`: what the page decides by has its type. The kind
+ * True for an answer the page can show as the report of `expectedName`: what the page decides by has its type. The kind
  * and the verdict are tokens, known to this client or not; `stale` is a boolean; a snapshot, where there is one, is
  * an id of the service's form, since it becomes the pin of a request, and the request builder throws on a string it
  * cannot encode; counts, where there are any, are the four numbers the page compares and adds up. What the page only
  * shows (the times, the version, the output) is not checked here.
  */
-function isReportOf(report: unknown, name: string): report is AtrReportDetail {
+function hasRequiredReportFields(report: unknown, expectedName: string): boolean {
   if (typeof report !== 'object' || report === null) {
     return false;
   }
   const {
-    name: itsName,
+    name: reportName,
     kind,
     verdict,
     stale,
@@ -716,24 +715,24 @@ function isReportOf(report: unknown, name: string): report is AtrReportDetail {
     counts,
   } = report as Record<string, unknown>;
   return (
-    itsName === name &&
-    isToken(kind) &&
-    isToken(verdict) &&
+    reportName === expectedName &&
+    isNonEmptyString(kind) &&
+    isNonEmptyString(verdict) &&
     typeof stale === 'boolean' &&
-    ((snapshotId ?? null) === null || isSnapshotId(snapshotId)) &&
-    ((counts ?? null) === null || isCounts(counts))
+    ((snapshotId ?? null) === null || isValidSnapshotId(snapshotId)) &&
+    ((counts ?? null) === null || areSeverityCountsValid(counts))
   );
 }
 
-function isToken(value: unknown): value is string {
+function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value !== '';
 }
 
-function isSnapshotId(value: unknown): boolean {
+function isValidSnapshotId(value: unknown): boolean {
   return typeof value === 'string' && SNAPSHOT_ID.test(value);
 }
 
-function isCounts(counts: unknown): boolean {
+function areSeverityCountsValid(counts: unknown): boolean {
   return (
     typeof counts === 'object' &&
     counts !== null &&
