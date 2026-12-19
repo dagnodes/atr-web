@@ -9,6 +9,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { SessionApi, SessionState } from '@dagnodes/atr-web-platform';
 import { App } from './app';
+import { routes } from './app.routes';
 
 @Component({ template: '' })
 class Blank {}
@@ -84,9 +85,19 @@ describe('App', () => {
     ).not.toBeNull();
   });
 
-  it('renders the shell heading', () => {
+  it('names the application in the shell heading', () => {
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('h1')?.textContent).toContain('ATR Web');
+    expect(compiled.querySelector('h1')?.textContent).toBe('ATR Web Eye');
+  });
+
+  it("names the application in every page's title", () => {
+    expect(routes.map((route) => route.title)).toEqual([
+      'ATR Web Eye',
+      'ATR Web Eye — report',
+      'ATR Web Eye — sign in',
+      'ATR Web Eye — error',
+      'ATR Web Eye — not found',
+    ]);
   });
 
   it('signs out and opens the key page once the service expired the cookie', async () => {

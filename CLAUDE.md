@@ -137,7 +137,9 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
 - Angular: standalone components, signals, zoneless, built-in control flow, functional interceptors, Tailwind 4
   utilities without a component CSS framework. A token of an answer or a segment of the address is looked up in
   a record with the platform's `ownValue`, not by indexing it, and a token outside the record is shown as unknown
-  with the token: the service can be newer than the client a tab holds.
+  with the token: the service can be newer than the client a tab holds. An application's `styles.css` imports the
+  platform's (`projects/platform/src/styles.css`), which brings in Tailwind and the base rules the applications
+  share, the pointer over a button among them: such a rule is written there once, not in each application.
 
 ## Commands
 

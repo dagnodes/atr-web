@@ -12,79 +12,176 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import {
   ApiError,
+  INVALID_ANSWER,
   PagePosition,
   Pager,
   REFRESH,
+  REFRESH_FAILED,
   THROTTLED,
+  isInvalidAnswer,
   isThrottled,
   ownValue,
 } from '@dagnodes/atr-web-platform';
-import { Subscription } from 'rxjs';
+import { Subscription, finalize } from 'rxjs';
 import {
-  AtrReportDetail,
   AtrRecordSeverity,
+  AtrRecordSeverityCounts,
+  AtrReportDetail,
+  AtrReportSummary,
+  AtrReportVerdict,
   QueryAtrReportRecordsResponse,
 } from '../../api/models';
 import { ReportsApi } from '../core/reports-api';
 import { LastChecked } from '../shared/last-checked';
 import { RawText } from '../shared/raw-text';
+import { isKnownKind } from '../shared/report-kind';
 import { VerdictBadge } from '../shared/verdict-badge';
 
 const PAGE_SIZE = 50;
+/** The form of a snapshot's id, as the contract states it for the `snapshot` parameter of a records request. */
+const SNAPSHOT_ID = /^[0-9]{8}T[0-9]{6}Z$/;
 /**
  * The filter's options in the order shown, each severity with its label. A token added to the generated union does
- * not compile until it has an entry here, and `filter` refuses a value that is not a key of this record.
+ * not compile until it has an entry here, and `applySeverityFilter` refuses a value that is not a key of this
+ * record.
  */
 const SEVERITIES: Record<AtrRecordSeverity, string> = {
   attention: 'attention',
   unreadable: 'unreadable',
   info: 'info',
   ok: 'ok',
+} satisfies Record<keyof AtrRecordSeverityCounts, string>;
+/**
+ * The severities, which are also the members of a report's counts: the record above is checked against both, so
+ * a count the contract adds does not compile until it is a severity here, and is then compared with the others.
+ */
+const SEVERITY_TOKENS = Object.keys(SEVERITIES) as (keyof AtrRecordSeverityCounts &
+  AtrRecordSeverity)[];
+
+/**
+ * Whether a property of a report's summary states what was captured, and so is compared between a report and its
+ * records. `stale` is not: it moves with the clock. A property the contract adds does not compile until it is
+ * listed here.
+ */
+const COMPARED_SUMMARY_FIELDS: Record<keyof AtrReportSummary, boolean> = {
+  name: true,
+  kind: true,
+  snapshotId: true,
+  collectedAt: true,
+  atrVersion: true,
+  exitCode: true,
+  verdict: true,
+  snapshotErrorCode: true,
+  counts: true,
+  stale: false,
 };
-const NEWER_SNAPSHOT =
-  'A newer snapshot replaced the one these pages came from; showing its first page.';
+
+/** Whether a verdict states what a report's records say, so that the records are there to load. */
+const VERDICTS_WITH_RECORDS: Record<AtrReportVerdict, boolean> = {
+  clean: true,
+  attention: true,
+  unreadable: true,
+  usageError: false,
+  failed: false,
+  notCollected: false,
+  malformed: false,
+};
+
+const NEWER_CAPTURE = 'A newer capture is available. Showing its first page.';
+const SAME_CAPTURE = 'Showing the first page of this capture again.';
 const OTHER_FILTER = 'The records below are those of the filter before this one.';
+const DISAGREEMENT =
+  'The report and its records describe different states. The page will retry within a minute.';
+const NO_SUCH_REPORT = 'No report has this name.';
+const NO_RECORDS = 'No records.';
+const NO_MATCH = 'No records match this filter.';
 const NOT_COLLECTED = 'This report has not been collected yet.';
 const OUTPUT_UNAVAILABLE = 'The output of this capture is not available; its verdict says why.';
+const STREAM_TOO_LARGE = "A captured stream exceeds the service's size limit.";
+const RECORDS_UNAVAILABLE = 'Records are unavailable.';
+const RELOAD_ON_REFRESH = 'Records will reload on the next refresh.';
 
-/** One page of records to read: the report whose snapshot it is of, and the walk's state once it is shown. */
-interface RecordsRead {
-  report: AtrReportDetail;
+/** A records report whose records the page can load, of which there may be none (`isQueryableRecordsReport`). */
+type QueryableRecordsReport = AtrReportDetail & {
+  snapshotId: string;
+  counts: AtrRecordSeverityCounts;
+};
+
+/** A page of records to load: the snapshot it is pinned to, its filter and its place in the walk. */
+interface RecordsPageRequest {
+  snapshot: string;
   severity: AtrRecordSeverity | undefined;
   /** The page's place in the walk, which the pager moves to once the page is shown. */
   position: PagePosition;
+}
+
+/**
+ * The request for a page that has no answer yet. `retryReason` is set once a tick is to send it again: `throttled`
+ * after a 429, under the quota's line, and `interrupted` after a request that ended without an answer, as the
+ * interceptor ends a page's requests when a sign-out starts.
+ */
+interface PendingRecordsRequest {
+  request: RecordsPageRequest;
+  retryReason: 'throttled' | 'interrupted' | undefined;
+}
+
+/** The rows shown: a page, the filter it was read with, and what the page says of the rows it took the place of. */
+interface DisplayedRecordsPage {
+  page: QueryAtrReportRecordsResponse;
+  severity: AtrRecordSeverity | undefined;
   notice: string | undefined;
 }
 
-/** A read of the page: the report, with the notice of a walk to restart, or one page of its records. */
-type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records' } & RecordsRead);
-
 /**
- * `/report/:name`. A records report is a table read one page at a time from the snapshot of the report shown: every
- * request names that `snapshot`, and the platform's pager keeps the cursor of every page shown, so "previous" re-reads
- * a page of the same snapshot. On a `REFRESH` tick the page reads the report again; a newer snapshot restarts the
- * walk at its first page, as does a request the service refuses (400 on `cursor` or `snapshot`, which the page names
- * to the pager, or 410 once the snapshot is pruned). A read the service refuses with a 429 leaves what is shown, under
- * a line that says so; the next tick sends that read again, as it was asked for, and a tick while it is on its way
- * sends nothing. A refused page is dropped once a report read names another snapshot than the page's, or none.
+ * `/report/:name`. The page holds two answers, each from a read of its own: the report, which is the latest one the
+ * service answered, and for a records report the rows of one page of it. **Rows are shown only under a report they
+ * agree with** (`matchesReportState`: every property of the summary but `stale`), so a badge never stands over the
+ * rows of another state of the report.
  *
- * The records' actions wait for a report that names its snapshot: before the report's first capture the filter is
- * disabled and sends nothing, so a page is never read from a capture the report shown does not name.
+ * A report is shown when it arrives, whatever its verdict. One that disagrees with the report before it ends what
+ * the page held of that report's records: the rows, the walk, their failure, and the page read in flight or due
+ * again. A report whose records can be loaded (`isQueryableRecordsReport`) and that has no rows shown then has its
+ * first page asked for, under the filter selected, unless a page of it is already asked for. A page is compared
+ * when it arrives, with the report shown then and not with the one it was asked under: it never sets the report,
+ * and one that disagrees is a failed read that leaves no rows.
  *
- * The filter the reader selects and the filter of the page shown are two values. They differ while the first page
- * of a new filter is on its way, and for as long as the service refuses it: the page shown is then the filter
- * before, which a line says, and its "previous" and "next" would walk that filter under the new one's name, so
- * both are disabled.
+ * Every records request names the `snapshot` of the report shown, and the platform's pager keeps the cursor of every
+ * page shown, so "previous" reads a page of the same snapshot again. A refused cursor or pin (a 410; a 400 that names
+ * `cursor` or `snapshot`) ends the walk. After a read that carried a cursor the report is read again at once and its
+ * first page follows; a first page whose pin is refused shows its failure and waits for the tick, since reading again
+ * at once would repeat for as long as the service refuses.
+ *
+ * On a `REFRESH` tick the page sends one request: the page read that is due again, or else the report. A 429 leaves
+ * what is shown under a line that says so, and the read it refused is due again until its own answer arrives: the
+ * report's until a report is answered, and a page's until that page is answered, a report that disagrees ends it,
+ * or the reader asks for another page. A read still on its way is left to finish, since sending it again would end
+ * it, and a read slower than a tick would then never be answered.
+ *
+ * A failure has the line of its read. The report's stays until a report is answered; the records' stays until rows
+ * are shown or the walk ends. While the filter selected still needs its first page after a page that failed, the
+ * retry for the same report waits for the next tick: a report that answers before that tick does not ask for the
+ * page, and one that answers after it does, whenever it was sent. A next or previous page that failed leaves the
+ * rows shown, and the reader asks again. A refused cursor does not wait: the report is read at once.
+ *
+ * The filter the reader selects and the filter of the rows shown are two values. They differ while the first page
+ * of a new filter is on its way, and for as long as the service refuses it: the rows shown are then the filter
+ * before, which a line says, and "previous" and "next" would walk that filter under the new one's name, so both are
+ * disabled. A first page of the filter selected that failed is read again as any failed first page is, after the
+ * next tick. The filter selected is kept while the report has no records to load, and the next that has is read
+ * with it.
  */
 @Component({
   selector: 'app-report',
   imports: [RouterLink, VerdictBadge, LastChecked, RawText],
   template: `
     <a routerLink="/" class="text-sm text-sky-700 underline">Overview</a>
-    @if (throttled()) {
+    @if (isAnyRequestThrottled()) {
       <p role="status" class="mt-2 text-sm text-amber-800">{{ throttledNotice }}</p>
     }
     @if (detail(); as report) {
+      @if (detailFailure(); as failure) {
+        <p role="alert" class="mt-2 text-sm text-rose-700">{{ refreshFailed }} {{ failure }}</p>
+      }
       <div class="mt-2 flex flex-wrap items-center gap-3">
         <h2 class="text-lg font-semibold text-slate-900">{{ report.name }}</h2>
         <app-verdict-badge [verdict]="report.verdict" />
@@ -114,7 +211,14 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
           report.stderr
         }}</pre>
       }
-      @if (report.kind === 'text') {
+      @if (!isKnownKind(report.kind)) {
+        <p class="mt-4 text-slate-500">
+          This client does not recognize report kind “{{ report.kind }}”.
+        </p>
+      } @else if (report.kind === 'text') {
+        @if (streamTooLarge()) {
+          <p class="mt-4 text-slate-500">{{ streamTooLargeLine }}</p>
+        }
         @if (report.text) {
           <pre class="mt-4 overflow-x-auto rounded border border-slate-200 bg-white p-3 text-xs">{{
             report.text
@@ -132,26 +236,31 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
           <select
             id="severity"
             class="rounded border border-slate-300 px-2 py-1 disabled:opacity-40"
-            [disabled]="!report.snapshotId"
-            (change)="filter($event)"
+            [disabled]="!canLoadRecords()"
+            (change)="applySeverityFilter($event)"
           >
-            <option value="" [selected]="!severity()">all</option>
+            <option value="" [selected]="!selectedSeverity()">all</option>
             @for (option of severities; track option[0]) {
-              <option [value]="option[0]" [selected]="severity() === option[0]">
+              <option [value]="option[0]" [selected]="selectedSeverity() === option[0]">
                 {{ option[1] }}
               </option>
             }
           </select>
-          @if (notice(); as notice) {
+          @if (displayedPage()?.notice; as notice) {
             <span class="text-amber-800">{{ notice }}</span>
           }
-          @if (otherFilter()) {
-            <span class="text-amber-800">{{ otherFilterNotice }}</span>
+          @if (hasFilterMismatch()) {
+            <span class="text-amber-800">{{ filterMismatchNotice }}</span>
           }
         </div>
-        @if (page(); as page) {
-          @if (page.items.length === 0) {
-            <p class="mt-4 text-slate-500">No records.</p>
+        @if (recordsFailure(); as failure) {
+          <p role="alert" class="mt-4 text-rose-700">{{ failure }}</p>
+        }
+        @if (displayedPage(); as displayed) {
+          @if (displayed.page.items.length === 0) {
+            <p class="mt-4 text-slate-500">
+              {{ getEmptyRecordsMessage(displayed, hasFilterMismatch()) }}
+            </p>
           } @else {
             <div class="mt-3 overflow-x-auto">
               <table class="w-full border-collapse text-left text-sm">
@@ -167,7 +276,7 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
                   </tr>
                 </thead>
                 <tbody>
-                  @for (record of page.items; track record.recordId) {
+                  @for (record of displayed.page.items; track record.recordId) {
                     <tr class="border-b border-slate-100 align-top">
                       <td class="p-2" [title]="record.code">
                         {{ record.severity }}
@@ -201,8 +310,8 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
             <button
               type="button"
               class="rounded border border-slate-300 px-3 py-1 disabled:opacity-40"
-              [disabled]="!pager.hasPrevious() || otherFilter()"
-              (click)="previous()"
+              [disabled]="!pager.hasPrevious() || hasFilterMismatch()"
+              (click)="loadPreviousPage()"
             >
               Previous
             </button>
@@ -210,23 +319,26 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
             <button
               type="button"
               class="rounded border border-slate-300 px-3 py-1 disabled:opacity-40"
-              [disabled]="!page.hasMore || otherFilter()"
-              (click)="next(page)"
+              [disabled]="!displayed.page.hasMore || hasFilterMismatch()"
+              (click)="loadNextPage(displayed.page)"
             >
               Next
             </button>
           </div>
-        } @else if (!report.snapshotId) {
-          <p class="mt-4 text-slate-500">{{ notCollected }}</p>
-        } @else if (!error() && !throttled()) {
+        } @else if (!canLoadRecords()) {
+          @if (recordsUnavailableMessage(); as line) {
+            <p class="mt-4 text-slate-500">{{ line }}</p>
+          }
+        } @else if (isLoadingRecords()) {
           <p class="mt-4 text-slate-500">Loading records…</p>
+        } @else if (!recordsFailure() && !isAnyRequestThrottled() && !isLoadingReport()) {
+          <p class="mt-4 text-slate-500">{{ reloadOnRefresh }}</p>
         }
       }
-    } @else if (!error() && !throttled()) {
+    } @else if (detailFailure(); as failure) {
+      <p role="alert" class="mt-4 text-rose-700">{{ failure }}</p>
+    } @else if (!isAnyRequestThrottled()) {
       <p class="mt-4 text-slate-500">Loading…</p>
-    }
-    @if (error(); as error) {
-      <p class="mt-4 text-rose-700">{{ error }}</p>
     }
   `,
 })
@@ -236,33 +348,83 @@ export class ReportPage {
   private readonly api = inject(ReportsApi);
   protected readonly now = signal(Date.now());
   protected readonly severities = Object.entries(SEVERITIES);
-  /** The report shown; for a records report, it and `page` are always of one snapshot. */
+  protected readonly isKnownKind = isKnownKind;
+  protected readonly getEmptyRecordsMessage = getEmptyRecordsMessage;
+  /** The latest report the service answered for this name. */
   protected readonly detail = signal<AtrReportDetail | undefined>(undefined);
-  protected readonly page = signal<QueryAtrReportRecordsResponse | undefined>(undefined);
+  /** True while the records of the report shown can be loaded: the filter and the walk are offered then alone. */
+  protected readonly canLoadRecords = computed(() => {
+    const report = this.detail();
+    return report !== undefined && isQueryableRecordsReport(report);
+  });
+  /** What the page says in place of records under a records report whose records cannot be loaded. */
+  protected readonly recordsUnavailableMessage = computed(() => {
+    const report = this.detail();
+    return report === undefined ? undefined : getRecordsUnavailableMessage(report);
+  });
+  /** True for a text report with a stream past the service's bound, which keeps what output it has under the line. */
+  protected readonly streamTooLarge = computed(() => {
+    const report = this.detail();
+    return report !== undefined && isStreamTooLarge(report);
+  });
+  /**
+   * The rows shown, which agree with `detail`. Everything else the page holds of the records (the walk, their
+   * failure, the read in flight or due again) is of the report shown too: `clearRecordsState` drops all of it at
+   * once.
+   */
+  protected readonly displayedPage = signal<DisplayedRecordsPage | undefined>(undefined);
   /** The filter the reader selected, which the next first page is read with. */
-  protected readonly severity = signal<AtrRecordSeverity | undefined>(undefined);
-  /** The filter `page` was read with. */
-  private readonly shownSeverity = signal<AtrRecordSeverity | undefined>(undefined);
-  /** True while the page shown is of another filter than the one selected. */
-  protected readonly otherFilter = computed(
-    () => this.page() !== undefined && this.severity() !== this.shownSeverity(),
-  );
-  protected readonly otherFilterNotice = OTHER_FILTER;
+  protected readonly selectedSeverity = signal<AtrRecordSeverity | undefined>(undefined);
+  /** True while the rows shown are of another filter than the one selected. */
+  protected readonly hasFilterMismatch = computed(() => {
+    const displayed = this.displayedPage();
+    return displayed !== undefined && displayed.severity !== this.selectedSeverity();
+  });
+  protected readonly filterMismatchNotice = OTHER_FILTER;
   protected readonly notCollected = NOT_COLLECTED;
   protected readonly outputUnavailable = OUTPUT_UNAVAILABLE;
-  /** The walk over the records of the snapshot shown; a refused `snapshot` pin restarts it as a refused cursor does. */
+  protected readonly streamTooLargeLine = STREAM_TOO_LARGE;
+  protected readonly refreshFailed = REFRESH_FAILED;
+  /** The walk over the records of the snapshot shown; a refused `snapshot` pin ends it as a refused cursor does. */
   protected readonly pager = new Pager(['snapshot']);
-  protected readonly notice = signal<string | undefined>(undefined);
-  protected readonly error = signal<string | undefined>(undefined);
+  /** The line of the last read of the report that failed, until a report is answered. */
+  protected readonly detailFailure = signal<string | undefined>(undefined);
+  /** The line of the last page read that failed, until rows are shown or the walk ends. */
+  protected readonly recordsFailure = signal<string | undefined>(undefined);
   /**
-   * The one read the service refused with a 429, kept with what the next refresh tick needs to send it again. It
-   * stays until that read is answered or the reader asks for something else, and the notice shows for as long.
+   * True while a read of the report is on its way. Without rows its answer asks for the first page, so the page
+   * does not say meanwhile that the records wait for the next refresh.
    */
-  private readonly refused = signal<Read | undefined>(undefined);
-  protected readonly throttled = computed(() => this.refused() !== undefined);
+  protected readonly isLoadingReport = signal(false);
+  /** True from a read of the report the service refused with a 429 until a read of it is answered. */
+  private readonly isReportThrottled = signal(false);
+  private readonly pendingPage = signal<PendingRecordsRequest | undefined>(undefined);
+  /**
+   * True while a page is on its way that no tick sent again. Without rows the page then says that records are
+   * loading; while a read waits for the tick, the failure or the quota's line says why, or a line of its own does.
+   */
+  protected readonly isLoadingRecords = computed(() => {
+    const pending = this.pendingPage();
+    return pending !== undefined && pending.retryReason === undefined;
+  });
+  protected readonly reloadOnRefresh = RELOAD_ON_REFRESH;
+  protected readonly isAnyRequestThrottled = computed(
+    () => this.isReportThrottled() || this.pendingPage()?.retryReason === 'throttled',
+  );
   protected readonly throttledNotice = THROTTLED;
-  private detailRequest?: Subscription;
-  private pageRequest?: Subscription;
+  /**
+   * The snapshot of rows the page dropped and the reader did not leave, until a first page takes their place and
+   * says so in its notice. While it is set no rows are shown, so the page that arrives is a first page.
+   */
+  private replacedSnapshotId: string | undefined;
+  /**
+   * True from a page read that failed until the next tick, or until a page is asked for or the walk ends. The
+   * failed page is read again on a tick: a read of the report that was on its way when the page failed answers
+   * before one, and would ask for the page again with what the service has just refused.
+   */
+  private isPageRetryDeferred = false;
+  private reportSubscription?: Subscription;
+  private recordsSubscription?: Subscription;
 
   constructor() {
     // Angular reuses the component from one report to the next; a new name opens that report.
@@ -274,29 +436,30 @@ export class ReportPage {
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
         this.now.set(Date.now());
-        const refused = this.refused();
-        // One request for the tick while the service is limiting them: the read that was refused. A read still on
-        // its way is left to finish, since sending it again would cancel it, and a read slower than a tick would
-        // then never be answered.
-        if (refused?.read === 'records') {
-          if (!inFlight(this.pageRequest)) {
-            this.loadRecordsPage(refused, true);
+        this.isPageRetryDeferred = false;
+        const pending = this.pendingPage();
+        // One request for the tick. A page that is due again goes first, and alone: the service is limiting
+        // requests, or a sign-out is ending them.
+        if (pending?.retryReason) {
+          if (!isRequestInFlight(this.recordsSubscription)) {
+            // A refused read stays refused, under its line, until it is answered. One a sign-out ended goes as
+            // a page asked for anew.
+            this.loadRecordsPage(
+              pending.request,
+              pending.retryReason === 'throttled' ? 'throttled' : undefined,
+            );
           }
-        } else if (refused) {
-          if (!inFlight(this.detailRequest)) {
-            this.loadReportDetail(refused.restart, true);
-          }
-        } else if (!inFlight(this.detailRequest)) {
-          this.loadReportDetail(undefined);
+        } else {
+          this.loadReportDetail();
         }
       });
     inject(DestroyRef).onDestroy(() => {
-      this.detailRequest?.unsubscribe();
-      this.pageRequest?.unsubscribe();
+      this.reportSubscription?.unsubscribe();
+      this.recordsSubscription?.unsubscribe();
     });
   }
 
-  protected filter(event: Event): void {
+  protected applySeverityFilter(event: Event): void {
     const select = event.target as HTMLSelectElement;
     const value = select.value;
     // The value is the element's, which a script or an extension can set to an option the page did not render. For
@@ -304,171 +467,221 @@ export class ReportPage {
     // So it is for an element left without a selection, by a value none of its options has: its value then reads as
     // the empty string, which is the option "all".
     if (select.selectedIndex < 0 || (value !== '' && !isSeverity(value))) {
-      select.value = this.severity() ?? '';
+      select.value = this.selectedSeverity() ?? '';
       return;
     }
     const severity = value === '' ? undefined : value;
-    this.severity.set(severity);
-    // A report without a snapshot has no records to filter; its first capture is read with the filter selected.
+    this.selectedSeverity.set(severity);
+    // Without records to load there is nothing to filter, and the element is disabled: a change it sends all the
+    // same selects the filter for the next report that has them, and reads nothing.
     const report = this.detail();
-    if (report?.snapshotId) {
-      this.loadRecordsPage({
-        report,
-        severity,
-        position: this.pager.first(),
-        notice: undefined,
-      });
+    if (report && isQueryableRecordsReport(report)) {
+      // The first page that follows is the reader's own, with nothing to say of rows it took the place of.
+      this.replacedSnapshotId = undefined;
+      this.loadRecordsPage({ snapshot: report.snapshotId, severity, position: this.pager.first() });
     }
   }
 
-  protected next(page: QueryAtrReportRecordsResponse): void {
-    const report = this.detail();
-    if (report && page.nextCursor && !this.otherFilter()) {
-      this.loadRecordsPage({
-        report,
-        severity: this.shownSeverity(),
-        position: this.pager.next(page.nextCursor),
-        notice: this.notice(),
-      });
+  protected loadNextPage(page: QueryAtrReportRecordsResponse): void {
+    if (page.nextCursor) {
+      this.loadPageAt(this.pager.next(page.nextCursor));
     }
   }
 
-  protected previous(): void {
-    const report = this.detail();
+  protected loadPreviousPage(): void {
     const position = this.pager.previous();
-    if (report && position && !this.otherFilter()) {
-      this.loadRecordsPage({
-        report,
-        severity: this.shownSeverity(),
-        position,
-        notice: this.notice(),
-      });
+    if (position) {
+      this.loadPageAt(position);
+    }
+  }
+
+  /** Reads another page of the walk the rows shown belong to; while they are of another filter, there is none. */
+  private loadPageAt(position: PagePosition): void {
+    const report = this.detail();
+    const displayed = this.displayedPage();
+    if (report && isQueryableRecordsReport(report) && displayed && !this.hasFilterMismatch()) {
+      this.loadRecordsPage({ snapshot: report.snapshotId, severity: displayed.severity, position });
     }
   }
 
   private open(): void {
-    this.detailRequest?.unsubscribe();
-    this.pageRequest?.unsubscribe();
+    this.reportSubscription?.unsubscribe();
     this.detail.set(undefined);
-    this.page.set(undefined);
-    this.error.set(undefined);
-    this.refused.set(undefined);
-    this.severity.set(undefined);
-    this.shownSeverity.set(undefined);
-    this.pager.reset();
-    this.notice.set(undefined);
-    this.loadReportDetail(undefined);
+    this.detailFailure.set(undefined);
+    this.isReportThrottled.set(false);
+    this.clearRecordsState();
+    this.replacedSnapshotId = undefined;
+    this.selectedSeverity.set(undefined);
+    this.loadReportDetail();
+  }
+
+  /** Reads the report's latest capture, unless a read of it is on its way. */
+  private loadReportDetail(): void {
+    if (isRequestInFlight(this.reportSubscription)) {
+      return;
+    }
+    this.isLoadingReport.set(true);
+    this.reportSubscription = this.api
+      .report(this.name())
+      // On an answer, a failure, and a request that is ended, by the page or by the interceptor.
+      .pipe(finalize(() => this.isLoadingReport.set(false)))
+      .subscribe({
+        next: ({ report }) => this.showReport(report),
+        error: (error: unknown) => this.failReport(error),
+      });
+  }
+
+  /** Shows the report answered, and ends or starts the loading of its records as the report says. */
+  private showReport(report: AtrReportDetail): void {
+    this.now.set(Date.now());
+    this.isReportThrottled.set(false);
+    // The answer is typed by a cast. One without a report, with the report of another name than the route's, or
+    // without what the page decides by, is no answer to what the page asked, and what is shown stays.
+    if (!hasRequiredReportFields(report, this.name())) {
+      this.detailFailure.set(INVALID_ANSWER);
+      return;
+    }
+    this.detailFailure.set(undefined);
+    const shown = this.detail();
+    this.detail.set(report);
+    if (shown && !matchesReportState(shown, report)) {
+      this.clearRecordsState();
+    }
+    if (!isQueryableRecordsReport(report)) {
+      // A notice is of rows that took the place of rows, which a report without records has none of.
+      this.replacedSnapshotId = undefined;
+      return;
+    }
+    // The first page under the filter selected is needed while no rows are shown, and while the rows shown are of
+    // the filter before, whose own first page failed. A pending read is that page, and is left to finish: asking
+    // again would end it, and a first page slower than a tick would never arrive. A page that failed waits for the
+    // tick.
+    const needsFirstPage = !this.displayedPage() || this.hasFilterMismatch();
+    if (needsFirstPage && !this.pendingPage() && !this.isPageRetryDeferred) {
+      this.loadRecordsPage({
+        snapshot: report.snapshotId,
+        severity: this.selectedSeverity(),
+        position: this.pager.first(),
+      });
+    }
+  }
+
+  private failReport(error: unknown): void {
+    if (isThrottled(error)) {
+      this.isReportThrottled.set(true);
+      return;
+    }
+    this.isReportThrottled.set(false);
+    const line =
+      error instanceof ApiError && error.status === 404
+        ? NO_SUCH_REPORT
+        : getRequestErrorMessage(error);
+    if (line) {
+      this.detailFailure.set(line);
+    }
   }
 
   /**
-   * Reads the report's latest capture. A records report of another snapshot than the one shown
-   * replaces it once its first page arrives; `restart` restarts the walk even on the same snapshot, with that notice.
-   * `resending` is true for the refused read the tick sends again, which stays the refused read until it is answered.
+   * Reads one page of records, in place of the page read before it. `retryReason` is set for a refused read a tick
+   * sends again, which stays refused until it is answered.
    */
-  private loadReportDetail(restart: string | undefined, resending = false): void {
-    this.detailRequest?.unsubscribe();
-    if (!resending) {
-      this.refused.set(undefined);
-    }
-    this.detailRequest = this.api.report(this.name()).subscribe({
-      next: ({ report }) => {
-        this.now.set(Date.now());
-        // A refused page of records is still to be sent again while its snapshot is the report's: this answer is
-        // not that page's. Once the report names another snapshot, or none, the page and its resend in flight are
-        // dropped: the service still reads a snapshot a request names after `current` stops linking to it, and the
-        // page would bring back what this answer replaced.
-        const refused = this.refused();
-        if (refused?.read === 'report') {
-          this.refused.set(undefined);
-        } else if (refused?.read === 'records' && refused.report.snapshotId !== report.snapshotId) {
-          this.pageRequest?.unsubscribe();
-          this.refused.set(undefined);
-        }
-        const shown = this.detail();
-        if (report.kind !== 'records' || !report.snapshotId) {
-          this.pageRequest?.unsubscribe();
-          this.page.set(undefined);
-          this.pager.reset();
-          this.detail.set(report);
-        } else if (restart !== undefined || shown?.snapshotId !== report.snapshotId) {
-          this.loadRecordsPage({
-            report,
-            severity: this.severity(),
-            position: this.pager.first(),
-            notice: restart ?? (shown?.snapshotId ? NEWER_SNAPSHOT : undefined),
-          });
-        } else {
-          this.detail.set(report);
-        }
-      },
-      error: (error: unknown) => {
-        if (isThrottled(error)) {
-          // The restart is kept with the read: the next tick must still leave a walk the service refused. A
-          // refused page of records stays the read to send again, since a tick sends one.
-          if (this.refused()?.read !== 'records') {
-            this.refused.set({ read: 'report', restart });
-          }
-          return;
-        }
-        this.fail(error);
-      },
-    });
-  }
-
-  /** Reads one page of a report's snapshot; the page, the report and the walk's state are shown together. */
-  private loadRecordsPage(read: RecordsRead, resending = false): void {
-    const { report, severity, position, notice } = read;
-    const { cursor } = position;
-    this.pageRequest?.unsubscribe();
-    if (!resending) {
-      this.refused.set(undefined);
-    }
-    this.pageRequest = this.api
-      .records(report.name, {
+  private loadRecordsPage(request: RecordsPageRequest, retryReason?: 'throttled'): void {
+    const { cursor } = request.position;
+    this.recordsSubscription?.unsubscribe();
+    this.pendingPage.set({ request, retryReason });
+    this.isPageRetryDeferred = false;
+    let answered = false;
+    this.recordsSubscription = this.api
+      .records(this.name(), {
         limit: PAGE_SIZE,
-        snapshot: report.snapshotId ?? undefined,
+        snapshot: request.snapshot,
         // A cursor carries the filter of the walk it belongs to.
-        severity: cursor ? undefined : severity,
+        severity: cursor ? undefined : request.severity,
         cursor,
       })
       .subscribe({
         next: (page) => {
-          this.detail.set(report);
-          this.pager.show(position);
-          this.shownSeverity.set(severity);
-          this.notice.set(notice);
-          this.page.set(page);
-          this.refused.set(undefined);
-          this.error.set(undefined);
+          answered = true;
+          this.showPage(request, page);
         },
         error: (error: unknown) => {
-          if (isThrottled(error)) {
-            this.refused.set({
-              read: 'records',
-              report,
-              severity,
-              position,
-              notice,
-            });
-            return;
+          answered = true;
+          this.failPage(request, error);
+        },
+        // A request that ends with neither is one the interceptor ended for a sign-out, which may yet be refused:
+        // the read is due again, so a filter selected or a page asked for is not lost with it.
+        complete: () => {
+          if (!answered) {
+            this.pendingPage.set({ request, retryReason: retryReason ?? 'interrupted' });
           }
-          if (this.pager.restarts(error)) {
-            this.loadReportDetail(NEWER_SNAPSHOT);
-            return;
-          }
-          this.fail(error);
         },
       });
   }
 
-  private fail(error: unknown): void {
-    this.refused.set(undefined);
-    if (error instanceof ApiError && error.status === 404) {
-      this.error.set('No report has this name.');
-    } else if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
-      this.error.set(error.message);
+  /** Shows a page that agrees with the report shown; one that does not is a failed read and leaves no rows. */
+  private showPage(request: RecordsPageRequest, page: QueryAtrReportRecordsResponse): void {
+    this.pendingPage.set(undefined);
+    // The answer is typed by a cast: without a summary to compare or a list of rows it is no answer.
+    if (!page.report || !Array.isArray(page.items)) {
+      this.isPageRetryDeferred = true;
+      this.recordsFailure.set(INVALID_ANSWER);
+      return;
     }
-    // Status 0 and 5xx open the error page through the interceptor.
+    const report = this.detail();
+    if (!report || !matchesReportState(report, page.report)) {
+      this.clearRecordsState();
+      this.isPageRetryDeferred = true;
+      this.recordsFailure.set(DISAGREEMENT);
+      return;
+    }
+    const notice =
+      this.replacedSnapshotId === undefined
+        ? undefined
+        : this.replacedSnapshotId === page.report.snapshotId
+          ? SAME_CAPTURE
+          : NEWER_CAPTURE;
+    this.replacedSnapshotId = undefined;
+    this.pager.show(request.position);
+    this.displayedPage.set({ page, severity: request.severity, notice });
+    this.recordsFailure.set(undefined);
+  }
+
+  private failPage(request: RecordsPageRequest, error: unknown): void {
+    if (isThrottled(error)) {
+      this.pendingPage.set({ request, retryReason: 'throttled' });
+      return;
+    }
+    this.pendingPage.set(undefined);
+    if (this.pager.restarts(error)) {
+      this.clearRecordsState();
+      if (request.position.cursor !== undefined) {
+        this.loadReportDetail();
+        return;
+      }
+      // A first page whose pin is refused: reading the report again at once would repeat without an end while the
+      // service refuses, so the failure shows and the next tick reads again.
+    }
+    this.isPageRetryDeferred = true;
+    const line = getRequestErrorMessage(error);
+    if (line) {
+      this.recordsFailure.set(line);
+    }
+  }
+
+  /**
+   * Drops what the page holds of the records: the rows, their failure, and the read in flight or due. The pager
+   * keeps its place, which nothing reads without rows: the next page shown is a first page, and sets it.
+   */
+  private clearRecordsState(): void {
+    this.recordsSubscription?.unsubscribe();
+    this.pendingPage.set(undefined);
+    this.recordsFailure.set(undefined);
+    this.isPageRetryDeferred = false;
+    const displayed = this.displayedPage();
+    if (displayed) {
+      this.replacedSnapshotId = displayed.page.report.snapshotId ?? undefined;
+      this.displayedPage.set(undefined);
+    }
   }
 }
 
@@ -478,6 +691,158 @@ function isSeverity(value: string): value is AtrRecordSeverity {
 }
 
 /** True while a request has been sent and not yet answered. */
-function inFlight(request: Subscription | undefined): boolean {
-  return request !== undefined && !request.closed;
+function isRequestInFlight(subscription: Subscription | undefined): boolean {
+  return subscription !== undefined && !subscription.closed;
+}
+
+/**
+ * True for an answer the page can show as the report of `expectedName`: what the page decides by has its type. The kind
+ * and the verdict are tokens, known to this client or not; `stale` is a boolean; a snapshot, where there is one, is
+ * an id of the service's form, since it becomes the pin of a request, and the request builder throws on a string it
+ * cannot encode; counts, where there are any, are the four numbers the page compares and adds up. What the page only
+ * shows (the times, the version, the output) is not checked here.
+ */
+function hasRequiredReportFields(report: unknown, expectedName: string): boolean {
+  if (typeof report !== 'object' || report === null) {
+    return false;
+  }
+  const {
+    name: reportName,
+    kind,
+    verdict,
+    stale,
+    snapshotId,
+    counts,
+  } = report as Record<string, unknown>;
+  return (
+    reportName === expectedName &&
+    isNonEmptyString(kind) &&
+    isNonEmptyString(verdict) &&
+    typeof stale === 'boolean' &&
+    ((snapshotId ?? null) === null || isValidSnapshotId(snapshotId)) &&
+    ((counts ?? null) === null || areSeverityCountsValid(counts))
+  );
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value !== '';
+}
+
+function isValidSnapshotId(value: unknown): boolean {
+  return typeof value === 'string' && SNAPSHOT_ID.test(value);
+}
+
+function areSeverityCountsValid(counts: unknown): boolean {
+  return (
+    typeof counts === 'object' &&
+    counts !== null &&
+    SEVERITY_TOKENS.every((token) => {
+      const count = (counts as Record<string, unknown>)[token];
+      return typeof count === 'number' && Number.isInteger(count) && count >= 0;
+    })
+  );
+}
+
+/**
+ * True for a report whose records the page can load: of kind `records`, with a snapshot to pin a page to, a verdict
+ * that states what the records say, and counts, which the service sets exactly where it has records. A text report
+ * shares the three verdicts and has no counts.
+ */
+function isQueryableRecordsReport(report: AtrReportDetail): report is QueryableRecordsReport {
+  return (
+    report.kind === 'records' &&
+    !!report.snapshotId &&
+    ownValue(VERDICTS_WITH_RECORDS, report.verdict) === true &&
+    !!report.counts
+  );
+}
+
+/**
+ * True when two summaries state one capture in one state: every compared property agrees, an omitted one and a null
+ * one alike. The service copies each of them from one reading of the capture, so a difference is two states of the
+ * report, and the rows of one are not shown under the other.
+ */
+function matchesReportState(left: AtrReportSummary, right: AtrReportSummary): boolean {
+  return (Object.keys(COMPARED_SUMMARY_FIELDS) as (keyof AtrReportSummary)[]).every(
+    (key) =>
+      !COMPARED_SUMMARY_FIELDS[key] ||
+      (key === 'counts'
+        ? severityCountsMatch(left.counts, right.counts)
+        : (left[key] ?? null) === (right[key] ?? null)),
+  );
+}
+
+function severityCountsMatch(
+  left: AtrRecordSeverityCounts | null | undefined,
+  right: AtrRecordSeverityCounts | null | undefined,
+): boolean {
+  return left && right
+    ? SEVERITY_TOKENS.every((token) => left[token] === right[token])
+    : !left && !right;
+}
+
+/** True for a capture with a stream longer than the service reads. The answer does not say which stream. */
+function isStreamTooLarge(report: AtrReportSummary): boolean {
+  return report.verdict === 'malformed' && report.snapshotErrorCode === 'stream-too-large';
+}
+
+/**
+ * What the page says in place of records under a records report whose records cannot be loaded, by its verdict and
+ * the code of its capture. Undefined for a verdict this client does not know: the badge says the token, and the
+ * page does not say of it what it says of a verdict it knows.
+ */
+function getRecordsUnavailableMessage(report: AtrReportSummary): string | undefined {
+  const lines: Record<AtrReportVerdict, string> = {
+    // A verdict that has records, without the snapshot or the counts that come with them: the service sends none.
+    clean: RECORDS_UNAVAILABLE,
+    attention: RECORDS_UNAVAILABLE,
+    unreadable: RECORDS_UNAVAILABLE,
+    usageError: `The command reported a usage error. ${RECORDS_UNAVAILABLE}`,
+    failed:
+      report.snapshotErrorCode === 'timed-out'
+        ? `Collection timed out. ${RECORDS_UNAVAILABLE}`
+        : `Collection failed. ${RECORDS_UNAVAILABLE}`,
+    notCollected: NOT_COLLECTED,
+    malformed: isStreamTooLarge(report)
+      ? `${STREAM_TOO_LARGE} ${RECORDS_UNAVAILABLE}`
+      : `The capture is malformed. ${RECORDS_UNAVAILABLE}`,
+  };
+  return ownValue(lines, report.verdict);
+}
+
+/**
+ * What the page says under rows that are none. A report whose counts are all zero has no records under any filter;
+ * otherwise an empty page under a filter says that the filter left none, since the service counts before it filters.
+ * While another filter is selected, the line names the filter of the rows: "this filter" would read as the one the
+ * selector shows.
+ */
+function getEmptyRecordsMessage(
+  displayed: DisplayedRecordsPage,
+  hasFilterMismatch: boolean,
+): string {
+  const counts = displayed.page.report.counts;
+  if (
+    displayed.severity === undefined ||
+    !counts ||
+    !SEVERITY_TOKENS.some((token) => counts[token])
+  ) {
+    return NO_RECORDS;
+  }
+  return hasFilterMismatch
+    ? `No records match the ${SEVERITIES[displayed.severity]} filter.`
+    : NO_MATCH;
+}
+
+/**
+ * The line of a failed read. A 2xx that is no answer has the platform's line and not its own message, which names
+ * a status that is not what failed. Status 0 and 5xx have none here: they open the error page through the
+ * interceptor.
+ */
+function getRequestErrorMessage(error: unknown): string | undefined {
+  if (isInvalidAnswer(error)) {
+    return INVALID_ANSWER;
+  }
+  return error instanceof ApiError && error.status >= 400 && error.status < 500
+    ? error.message
+    : undefined;
 }

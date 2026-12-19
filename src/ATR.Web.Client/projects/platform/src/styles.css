@@ -1,0 +1,16 @@
+/*
+ * @dagnodes/atr-web-platform: the stylesheet an application imports in the first line of its own. It brings in
+ * Tailwind and the base rules the applications share, so a rule here holds in each of them without being written
+ * again.
+ */
+@import 'tailwindcss';
+
+/*
+ * A button that can be pressed shows the pointer, as a link does: Tailwind 4 leaves a button the default cursor.
+ * The libraries' buttons are native ones, so no `role` is matched.
+ */
+@layer base {
+  button:not(:disabled):not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+}

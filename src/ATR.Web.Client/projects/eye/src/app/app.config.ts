@@ -6,7 +6,7 @@ import { routes } from './app.routes';
 
 /** What the platform's pages say of ATR Eye: its name, its key, its unit and the snapshot it reads. */
 const TEXTS: PlatformTexts = {
-  application: 'ATR Web',
+  application: 'ATR Web Eye',
   keyPurpose: "The reports describe this host's security state, so reading them needs an API key.",
   keyFile: { writtenBy: 'install.sh', path: '~/.config/atr-web/eye/api-key' },
   errors: {

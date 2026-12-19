@@ -1,1 +1,2 @@
-@import 'tailwindcss';
+/* Tailwind and the base rules the applications share come with the platform's stylesheet. */
+@import '../../platform/src/styles.css';
