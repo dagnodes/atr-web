@@ -55,6 +55,16 @@ describe('VerdictBadge', () => {
     expect([...span.classList].sort()).toEqual(`${BASE} ${UNKNOWN_STYLE}`.split(' ').sort());
   });
 
+  it('shows a verdict that is an array of one token as unknown, not as that token', async () => {
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.verdict.set(['clean'] as unknown as AtrReportVerdict);
+    await fixture.whenStable();
+    const span = (fixture.nativeElement as HTMLElement).querySelector('span')!;
+    expect(span.textContent).toBe('Unknown verdict: clean');
+    expect(span.className).toContain('border-slate-400');
+    expect(span.className).not.toContain('bg-emerald-100');
+  });
+
   it('moves from a verdict to an unknown one and back without keeping a class of the other', async () => {
     const fixture = TestBed.createComponent(Host);
     await fixture.whenStable();

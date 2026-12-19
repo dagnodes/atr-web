@@ -15,6 +15,21 @@ describe('ownValue', () => {
     },
   );
 
+  // An answer outside the contract can hold another value where a token belongs, and JavaScript reads an array of
+  // one string, or a number, as the property key it converts to.
+  it.each([[['clean']], [0], [null], [undefined], [{ toString: () => 'clean' }]])(
+    'returns undefined for the key %j, which is not a string',
+    (key) => {
+      const numbered: Record<string, string> = {
+        ...record,
+        '0': 'zero',
+        null: 'n',
+        undefined: 'u',
+      };
+      expect(ownValue(numbered, key as unknown as string)).toBeUndefined();
+    },
+  );
+
   it('returns undefined for a key of the prototype alone', () => {
     const inherited = Object.create({ clean: 'Clean' }) as Record<string, string>;
     expect(ownValue(inherited, 'clean')).toBeUndefined();
