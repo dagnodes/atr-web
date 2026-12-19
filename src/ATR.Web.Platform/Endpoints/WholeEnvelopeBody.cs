@@ -1,0 +1,142 @@
+using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ATR.Web.Platform.Endpoints;
+
+/// <summary>
+/// The serialized envelope of a success: the bytes <c>JsonSerializer.SerializeToUtf8Bytes</c> gives, held as
+/// segments of <see cref="SegmentBytes"/> in memory that belongs to the request alone, so what the service holds
+/// for its answers grows with the requests it answers at one time (<c>ConcurrencyLimit</c>) and with no other
+/// number.
+/// <para>The serializer's own way rents its buffers from <c>ArrayPool.Shared</c>: the output, which doubles to
+/// the next power of two, and for each string a buffer of six characters for each of its characters. That pool
+/// keeps a returned array for the thread that returned it, so after answers of several MiB each thread of the
+/// thread pool holds arrays of that size, as many as the host has processors and more. Here the output is arrays
+/// of the garbage collector's, each under the size it keeps apart as a large object, and a long string is written
+/// in segments, so no buffer larger than a segment's is rented.</para>
+/// </summary>
+internal sealed class WholeEnvelopeBody : IBufferWriter<byte>
+{
+    /// <summary>The size of an array of the body; one write of the serializer that needs more has an array of
+    /// its own size.</summary>
+    internal const int SegmentBytes = 64 * 1024;
+
+    /// <summary>The characters of a string written in one call. A longer string is written in segments of this
+    /// many: for each the writer rents six times as many characters at the most and asks the body for three
+    /// bytes for each of those, which is under <see cref="SegmentBytes"/>.</summary>
+    internal const int SegmentCharacters = 2048;
+
+    // The application's options and the converter below, made once for each options instance. The application's
+    // own options do not take the converter: the OpenAPI document reads them, and describes a type that has
+    // a converter of the application's without its schema.
+    private static readonly ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> SegmentingOptions = [];
+
+    private readonly List<ReadOnlyMemory<byte>> _segments = [];
+    private byte[] _current = [];
+    private int _written;
+
+    private WholeEnvelopeBody()
+    {
+    }
+
+    /// <summary>The body's bytes, in order.</summary>
+    public IReadOnlyList<ReadOnlyMemory<byte>> Segments => _segments;
+
+    public long Length { get; private set; }
+
+    public static WholeEnvelopeBody Serialize<TEnvelope>(TEnvelope envelope, JsonSerializerOptions options)
+    {
+        var segmenting = SegmentingOptions.GetValue(options, static source =>
+        {
+            var copy = new JsonSerializerOptions(source);
+            copy.Converters.Add(new SegmentedStringConverter());
+            return copy;
+        });
+        var body = new WholeEnvelopeBody();
+        using (var writer = new Utf8JsonWriter(body, new JsonWriterOptions
+        {
+            Encoder = options.Encoder,
+            Indented = options.WriteIndented,
+            IndentCharacter = options.IndentCharacter,
+            IndentSize = options.IndentSize,
+            NewLine = options.NewLine,
+            MaxDepth = options.MaxDepth,
+            // As the serializer's own writer has it: the serializer writes a well-formed document.
+            SkipValidation = true,
+        }))
+        {
+            JsonSerializer.Serialize(writer, envelope, segmenting);
+        }
+
+        body.CloseCurrent();
+        return body;
+    }
+
+    public void Advance(int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, _current.Length - _written);
+        _written += count;
+        Length += count;
+    }
+
+    public Memory<byte> GetMemory(int sizeHint = 0)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(sizeHint);
+        if (_current.Length - _written < Math.Max(sizeHint, 1))
+        {
+            CloseCurrent();
+            _current = GC.AllocateUninitializedArray<byte>(Math.Max(sizeHint, SegmentBytes));
+        }
+
+        return _current.AsMemory(_written);
+    }
+
+    public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
+
+    private void CloseCurrent()
+    {
+        if (_written > 0)
+        {
+            _segments.Add(_current.AsMemory(0, _written));
+        }
+
+        _current = [];
+        _written = 0;
+    }
+
+    /// <summary>Writes a string as the serializer does, a long one in segments. The writer carries the first half
+    /// of a surrogate pair that a segment's end divides over to the next segment, so the bytes are those of one
+    /// write wherever a segment ends.</summary>
+    private sealed class SegmentedStringConverter : JsonConverter<string>
+    {
+        public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            reader.GetString();
+
+        public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
+        {
+            var rest = value.AsSpan();
+            if (rest.Length <= SegmentCharacters)
+            {
+                writer.WriteStringValue(rest);
+                return;
+            }
+
+            while (rest.Length > SegmentCharacters)
+            {
+                writer.WriteStringValueSegment(rest[..SegmentCharacters], isFinalSegment: false);
+                rest = rest[SegmentCharacters..];
+            }
+
+            writer.WriteStringValueSegment(rest, isFinalSegment: true);
+        }
+
+        public override string ReadAsPropertyName(ref Utf8JsonReader reader, Type typeToConvert,
+            JsonSerializerOptions options) => reader.GetString()!;
+
+        public override void WriteAsPropertyName(Utf8JsonWriter writer, string value, JsonSerializerOptions options) =>
+            writer.WritePropertyName(value);
+    }
+}

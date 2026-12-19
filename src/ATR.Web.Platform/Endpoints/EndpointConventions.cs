@@ -130,12 +130,12 @@ public static class EndpointConventions
         }
     }
 
-    private static byte[] Serialize<TEnvelope>(TEnvelope envelope, HttpContext context)
+    private static WholeEnvelopeBody Serialize<TEnvelope>(TEnvelope envelope, HttpContext context)
     {
         var options = context.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value;
         try
         {
-            return JsonSerializer.SerializeToUtf8Bytes(envelope, options.SerializerOptions);
+            return WholeEnvelopeBody.Serialize(envelope, options.SerializerOptions);
         }
         catch (Exception exception)
         {
