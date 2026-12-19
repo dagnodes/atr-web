@@ -1,42 +1,128 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import {
   HttpTestingController,
   TestRequest,
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
-import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
-import { REFRESH, THROTTLED } from '@dagnodes/atr-web-platform';
+import { Component } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Router, RouterOutlet, provideRouter, withComponentInputBinding } from '@angular/router';
+import {
+  INVALID_ANSWER,
+  REFRESH,
+  REFRESH_FAILED,
+  SignOut,
+  THROTTLED,
+  errorInterceptor,
+} from '@dagnodes/atr-web-platform';
 import { Subject } from 'rxjs';
 import { ReportPage } from './report';
 
 const QUOTA = { responseStatus: { errorCode: 'QuotaExceeded', message: 'quota' } };
+const TOO_MANY = { status: 429, statusText: 'Too Many Requests' };
+const FORBIDDEN = { responseStatus: { errorCode: 'Forbidden', message: 'refused by the service' } };
+const GONE = { responseStatus: { errorCode: 'CursorExpired', message: 'expired' } };
 const FIRST = '20261105T120000Z';
 const NEWER = '20261105T121500Z';
 const NOT_COLLECTED = 'This report has not been collected yet.';
-const NONE = { report: { name: 'layout', kind: 'records', verdict: 'notCollected', stale: false } };
+const NO_SUCH_REPORT = 'No report has this name.';
+const DISAGREEMENT =
+  'The report and its records describe different states. The page will retry within a minute.';
+const NEWER_CAPTURE = 'A newer capture is available. Showing its first page.';
+const SAME_CAPTURE = 'Showing the first page of this capture again.';
+const OTHER_FILTER = 'those of the filter before';
+const STREAM_TOO_LARGE = "A captured stream exceeds the service's size limit.";
 
-function detail(snapshotId = FIRST, verdict = 'attention') {
-  return { report: { name: 'layout', kind: 'records', verdict, stale: false, snapshotId } };
+type Report = Record<string, unknown>;
+type Reading = 'attention' | 'clean' | 'unreadable';
+
+/** What the service states of a reading by its verdict: the exit that verdict comes from and counts that fold to it. */
+const READINGS: Record<Reading, { exitCode: number; counts: Record<string, number> }> = {
+  attention: { exitCode: 4, counts: { attention: 3, unreadable: 0, info: 0, ok: 2 } },
+  clean: { exitCode: 0, counts: { attention: 0, unreadable: 0, info: 1, ok: 4 } },
+  unreadable: { exitCode: 5, counts: { attention: 1, unreadable: 1, info: 0, ok: 0 } },
+};
+/** The severity a row of a reading has, so a page's rows agree with its summary's verdict. */
+const ROW_SEVERITY: Record<Reading, string> = {
+  attention: 'attention',
+  clean: 'ok',
+  unreadable: 'unreadable',
+};
+
+/** A records report with records to read: a snapshot, a verdict of a reading, its exit and its counts. */
+function reading(verdict: Reading = 'attention', snapshotId = FIRST, changes: Report = {}): Report {
+  return {
+    name: 'layout',
+    kind: 'records',
+    verdict,
+    stale: false,
+    snapshotId,
+    collectedAt: '2026-11-05T12:00:04Z',
+    atrVersion: 'ai-tools-admin 1.42.0',
+    ...READINGS[verdict],
+    ...changes,
+  };
 }
 
-function page(recordId: string, nextCursor?: string, snapshotId = FIRST) {
+const ATTENTION = reading();
+const CLEAN = reading('clean');
+const NONE: Report = { name: 'layout', kind: 'records', verdict: 'notCollected', stale: false };
+/** A records report of a capture without records: the properties of a capture, and no counts. */
+function unread(verdict: string, changes: Report = {}): Report {
+  return {
+    name: 'layout',
+    kind: 'records',
+    verdict,
+    stale: false,
+    snapshotId: FIRST,
+    collectedAt: '2026-11-05T12:00:04Z',
+    atrVersion: 'ai-tools-admin 1.42.0',
+    exitCode: 1,
+    ...changes,
+  };
+}
+const TIMED_OUT = unread('failed', { exitCode: 143, snapshotErrorCode: 'timed-out' });
+const MALFORMED = unread('malformed', { exitCode: 0, snapshotErrorCode: 'stream-malformed' });
+const TEXT: Report = {
+  name: 'layout',
+  kind: 'text',
+  verdict: 'clean',
+  stale: false,
+  snapshotId: FIRST,
+  collectedAt: '2026-11-05T12:00:04Z',
+  atrVersion: 'ai-tools-admin 1.42.0',
+  exitCode: 0,
+  text: 'kept output',
+};
+
+const answer = (report: Report) => ({ result: { report } });
+
+/** The summary a page of records carries of `report`: the detail without what the detail alone has. */
+function summary(report: Report): Report {
+  const { command: _command, stderr: _stderr, text: _text, ...rest } = report;
+  return rest;
+}
+
+/**
+ * One page of `report`'s records: its summary, and a row per id whose severity agrees with the report's verdict. A
+ * page that disagrees with its report is a test's own, by `changes` to the summary.
+ */
+function page(report: Report, ids: string | string[], nextCursor?: string, changes: Report = {}) {
+  const severity = ROW_SEVERITY[report['verdict'] as Reading] ?? 'attention';
   return {
     result: {
-      report: detail(snapshotId).report,
-      items: [
-        {
-          recordId,
-          severity: 'attention',
-          finding: 'mode-drift',
-          subjectType: 'file',
-          code: 'MSG-A7Z4',
-          observedAt: '2026-11-05T12:00:04Z',
-          item: [],
-          subject: { text: '/opt/' + recordId },
-          detail: 'drift',
-        },
-      ],
+      report: { ...summary(report), ...changes },
+      items: (typeof ids === 'string' ? [ids] : ids).map((recordId) => ({
+        recordId,
+        severity,
+        finding: 'mode-drift',
+        subjectType: 'file',
+        code: 'MSG-A7Z4',
+        observedAt: '2026-11-05T12:00:04Z',
+        item: [],
+        subject: { text: '/opt/' + recordId },
+        detail: 'drift',
+      })),
       limit: 50,
       hasMore: nextCursor !== undefined,
       ...(nextCursor ? { nextCursor } : {}),
@@ -44,12 +130,28 @@ function page(recordId: string, nextCursor?: string, snapshotId = FIRST) {
   };
 }
 
+/** A 400 that names one field of the request, as the service refuses a cursor or a pin. */
+function refusedField(fieldName: string, message = 'x') {
+  return {
+    responseStatus: {
+      errorCode: 'ValidationException',
+      message,
+      errors: [{ errorCode: 'Invalid', fieldName, message }],
+    },
+  };
+}
+
+const BAD_REQUEST = { status: 400, statusText: 'Bad Request' };
+
 describe('ReportPage', () => {
   let backend: HttpTestingController;
   let ticks: Subject<void>;
 
-  /** Opens the page on `layout`; `answered` false leaves its first read of the report for the test to answer. */
-  async function open(answered = true) {
+  /**
+   * Opens the page on `layout` and answers its first read of the report with `first`; without one, that read is the
+   * test's to answer.
+   */
+  async function open(first?: Report) {
     ticks = new Subject<void>();
     TestBed.configureTestingModule({
       imports: [ReportPage],
@@ -64,736 +166,1901 @@ describe('ReportPage', () => {
     const fixture = TestBed.createComponent(ReportPage);
     fixture.componentRef.setInput('name', 'layout');
     await fixture.whenStable();
-    if (answered) {
-      backend.expectOne('/api/reports/layout').flush({ result: detail() });
+    if (first) {
+      backend.expectOne('/api/reports/layout').flush(answer(first));
       await fixture.whenStable();
     }
     return fixture;
   }
 
+  /** Opens the page on `report` with its first page shown: the rows `ids`, and a next page where `nextCursor` is. */
+  async function shown(report: Report, ids: string | string[] = 'r1', nextCursor?: string) {
+    const fixture = await open(report);
+    records().flush(page(report, ids, nextCursor));
+    await fixture.whenStable();
+    return fixture;
+  }
+
+  const isRecords = (request: { url: string }) => request.url === '/api/reports/layout/records';
   const reports = () => backend.expectOne('/api/reports/layout');
-  const records = () =>
-    backend.expectOne((request) => request.url === '/api/reports/layout/records');
+  const records = () => backend.expectOne(isRecords);
+  const noRecords = () => backend.expectNone(isRecords);
+  const noReports = () => backend.expectNone('/api/reports/layout');
   const cursorOf = (request: TestRequest) => request.request.params.get('cursor');
   const snapshotOf = (request: TestRequest) => request.request.params.get('snapshot');
+  const severityOf = (request: TestRequest) => request.request.params.get('severity');
   const text = (element: HTMLElement) => element.textContent ?? '';
+  const badge = (element: HTMLElement) =>
+    element.querySelector('app-verdict-badge')?.textContent?.trim();
   const button = (element: HTMLElement, label: string) =>
     Array.from(element.querySelectorAll('button')).find((b) => b.textContent?.trim() === label)!;
+  const select = (element: HTMLElement, value: string) => {
+    const control = element.querySelector('select')!;
+    control.value = value;
+    control.dispatchEvent(new Event('change'));
+  };
 
   afterEach(() => backend.verify());
 
-  it('walks forward and back with the cursors of the pages it showed', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    const first = records();
-    expect(cursorOf(first)).toBeNull();
-    expect(snapshotOf(first)).toBe(FIRST);
-    expect(first.request.params.get('limit')).toBe('50');
-    first.flush(page('r1', 'c1'));
-    await fixture.whenStable();
-    expect(text(element)).toContain('/opt/r1');
-    expect(button(element, 'Previous').disabled).toBe(true);
-
-    button(element, 'Next').click();
-    const second = records();
-    expect(cursorOf(second)).toBe('c1');
-    second.flush(page('r2'));
-    await fixture.whenStable();
-    expect(text(element)).toContain('page 2');
-    expect(button(element, 'Next').disabled).toBe(true);
-
-    button(element, 'Previous').click();
-    const back = records();
-    expect(cursorOf(back)).toBeNull();
-    expect(snapshotOf(back)).toBe(FIRST);
-    back.flush(page('r1', 'c1'));
-    await fixture.whenStable();
-    expect(text(element)).toContain('page 1');
-  });
-
-  it.each([
-    [410, { errorCode: 'CursorExpired' }],
-    [
-      400,
-      {
-        errorCode: 'ValidationException',
-        errors: [{ errorCode: 'InvalidCursor', fieldName: 'cursor', message: 'x' }],
-      },
-    ],
-    [
-      400,
-      {
-        errorCode: 'ValidationException',
-        errors: [{ errorCode: 'InvalidSnapshot', fieldName: 'snapshot', message: 'x' }],
-      },
-    ],
-  ])(
-    'restarts at the first page when a cursor is refused with %i',
-    async (status, responseStatus) => {
-      const fixture = await open();
+  describe('the walk', () => {
+    it('walks forward and back with the cursors of the pages it showed', async () => {
+      const fixture = await open(ATTENTION);
       const element = fixture.nativeElement as HTMLElement;
-      records().flush(page('r1', 'c1'));
+      const first = records();
+      expect(cursorOf(first)).toBeNull();
+      expect(snapshotOf(first)).toBe(FIRST);
+      expect(first.request.params.get('limit')).toBe('50');
+      first.flush(page(ATTENTION, 'r1', 'c1'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r1');
+      expect(button(element, 'Previous').disabled).toBe(true);
+
+      button(element, 'Next').click();
+      const second = records();
+      expect(cursorOf(second)).toBe('c1');
+      expect(snapshotOf(second)).toBe(FIRST);
+      second.flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('page 2');
+      expect(button(element, 'Next').disabled).toBe(true);
+
+      button(element, 'Previous').click();
+      const back = records();
+      expect(cursorOf(back)).toBeNull();
+      expect(snapshotOf(back)).toBe(FIRST);
+      back.flush(page(ATTENTION, 'r1', 'c1'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('page 1');
+    });
+
+    it('sends the severity filter on the first page and lets the cursor carry it after', async () => {
+      const fixture = await shown(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+
+      select(element, 'unreadable');
+      const filtered = records();
+      expect(severityOf(filtered)).toBe('unreadable');
+      expect(snapshotOf(filtered)).toBe(FIRST);
+      filtered.flush(page(ATTENTION, 'r5', 'c5'));
       await fixture.whenStable();
 
       button(element, 'Next').click();
-      records().flush({ responseStatus }, { status, statusText: 'refused' });
-      await fixture.whenStable();
-      reports().flush({ result: detail(NEWER) });
+      const next = records();
+      expect(severityOf(next)).toBeNull();
+      expect(cursorOf(next)).toBe('c5');
+      next.flush(page(ATTENTION, 'r6'));
+    });
+
+    it('reads the report again on a refresh and keeps the walk on its snapshot', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush(page(ATTENTION, 'r2'));
       await fixture.whenStable();
 
-      const restart = records();
-      expect(cursorOf(restart)).toBeNull();
-      expect(snapshotOf(restart)).toBe(NEWER);
-      restart.flush(page('r9', 'c9', NEWER));
+      ticks.next();
+      reports().flush(answer(ATTENTION));
       await fixture.whenStable();
-      expect(text(element)).toContain('A newer snapshot replaced');
-      expect(text(element)).toContain('page 1');
+      // backend.verify() in afterEach fails on a records request the refresh would have made.
+      expect(text(element)).toContain('page 2');
+      expect(text(element)).toContain('/opt/r2');
+    });
+
+    it('cancels the records request in flight when the route opens another report', async () => {
+      const fixture = await open(ATTENTION);
+      const pending = records();
+      fixture.componentRef.setInput('name', 'assets');
+      await fixture.whenStable();
+      expect(pending.cancelled).toBe(true);
+      backend.expectOne('/api/reports/assets').flush(answer({ ...NONE, name: 'assets' }));
+      await fixture.whenStable();
+      expect(text(fixture.nativeElement as HTMLElement)).toContain(NOT_COLLECTED);
+    });
+
+    it('ends the read of a report in flight when the route opens another, and reads the other', async () => {
+      const fixture = await open();
+      const pending = reports();
+      fixture.componentRef.setInput('name', 'assets');
+      await fixture.whenStable();
+      expect(pending.cancelled).toBe(true);
+      backend.expectOne('/api/reports/assets').flush(answer({ ...NONE, name: 'assets' }));
+      await fixture.whenStable();
+      expect(text(fixture.nativeElement as HTMLElement)).toContain(NOT_COLLECTED);
+    });
+
+    it('ends both reads in flight when the page is left', async () => {
+      const fixture = await open(ATTENTION);
+      const page = records();
+      ticks.next();
+      const report = reports();
+      fixture.destroy();
+      expect(page.cancelled).toBe(true);
+      expect(report.cancelled).toBe(true);
+    });
+
+    it('leaves what it held of one report when the route opens another', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      select(element, 'unreadable');
+      records().flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
+      await fixture.whenStable();
+      expect(text(element)).toContain('refused by the service');
+
+      fixture.componentRef.setInput('name', 'assets');
+      await fixture.whenStable();
+      expect(text(element)).not.toContain('refused by the service');
+      expect(text(element)).not.toContain('/opt/r1');
+      // The report shown was the other name's: it goes before the answer for this one arrives.
+      expect(badge(element)).toBeUndefined();
+      expect(text(element)).toContain('Loading…');
+      backend
+        .expectOne('/api/reports/assets')
+        .flush(answer({ ...reading('clean', NEWER), name: 'assets' }));
+      // The first page of the other report is its own: unfiltered, and with no notice of rows it took the place of.
+      const first = backend.expectOne((request) => request.url === '/api/reports/assets/records');
+      expect(severityOf(first)).toBeNull();
+      expect(snapshotOf(first)).toBe(NEWER);
+      first.flush(page({ ...reading('clean', NEWER), name: 'assets' }, 'a1'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/a1');
+      expect(text(element)).not.toContain(NEWER_CAPTURE);
+      expect(text(element)).not.toContain(OTHER_FILTER);
+    });
+
+    it('offers every severity once, after all, in the order of their weight', async () => {
+      const fixture = await shown(ATTENTION);
+      const options = Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll('select option'),
+      ) as HTMLOptionElement[];
+      expect(options.map((option) => option.value)).toEqual([
+        '',
+        'attention',
+        'unreadable',
+        'info',
+        'ok',
+      ]);
+      expect(options.map((option) => option.textContent?.trim())).toEqual([
+        'all',
+        'attention',
+        'unreadable',
+        'info',
+        'ok',
+      ]);
+    });
+
+    // An option the page did not render, as a script or an extension can add one: a token that is no severity, and
+    // names that every object inherits.
+    it.each(['critical', 'constructor', '__proto__', 'toString'])(
+      'sends nothing and keeps the filter selected when the selector is changed to %s',
+      async (value) => {
+        const fixture = await shown(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        const control = element.querySelector('select')!;
+        select(element, 'unreadable');
+        records().flush(page(ATTENTION, 'r5', 'c5'));
+        await fixture.whenStable();
+
+        control.add(new Option(value, value));
+        control.value = value;
+        expect(control.value).toBe(value);
+        control.dispatchEvent(new Event('change'));
+        await fixture.whenStable();
+        // backend.verify() in afterEach fails on a records request this change would send.
+        expect(control.value).toBe('unreadable');
+        expect(text(element)).toContain('/opt/r5');
+        expect(text(element)).not.toContain(OTHER_FILTER);
+        expect(button(element, 'Next').disabled).toBe(false);
+
+        button(element, 'Next').click();
+        const next = records();
+        expect(cursorOf(next)).toBe('c5');
+        next.flush(page(ATTENTION, 'r6'));
+      },
+    );
+
+    // A value that none of the element's options has leaves the element without a selection, and its value reads as
+    // the empty string, which is the option "all".
+    it('sends nothing and keeps the filter selected when the selector is left without a selection', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      const control = element.querySelector('select')!;
+      select(element, 'unreadable');
+      records().flush(page(ATTENTION, 'r5', 'c5'));
+      await fixture.whenStable();
+
+      control.value = 'critical';
+      expect(control.selectedIndex).toBe(-1);
+      expect(control.value).toBe('');
+      control.dispatchEvent(new Event('change'));
+      await fixture.whenStable();
+      // backend.verify() in afterEach fails on the unfiltered request this change would send.
+      expect(control.value).toBe('unreadable');
+      expect(text(element)).toContain('/opt/r5');
+      expect(text(element)).not.toContain(OTHER_FILTER);
+
+      control.selectedIndex = 0;
+      control.dispatchEvent(new Event('change'));
+      const all = records();
+      expect(severityOf(all)).toBeNull();
+      all.flush(page(ATTENTION, 'r1', 'c1'));
+    });
+
+    it('disables the walk while the first page of a newly selected filter is on its way', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      expect(button(element, 'Next').disabled).toBe(false);
+
+      select(element, 'unreadable');
+      await fixture.whenStable();
+      // The page shown is still the unfiltered one, whose cursor would walk it under the new filter's name, and
+      // a line says whose records they are for as long as the new filter's page is on its way.
+      expect(button(element, 'Next').disabled).toBe(true);
+      expect(text(element)).toContain('/opt/r1');
+      expect(text(element)).toContain(OTHER_FILTER);
+
+      records().flush(page(ATTENTION, 'r5', 'c5'));
+      await fixture.whenStable();
+      expect(button(element, 'Next').disabled).toBe(false);
+      expect(text(element)).not.toContain(OTHER_FILTER);
+    });
+
+    it('sends no page with the cursor of rows of another filter, forward or back', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush(page(ATTENTION, 'r2', 'c2'));
+      await fixture.whenStable();
+
+      select(element, 'unreadable');
+      const filtered = records();
+      await fixture.whenStable();
+      expect(button(element, 'Previous').disabled).toBe(true);
+      expect(button(element, 'Next').disabled).toBe(true);
+      // The buttons are disabled; a click a script sends all the same reads nothing and leaves the filter's page.
+      button(element, 'Next').dispatchEvent(new Event('click'));
+      button(element, 'Previous').dispatchEvent(new Event('click'));
+      noRecords();
+      expect(filtered.cancelled).toBe(false);
+      filtered.flush(page(ATTENTION, 'r5'));
+    });
+  });
+
+  describe('the report shown is the latest one answered', () => {
+    it.each<[Reading, Reading]>([
+      ['attention', 'clean'],
+      ['clean', 'attention'],
+    ])(
+      'drops the rows of a capture read as %s when a refresh reads the same capture as %s, and asks for its first page',
+      async (before, after) => {
+        const fixture = await shown(reading(before), 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        button(element, 'Next').click();
+        records().flush(page(reading(before), 'r2'));
+        await fixture.whenStable();
+
+        ticks.next();
+        reports().flush(answer(reading(after)));
+        await fixture.whenStable();
+        expect(badge(element)).toBe(after === 'clean' ? 'Clean' : 'Needs attention');
+        expect(text(element)).not.toContain('/opt/');
+        expect(text(element)).toContain('Loading records…');
+
+        const first = records();
+        expect(cursorOf(first)).toBeNull();
+        expect(snapshotOf(first)).toBe(FIRST);
+        first.flush(page(reading(after), 'r9'));
+        await fixture.whenStable();
+        expect(text(element)).toContain('/opt/r9');
+        expect(text(element)).toContain('page 1');
+        expect(text(element)).toContain(SAME_CAPTURE);
+      },
+    );
+
+    it('keeps the rows and the walk when a refresh changes stale alone, and shows the mark', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain('(stale)');
+
+      ticks.next();
+      reports().flush(answer({ ...ATTENTION, stale: true }));
+      await fixture.whenStable();
+      // backend.verify() in afterEach fails on a first page the refresh would have asked for.
+      expect(text(element)).toContain('(stale)');
+      expect(text(element)).toContain('page 2');
+      expect(text(element)).toContain('/opt/r2');
+    });
+
+    it('shows a page asked before a refresh under the report the refresh answered', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      const next = records();
+
+      ticks.next();
+      reports().flush(answer({ ...ATTENTION, stale: true }));
+      await fixture.whenStable();
+      expect(next.cancelled).toBe(false);
+      // The page carries the summary of its own reading, which was not stale: it does not take the mark away.
+      next.flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r2');
+      expect(text(element)).toContain('page 2');
+      expect(text(element)).toContain('(stale)');
+    });
+
+    it('ends a page asked before a refresh that answers another state of the report, and never shows it', async () => {
+      const fixture = await shown(CLEAN, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      const next = records();
+
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(next.cancelled).toBe(true);
+      expect(badge(element)).toBe('Needs attention');
+      expect(text(element)).not.toContain('/opt/r1');
+
+      const first = records();
+      expect(cursorOf(first)).toBeNull();
+      first.flush(page(ATTENTION, 'r9'));
+      await fixture.whenStable();
+      expect(badge(element)).toBe('Needs attention');
       expect(text(element)).toContain('/opt/r9');
-    },
-  );
-
-  it('sends the severity filter on the first page and lets the cursor carry it after', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1'));
-    await fixture.whenStable();
-
-    const select = element.querySelector('select')!;
-    select.value = 'unreadable';
-    select.dispatchEvent(new Event('change'));
-    const filtered = records();
-    expect(filtered.request.params.get('severity')).toBe('unreadable');
-    expect(snapshotOf(filtered)).toBe(FIRST);
-    filtered.flush(page('r5', 'c5'));
-    await fixture.whenStable();
-
-    button(element, 'Next').click();
-    const next = records();
-    expect(next.request.params.get('severity')).toBeNull();
-    expect(cursorOf(next)).toBe('c5');
-    next.flush(page('r6'));
-  });
-
-  it('reads the report again on a refresh and keeps the walk on its snapshot', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-    button(element, 'Next').click();
-    records().flush(page('r2'));
-    await fixture.whenStable();
-
-    ticks.next();
-    reports().flush({ result: detail() });
-    await fixture.whenStable();
-    // backend.verify() in afterEach fails on a records request the refresh would have made.
-    expect(text(element)).toContain('page 2');
-    expect(text(element)).toContain('/opt/r2');
-  });
-
-  it('shows a newer snapshot from a refresh once its first page arrives', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-    button(element, 'Next').click();
-    records().flush(page('r2'));
-    await fixture.whenStable();
-
-    ticks.next();
-    reports().flush({ result: detail(NEWER, 'clean') });
-    await fixture.whenStable();
-    expect(text(element)).toContain('/opt/r2');
-    expect(element.querySelector('app-verdict-badge')?.textContent).toContain('Needs attention');
-
-    const restart = records();
-    expect(snapshotOf(restart)).toBe(NEWER);
-    expect(cursorOf(restart)).toBeNull();
-    restart.flush(page('r9', undefined, NEWER));
-    await fixture.whenStable();
-    expect(text(element)).toContain('/opt/r9');
-    expect(text(element)).toContain('page 1');
-    expect(text(element)).toContain('A newer snapshot replaced');
-    expect(element.querySelector('app-verdict-badge')?.textContent).toContain('Clean');
-  });
-
-  it('keeps the page shown under a notice when the next page is refused with a 429, and reads that page again on the next refresh', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-
-    button(element, 'Next').click();
-    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-    expect(text(element)).toContain(THROTTLED);
-    expect(text(element)).toContain('page 1');
-    expect(text(element)).toContain('/opt/r1');
-
-    // One request for the tick: the refused page, with its cursor and its snapshot, and not the report as well.
-    ticks.next();
-    const again = records();
-    expect(cursorOf(again)).toBe('c1');
-    expect(snapshotOf(again)).toBe(FIRST);
-    // The notice stays while the read is on its way again: the service has not answered it yet.
-    await fixture.whenStable();
-    expect(text(element)).toContain(THROTTLED);
-    again.flush(page('r2'));
-    await fixture.whenStable();
-    expect(text(element)).not.toContain(THROTTLED);
-    expect(text(element)).toContain('page 2');
-    expect(text(element)).toContain('/opt/r2');
-
-    // The tick after it reads the report as every tick does.
-    ticks.next();
-    reports().flush({ result: detail() });
-    await fixture.whenStable();
-    expect(text(element)).toContain('page 2');
-  });
-
-  it('says that the service limits the key when its first page is refused with a 429, and recovers', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-    expect(text(element)).toContain(THROTTLED);
-    expect(text(element)).not.toContain('Loading');
-
-    ticks.next();
-    records().flush(page('r1'));
-    await fixture.whenStable();
-    expect(text(element)).not.toContain(THROTTLED);
-    expect(text(element)).toContain('/opt/r1');
-  });
-
-  it('keeps the report shown when a refresh is refused with a 429, and reads it again on the next', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1'));
-    await fixture.whenStable();
-
-    ticks.next();
-    reports().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-    expect(text(element)).toContain(THROTTLED);
-    expect(text(element)).toContain('/opt/r1');
-
-    ticks.next();
-    reports().flush({ result: detail() });
-    await fixture.whenStable();
-    expect(text(element)).not.toContain(THROTTLED);
-    expect(text(element)).toContain('/opt/r1');
-  });
-
-  it('drops a refused page when the reader asks for another', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-    button(element, 'Next').click();
-    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-
-    const select = element.querySelector('select')!;
-    select.value = 'unreadable';
-    select.dispatchEvent(new Event('change'));
-    const filtered = records();
-    expect(cursorOf(filtered)).toBeNull();
-    await fixture.whenStable();
-    expect(text(element)).not.toContain(THROTTLED);
-
-    // A tick while the filter's page is on its way reads the report: the refused page is not sent again, and
-    // the request for the filter's page is not ended for it.
-    ticks.next();
-    reports().flush({ result: detail() });
-    await fixture.whenStable();
-    expect(filtered.cancelled).toBe(false);
-    filtered.flush(page('r5'));
-    await fixture.whenStable();
-    expect(text(element)).toContain('/opt/r5');
-  });
-
-  it('disables the walk while the first page of a newly selected filter is on its way', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-    expect(button(element, 'Next').disabled).toBe(false);
-
-    const select = element.querySelector('select')!;
-    select.value = 'unreadable';
-    select.dispatchEvent(new Event('change'));
-    await fixture.whenStable();
-    // The page shown is still the unfiltered one, whose cursor would walk it under the new filter's name, and
-    // a line says whose records they are for as long as the new filter's page is on its way.
-    expect(button(element, 'Next').disabled).toBe(true);
-    expect(text(element)).toContain('/opt/r1');
-    expect(text(element)).toContain('those of the filter before');
-
-    records().flush(page('r5', 'c5'));
-    await fixture.whenStable();
-    expect(button(element, 'Next').disabled).toBe(false);
-    expect(text(element)).not.toContain('those of the filter before');
-  });
-
-  it('keeps the walk disabled while a newly selected filter is refused with a 429, and reads that filter on the next refresh', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-
-    const select = element.querySelector('select')!;
-    select.value = 'unreadable';
-    select.dispatchEvent(new Event('change'));
-    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-    expect(text(element)).toContain(THROTTLED);
-    expect(text(element)).toContain('those of the filter before');
-    expect(text(element)).toContain('/opt/r1');
-    expect(button(element, 'Next').disabled).toBe(true);
-
-    // The cursor of the page shown belongs to the unfiltered walk: no request leaves with it.
-    button(element, 'Next').click();
-    backend.expectNone((request) => request.url === '/api/reports/layout/records');
-
-    ticks.next();
-    const again = records();
-    expect(again.request.params.get('severity')).toBe('unreadable');
-    expect(cursorOf(again)).toBeNull();
-    again.flush(page('r5', 'c5'));
-    await fixture.whenStable();
-    expect(text(element)).not.toContain(THROTTLED);
-    expect(text(element)).not.toContain('those of the filter before');
-    expect(text(element)).toContain('/opt/r5');
-    expect(button(element, 'Next').disabled).toBe(false);
-
-    button(element, 'Next').click();
-    const next = records();
-    expect(cursorOf(next)).toBe('c5');
-    next.flush(page('r6'));
-  });
-
-  it('still restarts the walk after a refused cursor when the read that restarts it is refused with a 429', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-
-    button(element, 'Next').click();
-    records().flush(
-      { responseStatus: { errorCode: 'CursorExpired' } },
-      { status: 410, statusText: 'Gone' },
-    );
-    await fixture.whenStable();
-    reports().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-    expect(text(element)).toContain(THROTTLED);
-
-    // The snapshot is the one shown, so a read without the restart would leave the refused walk in place.
-    ticks.next();
-    reports().flush({ result: detail() });
-    await fixture.whenStable();
-    const restart = records();
-    expect(cursorOf(restart)).toBeNull();
-    expect(snapshotOf(restart)).toBe(FIRST);
-    restart.flush(page('r1', 'c1'));
-    await fixture.whenStable();
-    expect(text(element)).not.toContain(THROTTLED);
-    expect(text(element)).toContain('A newer snapshot replaced');
-    expect(text(element)).toContain('page 1');
-  });
-
-  it('says that the service limits the key when its first read of the report is refused with a 429, and recovers', async () => {
-    const fixture = await open(false);
-    const element = fixture.nativeElement as HTMLElement;
-    reports().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-    expect(text(element)).toContain(THROTTLED);
-    expect(text(element)).not.toContain('Loading');
-
-    ticks.next();
-    reports().flush({ result: detail() });
-    await fixture.whenStable();
-    records().flush(page('r1'));
-    await fixture.whenStable();
-    expect(text(element)).not.toContain(THROTTLED);
-    expect(text(element)).toContain('/opt/r1');
-  });
-
-  it('drops the notice when the read that was refused with a 429 is answered with another refusal', async () => {
-    const fixture = await open(false);
-    const element = fixture.nativeElement as HTMLElement;
-    reports().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-    expect(text(element)).toContain(THROTTLED);
-
-    ticks.next();
-    reports().flush(
-      { responseStatus: { errorCode: 'NotFound', message: 'x' } },
-      { status: 404, statusText: 'Not Found' },
-    );
-    await fixture.whenStable();
-    expect(text(element)).toContain('No report has this name.');
-    expect(text(element)).not.toContain(THROTTLED);
-  });
-
-  it('keeps the notice while a refused page waits, though a refresh of the report is answered in between', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-
-    ticks.next();
-    const refresh = reports();
-    button(element, 'Next').click();
-    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-    refresh.flush({ result: detail() });
-    await fixture.whenStable();
-    expect(text(element)).toContain(THROTTLED);
-    expect(text(element)).toContain('page 1');
-
-    ticks.next();
-    const again = records();
-    expect(cursorOf(again)).toBe('c1');
-    again.flush(page('r2'));
-    await fixture.whenStable();
-    expect(text(element)).not.toContain(THROTTLED);
-    expect(text(element)).toContain('page 2');
-  });
-
-  it('sends the refused page again, not the refresh, when a refresh of the report is refused after it', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-
-    ticks.next();
-    const refresh = reports();
-    button(element, 'Next').click();
-    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-    refresh.flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-    expect(text(element)).toContain(THROTTLED);
-
-    ticks.next();
-    const again = records();
-    expect(cursorOf(again)).toBe('c1');
-    again.flush(page('r2'));
-    await fixture.whenStable();
-    expect(text(element)).not.toContain(THROTTLED);
-    expect(text(element)).toContain('page 2');
-  });
-
-  it('drops a refused page once a refresh says the report has no snapshot, and does not bring it back', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-
-    ticks.next();
-    const refresh = reports();
-    button(element, 'Next').click();
-    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-    refresh.flush({ result: NONE });
-    await fixture.whenStable();
-    expect(text(element)).toContain(NOT_COLLECTED);
-    expect(text(element)).not.toContain('/opt/r1');
-    expect(text(element)).not.toContain(THROTTLED);
-
-    // The tick reads the report, not the page of the snapshot the report no longer names.
-    ticks.next();
-    backend.expectNone((request) => request.url === '/api/reports/layout/records');
-    reports().flush({ result: NONE });
-    await fixture.whenStable();
-    expect(text(element)).toContain(NOT_COLLECTED);
-    expect(text(element)).not.toContain('/opt/');
-  });
-
-  it('drops a refused page once a refresh names a newer snapshot, and reads that snapshot instead', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-
-    ticks.next();
-    const refresh = reports();
-    button(element, 'Next').click();
-    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-    refresh.flush({ result: detail(NEWER, 'clean') });
-    const first = records();
-    expect(snapshotOf(first)).toBe(NEWER);
-    expect(cursorOf(first)).toBeNull();
-    first.flush(page('r9', undefined, NEWER));
-    await fixture.whenStable();
-    expect(text(element)).toContain('/opt/r9');
-    expect(text(element)).not.toContain(THROTTLED);
-
-    ticks.next();
-    backend.expectNone((request) => request.url === '/api/reports/layout/records');
-    reports().flush({ result: detail(NEWER, 'clean') });
-    await fixture.whenStable();
-    expect(text(element)).toContain('/opt/r9');
-  });
-
-  it('leaves a resent page that is slower than a tick to finish, and sends nothing on that tick', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-    button(element, 'Next').click();
-    records().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-
-    ticks.next();
-    const again = records();
-    ticks.next();
-    backend.expectNone((request) => request.url === '/api/reports/layout/records');
-    backend.expectNone('/api/reports/layout');
-    expect(again.cancelled).toBe(false);
-    again.flush(page('r2'));
-    await fixture.whenStable();
-    expect(text(element)).not.toContain(THROTTLED);
-    expect(text(element)).toContain('page 2');
-    expect(text(element)).toContain('/opt/r2');
-  });
-
-  it('leaves a resent read of the report that is slower than a tick to finish, and sends nothing on that tick', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1'));
-    await fixture.whenStable();
-    ticks.next();
-    reports().flush(QUOTA, { status: 429, statusText: 'Too Many Requests' });
-    await fixture.whenStable();
-
-    ticks.next();
-    const again = reports();
-    ticks.next();
-    backend.expectNone('/api/reports/layout');
-    backend.expectNone((request) => request.url === '/api/reports/layout/records');
-    expect(again.cancelled).toBe(false);
-    again.flush({ result: detail() });
-    await fixture.whenStable();
-    expect(text(element)).not.toContain(THROTTLED);
-    expect(text(element)).toContain('/opt/r1');
-  });
-
-  it('cancels the records request in flight when the route opens another report', async () => {
-    const fixture = await open();
-    const pending = records();
-    fixture.componentRef.setInput('name', 'assets');
-    await fixture.whenStable();
-    expect(pending.cancelled).toBe(true);
-    backend.expectOne('/api/reports/assets').flush({
-      result: {
-        report: { name: 'assets', kind: 'records', verdict: 'notCollected', stale: false },
-      },
+      expect(text(element)).toContain('page 1');
     });
-    await fixture.whenStable();
-    expect(text(fixture.nativeElement as HTMLElement)).toContain(NOT_COLLECTED);
-  });
 
-  it('waits for the first capture of the report before it reads records, and reads that capture with the filter', async () => {
-    const fixture = await open(false);
-    const element = fixture.nativeElement as HTMLElement;
-    reports().flush({ result: NONE });
-    await fixture.whenStable();
-    const select = element.querySelector('select')!;
-    expect(select.disabled).toBe(true);
-    expect(text(element)).toContain(NOT_COLLECTED);
+    it('shows a newer capture at once, without the rows of the one before, and its first page under a notice', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
 
-    // A change the disabled control would not send, as a script could: it reads nothing without the report's
-    // snapshot, so no page of a capture the report shown does not name is shown beside it.
-    select.value = 'attention';
-    select.dispatchEvent(new Event('change'));
-    await fixture.whenStable();
-    backend.expectNone((request) => request.url === '/api/reports/layout/records');
+      ticks.next();
+      reports().flush(answer(reading('clean', NEWER)));
+      await fixture.whenStable();
+      expect(badge(element)).toBe('Clean');
+      expect(text(element)).not.toContain('/opt/');
+      expect(text(element)).not.toContain('page 2');
+      expect(text(element)).toContain('Loading records…');
+      expect(text(element)).not.toContain(NEWER_CAPTURE);
 
-    // The first capture is published between the report read and the next tick.
-    ticks.next();
-    reports().flush({ result: detail(FIRST) });
-    const first = records();
-    expect(snapshotOf(first)).toBe(FIRST);
-    expect(first.request.params.get('severity')).toBe('attention');
-    first.flush(page('r1'));
-    await fixture.whenStable();
-    expect(select.disabled).toBe(false);
-    expect(text(element)).toContain('/opt/r1');
-    expect(text(element)).not.toContain(NOT_COLLECTED);
-  });
+      const first = records();
+      expect(snapshotOf(first)).toBe(NEWER);
+      expect(cursorOf(first)).toBeNull();
+      first.flush(page(reading('clean', NEWER), 'r9', 'c9'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r9');
+      expect(text(element)).toContain('page 1');
+      expect(text(element)).toContain(NEWER_CAPTURE);
+      expect(badge(element)).toBe('Clean');
 
-  it('says that a text report was not collected, that a collected one wrote nothing, and that a damaged one has no output', async () => {
-    const fixture = await open(false);
-    const element = fixture.nativeElement as HTMLElement;
-    reports().flush({
-      result: { report: { name: 'layout', kind: 'text', verdict: 'notCollected', stale: false } },
+      // The notice is of the first page: the next move ends it.
+      button(element, 'Next').click();
+      records().flush(page(reading('clean', NEWER), 'r10'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('page 2');
+      expect(text(element)).not.toContain(NEWER_CAPTURE);
     });
-    await fixture.whenStable();
-    expect(text(element)).toContain(NOT_COLLECTED);
-    expect(text(element)).not.toContain('wrote nothing');
-    expect(text(element)).toContain('never checked');
 
-    ticks.next();
-    reports().flush({
-      result: {
-        report: {
-          name: 'layout',
-          kind: 'text',
-          verdict: 'clean',
-          stale: false,
-          snapshotId: FIRST,
-          atrVersion: 'ai-tools-admin 1.42.0',
-          text: '',
+    it('reads the newer capture when the filter changes before its first page arrives', async () => {
+      const fixture = await shown(CLEAN, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      ticks.next();
+      reports().flush(answer(reading('attention', NEWER)));
+      await fixture.whenStable();
+      const first = records();
+
+      select(element, 'attention');
+      expect(first.cancelled).toBe(true);
+      const filtered = records();
+      expect(snapshotOf(filtered)).toBe(NEWER);
+      expect(severityOf(filtered)).toBe('attention');
+      expect(cursorOf(filtered)).toBeNull();
+      filtered.flush(page(reading('attention', NEWER), 'r9'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r9');
+      // The first page is the one the reader asked for, and says nothing of rows it took the place of.
+      expect(text(element)).not.toContain(NEWER_CAPTURE);
+    });
+
+    it('keeps the filter selected across captures', async () => {
+      const fixture = await shown(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      select(element, 'unreadable');
+      records().flush(page(ATTENTION, 'r5'));
+      await fixture.whenStable();
+
+      ticks.next();
+      reports().flush(answer(reading('attention', NEWER)));
+      const first = records();
+      expect(snapshotOf(first)).toBe(NEWER);
+      expect(severityOf(first)).toBe('unreadable');
+      first.flush(page(reading('attention', NEWER), 'r9'));
+      await fixture.whenStable();
+      expect(element.querySelector('select')!.value).toBe('unreadable');
+      expect(text(element)).toContain(NEWER_CAPTURE);
+    });
+
+    it('shows the badge of a newer capture over the quota line when its first page is refused with a 429, and sends that page on the tick', async () => {
+      const fixture = await shown(CLEAN);
+      const element = fixture.nativeElement as HTMLElement;
+
+      ticks.next();
+      reports().flush(answer(reading('attention', NEWER)));
+      records().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(badge(element)).toBe('Needs attention');
+      expect(text(element)).toContain(THROTTLED);
+      expect(text(element)).not.toContain('/opt/');
+      expect(text(element)).not.toContain('Loading');
+
+      ticks.next();
+      noReports();
+      const again = records();
+      expect(snapshotOf(again)).toBe(NEWER);
+      expect(cursorOf(again)).toBeNull();
+      again.flush(page(reading('attention', NEWER), 'r9'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain('/opt/r9');
+      expect(text(element)).toContain(NEWER_CAPTURE);
+    });
+
+    it('leaves a first page that is slower than a tick to finish', async () => {
+      const fixture = await open(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      const first = records();
+
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      noRecords();
+      expect(first.cancelled).toBe(false);
+      first.flush(page(ATTENTION, 'r1'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r1');
+    });
+
+    it('sends one read of the report at a time', async () => {
+      const fixture = await open();
+      const first = reports();
+      ticks.next();
+      noReports();
+      expect(first.cancelled).toBe(false);
+      first.flush(answer(NONE));
+      await fixture.whenStable();
+    });
+
+    // Each report is no reading. The records read is a "next" that an overlapping read of the report overtakes: in
+    // flight, or refused with a 429 and due again. A tick with a page due again sends that page alone, so the read
+    // of the report is on its way before the 429 arrives.
+    describe.each<[string, Report, string]>([
+      ['a collection that timed out', TIMED_OUT, 'Failed'],
+      ['a malformed capture', MALFORMED, 'Malformed'],
+      ['no capture', NONE, 'Not collected'],
+      ['a verdict the client does not know', unread('degraded'), 'Unknown verdict: degraded'],
+      ['a kind the client does not know', { ...CLEAN, kind: 'matrix' }, 'Clean'],
+      ['a text report', TEXT, 'Clean'],
+    ])('a refresh that answers %s', (_name, target, label) => {
+      it.each(['in flight', 'due again'])(
+        'ends a page read that is %s, shows the report at once and reads no records',
+        async (state) => {
+          const fixture = await shown(CLEAN, 'r1', 'c1');
+          const element = fixture.nativeElement as HTMLElement;
+          ticks.next();
+          const refresh = reports();
+          button(element, 'Next').click();
+          const next = records();
+          if (state === 'due again') {
+            next.flush(QUOTA, TOO_MANY);
+            await fixture.whenStable();
+            expect(text(element)).toContain(THROTTLED);
+          }
+
+          refresh.flush(answer(target));
+          await fixture.whenStable();
+          if (state === 'in flight') {
+            expect(next.cancelled).toBe(true);
+          }
+          expect(badge(element)).toBe(label);
+          expect(text(element)).not.toContain('/opt/');
+          expect(text(element)).not.toContain(THROTTLED);
+          expect(text(element)).not.toContain('Loading');
+          expect(text(element)).not.toContain('No records');
+
+          // The tick reads the report, and not the page of a state the report no longer has.
+          ticks.next();
+          noRecords();
+          reports().flush(answer(target));
+          await fixture.whenStable();
+          noRecords();
+          expect(text(element)).not.toContain('/opt/');
         },
-      },
+      );
+
+      it('reads the first page of a reading that follows, under the same snapshot too', async () => {
+        const fixture = await shown(CLEAN);
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        reports().flush(answer(target));
+        await fixture.whenStable();
+        noRecords();
+
+        ticks.next();
+        reports().flush(answer(CLEAN));
+        const first = records();
+        expect(snapshotOf(first)).toBe(FIRST);
+        expect(cursorOf(first)).toBeNull();
+        first.flush(page(CLEAN, 'r9'));
+        await fixture.whenStable();
+        expect(badge(element)).toBe('Clean');
+        expect(text(element)).toContain('/opt/r9');
+        // No rows stood in between for these to take the place of.
+        expect(text(element)).not.toContain(SAME_CAPTURE);
+        expect(text(element)).not.toContain(NEWER_CAPTURE);
+      });
     });
-    await fixture.whenStable();
-    expect(text(element)).toContain('The command wrote nothing to standard output.');
-    expect(text(element)).toContain('ai-tools-admin 1.42.0');
-    expect(text(element)).not.toContain(NOT_COLLECTED);
 
-    // A capture whose meta or output is lost has an id and no text: its output is not available, which is not empty.
-    ticks.next();
-    reports().flush({
-      result: {
-        report: {
-          name: 'layout',
-          kind: 'text',
-          verdict: 'malformed',
-          snapshotErrorCode: 'meta-missing',
-          stale: false,
-          snapshotId: NEWER,
-        },
+    it.each<[string, Report]>([
+      ['a collection that timed out', TIMED_OUT],
+      ['a malformed capture', MALFORMED],
+      ['no capture', NONE],
+      ['a verdict the client does not know', unread('degraded')],
+      ['a reading without counts', { ...CLEAN, counts: null }],
+    ])(
+      'disables the selector under %s, and a change it sends all the same reads nothing',
+      async (_name, target) => {
+        const fixture = await open(target);
+        const element = fixture.nativeElement as HTMLElement;
+        const control = element.querySelector('select')!;
+        expect(control.disabled).toBe(true);
+        expect(element.querySelector('button')).toBeNull();
+
+        select(element, 'attention');
+        await fixture.whenStable();
+        noRecords();
       },
-    });
-    await fixture.whenStable();
-    expect(text(element)).toContain('The output of this capture is not available');
-    expect(text(element)).not.toContain('wrote nothing');
-    expect(text(element)).not.toContain(NOT_COLLECTED);
-  });
+    );
 
-  it('does not restart the walk for an error envelope under a 200 that names the cursor', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-
-    button(element, 'Next').click();
-    records().flush({
-      responseStatus: {
-        errorCode: 'ValidationException',
-        errors: [{ errorCode: 'InvalidCursor', fieldName: 'cursor', message: 'x' }],
+    // The service sends counts with the three verdicts of a reading alone. A report that carries them under
+    // another verdict is still no reading: its verdict says that the records are not there to read.
+    it.each(['usageError', 'failed', 'notCollected', 'malformed'])(
+      'reads no records of a report whose verdict is %s, whatever counts it carries',
+      async (verdict) => {
+        const fixture = await open(reading('clean', FIRST, { verdict }));
+        const element = fixture.nativeElement as HTMLElement;
+        // backend.verify() in afterEach fails on a records request.
+        expect(element.querySelector('select')!.disabled).toBe(true);
+        expect(text(element)).not.toContain('Loading');
       },
+    );
+
+    it('waits for the first capture of the report before it reads records, and reads that capture with the filter', async () => {
+      const fixture = await open(NONE);
+      const element = fixture.nativeElement as HTMLElement;
+      const control = element.querySelector('select')!;
+      expect(control.disabled).toBe(true);
+      expect(text(element)).toContain(NOT_COLLECTED);
+
+      // A change the disabled control would not send, as a script could: it selects the filter of the next reading.
+      select(element, 'attention');
+      await fixture.whenStable();
+      noRecords();
+
+      // The first capture is published between the report read and the next tick.
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      const first = records();
+      expect(snapshotOf(first)).toBe(FIRST);
+      expect(severityOf(first)).toBe('attention');
+      first.flush(page(ATTENTION, 'r1'));
+      await fixture.whenStable();
+      expect(control.disabled).toBe(false);
+      expect(text(element)).toContain('/opt/r1');
+      expect(text(element)).not.toContain(NOT_COLLECTED);
     });
-    await fixture.whenStable();
-    backend.expectNone('/api/reports/layout');
-    expect(text(element)).toContain('page 1');
-    expect(text(element)).toContain('/opt/r1');
-    expect(text(element)).not.toContain('A newer snapshot replaced');
-  });
 
-  it('offers every severity once, after all, in the order of their weight', async () => {
-    const fixture = await open();
-    records().flush(page('r1'));
-    await fixture.whenStable();
-    const options = Array.from(
-      (fixture.nativeElement as HTMLElement).querySelectorAll('select option'),
-    ) as HTMLOptionElement[];
-    expect(options.map((option) => option.value)).toEqual([
-      '',
-      'attention',
-      'unreadable',
-      'info',
-      'ok',
-    ]);
-    expect(options.map((option) => option.textContent?.trim())).toEqual([
-      'all',
-      'attention',
-      'unreadable',
-      'info',
-      'ok',
-    ]);
-  });
+    it('takes a report of another name than the route for no answer', async () => {
+      const fixture = await shown(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      ticks.next();
+      reports().flush(answer({ ...reading('clean', NEWER), name: 'assets' }));
+      await fixture.whenStable();
+      // backend.verify() in afterEach fails on a first page of the other report.
+      expect(text(element)).toContain(`${REFRESH_FAILED} ${INVALID_ANSWER}`);
+      expect(badge(element)).toBe('Needs attention');
+      expect(text(element)).toContain('/opt/r1');
+    });
 
-  // An option the page did not render, as a script or an extension can add one: a token that is no severity, and
-  // names that every object inherits.
-  it.each(['critical', 'constructor', '__proto__', 'toString'])(
-    'sends nothing and keeps the filter selected when the selector is changed to %s',
-    async (value) => {
+    it('takes an answer without a report for no answer', async () => {
       const fixture = await open();
       const element = fixture.nativeElement as HTMLElement;
-      records().flush(page('r1', 'c1'));
+      reports().flush({ result: {} });
       await fixture.whenStable();
-      const select = element.querySelector('select')!;
-      select.value = 'unreadable';
-      select.dispatchEvent(new Event('change'));
-      records().flush(page('r5', 'c5'));
+      expect(text(element)).toContain(INVALID_ANSWER);
+      expect(text(element)).not.toContain('Loading');
+    });
+  });
+
+  describe('a page is compared when it arrives', () => {
+    // Each change is one property of the page's summary, the report's being as `ATTENTION` has it.
+    it.each<[string, Report]>([
+      ['name', { name: 'assets' }],
+      ['kind', { kind: 'text' }],
+      ['snapshotId', { snapshotId: NEWER }],
+      ['collectedAt', { collectedAt: '2026-11-05T12:00:05Z' }],
+      ['collectedAt, omitted', { collectedAt: undefined }],
+      ['atrVersion', { atrVersion: 'ai-tools-admin 1.43.0' }],
+      ['atrVersion, null', { atrVersion: null }],
+      ['exitCode', { exitCode: 5 }],
+      ['exitCode, null', { exitCode: null }],
+      ['verdict', { verdict: 'unreadable' }],
+      ['snapshotErrorCode', { snapshotErrorCode: 'exit-fold-mismatch' }],
+      ['counts, omitted', { counts: undefined }],
+      ['counts.attention', { counts: { attention: 4, unreadable: 0, info: 0, ok: 2 } }],
+      ['counts.unreadable', { counts: { attention: 3, unreadable: 1, info: 0, ok: 2 } }],
+      ['counts.info', { counts: { attention: 3, unreadable: 0, info: 1, ok: 2 } }],
+      ['counts.ok', { counts: { attention: 3, unreadable: 0, info: 0, ok: 3 } }],
+    ])('shows no rows of a page whose summary differs in %s', async (_name, changes) => {
+      const fixture = await open(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      records().flush(page(ATTENTION, 'r1', 'c1', changes));
+      await fixture.whenStable();
+      expect(text(element)).toContain(DISAGREEMENT);
+      expect(text(element)).not.toContain('/opt/r1');
+      expect(text(element)).not.toContain('Loading');
+      expect(element.querySelector('button')).toBeNull();
+      expect(badge(element)).toBe('Needs attention');
+    });
+
+    it('shows no rows of a malformed summary without items, and does not say that there are no records', async () => {
+      const fixture = await open(CLEAN);
+      const element = fixture.nativeElement as HTMLElement;
+      records().flush(page(CLEAN, [], undefined, summary(MALFORMED)));
+      await fixture.whenStable();
+      expect(text(element)).toContain(DISAGREEMENT);
+      expect(text(element)).not.toContain('No records');
+      expect(badge(element)).toBe('Clean');
+    });
+
+    it.each<[string, Report, Report]>([
+      ['stale alone', {}, { stale: true }],
+      ['a property one omits and the other has as null', { snapshotErrorCode: null }, {}],
+      ['a property one has as null and the other omits', {}, { snapshotErrorCode: null }],
+    ])('shows a page whose summary differs in %s', async (_name, ofReport, ofPage) => {
+      const fixture = await open({ ...ATTENTION, ...ofReport });
+      const element = fixture.nativeElement as HTMLElement;
+      records().flush(page(ATTENTION, 'r1', undefined, ofPage));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r1');
+      expect(text(element)).not.toContain(DISAGREEMENT);
+      // The mark is the report's, which the page does not set.
+      expect(text(element)).not.toContain('(stale)');
+    });
+
+    it('drops the rows shown and does not move the pager when a later page disagrees, and reads the report and its first page on the tick', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush(page(ATTENTION, 'r2', undefined, { verdict: 'clean' }));
+      await fixture.whenStable();
+      expect(text(element)).toContain(DISAGREEMENT);
+      expect(text(element)).not.toContain('/opt/');
+      expect(text(element)).not.toContain('page 2');
+      expect(badge(element)).toBe('Needs attention');
+      noReports();
+      noRecords();
+
+      // One request of each a tick: the report, and the first page its answer asks for.
+      ticks.next();
+      noRecords();
+      reports().flush(answer(ATTENTION));
+      const first = records();
+      expect(cursorOf(first)).toBeNull();
+      await fixture.whenStable();
+      // The failure is the records', and stays until rows are shown.
+      expect(text(element)).toContain(DISAGREEMENT);
+      first.flush(page(ATTENTION, 'r1', 'c1'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(DISAGREEMENT);
+      expect(text(element)).toContain('/opt/r1');
+      expect(text(element)).toContain('page 1');
+      expect(text(element)).toContain(SAME_CAPTURE);
+    });
+
+    it('takes a page without a summary for no answer, and keeps the rows shown', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush({ result: { items: [], limit: 50, hasMore: false } });
+      await fixture.whenStable();
+      expect(text(element)).toContain(INVALID_ANSWER);
+      expect(text(element)).toContain('/opt/r1');
+      expect(text(element)).toContain('page 1');
+    });
+
+    it('takes a page without a list of rows for no answer', async () => {
+      const fixture = await open(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      records().flush({ result: { report: summary(ATTENTION), limit: 50, hasMore: false } });
+      await fixture.whenStable();
+      expect(text(element)).toContain(INVALID_ANSWER);
+      expect(text(element)).not.toContain('Loading');
+    });
+  });
+
+  describe('the quota, by read', () => {
+    it('keeps the page shown under a notice when the next page is refused with a 429, and reads that page again on the next refresh', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+
+      button(element, 'Next').click();
+      records().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+      expect(text(element)).toContain('page 1');
+      expect(text(element)).toContain('/opt/r1');
+
+      // One request for the tick: the refused page, with its cursor and its snapshot, and not the report as well.
+      ticks.next();
+      noReports();
+      const again = records();
+      expect(cursorOf(again)).toBe('c1');
+      expect(snapshotOf(again)).toBe(FIRST);
+      // The notice stays while the read is on its way again: the service has not answered it yet.
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+      again.flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain('page 2');
+      expect(text(element)).toContain('/opt/r2');
+
+      // The tick after it reads the report as every tick does.
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(text(element)).toContain('page 2');
+    });
+
+    it('says that the service limits the key when its first page is refused with a 429, and recovers', async () => {
+      const fixture = await open(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      records().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+      expect(text(element)).not.toContain('Loading');
+
+      ticks.next();
+      records().flush(page(ATTENTION, 'r1'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain('/opt/r1');
+    });
+
+    it('keeps the report shown when a refresh is refused with a 429, and reads it again on the next', async () => {
+      const fixture = await shown(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+
+      ticks.next();
+      reports().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+      expect(text(element)).toContain('/opt/r1');
+
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain('/opt/r1');
+    });
+
+    it('drops a refused page when the reader asks for another', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush(QUOTA, TOO_MANY);
       await fixture.whenStable();
 
-      select.add(new Option(value, value));
-      select.value = value;
-      expect(select.value).toBe(value);
-      select.dispatchEvent(new Event('change'));
+      select(element, 'unreadable');
+      const filtered = records();
+      expect(cursorOf(filtered)).toBeNull();
       await fixture.whenStable();
-      // backend.verify() in afterEach fails on a records request this change would send.
-      expect(select.value).toBe('unreadable');
+      expect(text(element)).not.toContain(THROTTLED);
+
+      // A tick while the filter's page is on its way reads the report: the refused page is not sent again, and
+      // the request for the filter's page is not ended for it.
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(filtered.cancelled).toBe(false);
+      filtered.flush(page(ATTENTION, 'r5'));
+      await fixture.whenStable();
       expect(text(element)).toContain('/opt/r5');
-      expect(text(element)).not.toContain('filter before this one');
+    });
+
+    it('keeps the walk disabled while a newly selected filter is refused with a 429, and reads that filter on the next refresh', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+
+      select(element, 'unreadable');
+      records().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+      expect(text(element)).toContain(OTHER_FILTER);
+      expect(text(element)).toContain('/opt/r1');
+      expect(button(element, 'Next').disabled).toBe(true);
+
+      // The cursor of the page shown belongs to the unfiltered walk: no request leaves with it.
+      button(element, 'Next').click();
+      noRecords();
+
+      ticks.next();
+      const again = records();
+      expect(severityOf(again)).toBe('unreadable');
+      expect(cursorOf(again)).toBeNull();
+      again.flush(page(ATTENTION, 'r5', 'c5'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).not.toContain(OTHER_FILTER);
+      expect(text(element)).toContain('/opt/r5');
       expect(button(element, 'Next').disabled).toBe(false);
 
       button(element, 'Next').click();
       const next = records();
       expect(cursorOf(next)).toBe('c5');
-      next.flush(page('r6'));
-    },
-  );
+      next.flush(page(ATTENTION, 'r6'));
+    });
 
-  // A value that none of the element's options has leaves the element without a selection, and its value reads as
-  // the empty string, which is the option "all".
-  it('sends nothing and keeps the filter selected when the selector is left without a selection', async () => {
-    const fixture = await open();
-    const element = fixture.nativeElement as HTMLElement;
-    records().flush(page('r1', 'c1'));
-    await fixture.whenStable();
-    const select = element.querySelector('select')!;
-    select.value = 'unreadable';
-    select.dispatchEvent(new Event('change'));
-    records().flush(page('r5', 'c5'));
-    await fixture.whenStable();
+    it('says that the service limits the key when its first read of the report is refused with a 429, and recovers', async () => {
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      reports().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+      expect(text(element)).not.toContain('Loading');
 
-    select.value = 'critical';
-    expect(select.selectedIndex).toBe(-1);
-    expect(select.value).toBe('');
-    select.dispatchEvent(new Event('change'));
-    await fixture.whenStable();
-    // backend.verify() in afterEach fails on the unfiltered request this change would send.
-    expect(select.value).toBe('unreadable');
-    expect(text(element)).toContain('/opt/r5');
-    expect(text(element)).not.toContain('filter before this one');
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      records().flush(page(ATTENTION, 'r1'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain('/opt/r1');
+    });
 
-    select.selectedIndex = 0;
-    select.dispatchEvent(new Event('change'));
-    const all = records();
-    expect(all.request.params.get('severity')).toBeNull();
-    all.flush(page('r1', 'c1'));
+    it('drops the notice when the read that was refused with a 429 is answered with another refusal', async () => {
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      reports().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+
+      ticks.next();
+      reports().flush(
+        { responseStatus: { errorCode: 'NotFound', message: 'x' } },
+        { status: 404, statusText: 'Not Found' },
+      );
+      await fixture.whenStable();
+      expect(text(element)).toContain(NO_SUCH_REPORT);
+      expect(text(element)).not.toContain(THROTTLED);
+    });
+
+    it('keeps the notice while a refused page waits, though a refresh of the report is answered in between', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+
+      ticks.next();
+      const refresh = reports();
+      button(element, 'Next').click();
+      records().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      refresh.flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+      expect(text(element)).toContain('page 1');
+
+      ticks.next();
+      const again = records();
+      expect(cursorOf(again)).toBe('c1');
+      again.flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain('page 2');
+    });
+
+    it('sends the refused page first when both reads were refused, and keeps the notice until the refresh is answered too', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+
+      ticks.next();
+      const refresh = reports();
+      button(element, 'Next').click();
+      records().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      refresh.flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+
+      ticks.next();
+      noReports();
+      const again = records();
+      expect(cursorOf(again)).toBe('c1');
+      again.flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('page 2');
+      // The page's answer is not the refresh's: that read is still refused.
+      expect(text(element)).toContain(THROTTLED);
+
+      ticks.next();
+      noRecords();
+      reports().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain('page 2');
+    });
+
+    it('keeps a refused refresh until it is answered, though a page asked before it arrives', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      const next = records();
+      ticks.next();
+      reports().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+
+      next.flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r2');
+      expect(text(element)).toContain(THROTTLED);
+
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+    });
+
+    it.each<[string, object, object, string]>([
+      [
+        'a 404',
+        { responseStatus: { errorCode: 'NotFound', message: 'x' } },
+        { status: 404, statusText: 'Not Found' },
+        NO_SUCH_REPORT,
+      ],
+      ['a 2xx that is no answer', {}, { status: 200, statusText: 'OK' }, INVALID_ANSWER],
+    ])(
+      'keeps a refused page due again when the refresh fails with %s, and shows that failure beside the quota line',
+      async (_name, body, init, line) => {
+        const fixture = await shown(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        const refresh = reports();
+        button(element, 'Next').click();
+        records().flush(QUOTA, TOO_MANY);
+        await fixture.whenStable();
+        refresh.flush(body, init);
+        await fixture.whenStable();
+        expect(text(element)).toContain(THROTTLED);
+        expect(text(element)).toContain(`${REFRESH_FAILED} ${line}`);
+        expect(text(element)).toContain('/opt/r1');
+
+        ticks.next();
+        noReports();
+        const again = records();
+        expect(cursorOf(again)).toBe('c1');
+        again.flush(page(ATTENTION, 'r2'));
+        await fixture.whenStable();
+        expect(text(element)).not.toContain(THROTTLED);
+        expect(text(element)).toContain('page 2');
+        // A page is not an answer to the read of the report: its failure stays until a report is answered.
+        expect(text(element)).toContain(line);
+
+        ticks.next();
+        reports().flush(answer(ATTENTION));
+        await fixture.whenStable();
+        expect(text(element)).not.toContain(line);
+        expect(text(element)).not.toContain(REFRESH_FAILED);
+      },
+    );
+
+    it('drops a refused page once a refresh says the report has no snapshot, and does not bring it back', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+
+      ticks.next();
+      const refresh = reports();
+      button(element, 'Next').click();
+      records().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      refresh.flush(answer(NONE));
+      await fixture.whenStable();
+      expect(text(element)).toContain(NOT_COLLECTED);
+      expect(text(element)).not.toContain('/opt/r1');
+      expect(text(element)).not.toContain(THROTTLED);
+
+      // The tick reads the report, not the page of the snapshot the report no longer names.
+      ticks.next();
+      noRecords();
+      reports().flush(answer(NONE));
+      await fixture.whenStable();
+      expect(text(element)).toContain(NOT_COLLECTED);
+      expect(text(element)).not.toContain('/opt/');
+    });
+
+    it('drops a refused page once a refresh names a newer snapshot, and reads that snapshot instead', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+
+      ticks.next();
+      const refresh = reports();
+      button(element, 'Next').click();
+      records().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      refresh.flush(answer(reading('clean', NEWER)));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      const first = records();
+      expect(snapshotOf(first)).toBe(NEWER);
+      expect(cursorOf(first)).toBeNull();
+      first.flush(page(reading('clean', NEWER), 'r9'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r9');
+
+      ticks.next();
+      noRecords();
+      reports().flush(answer(reading('clean', NEWER)));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r9');
+    });
+
+    it('leaves a resent page that is slower than a tick to finish, and sends nothing on that tick', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+
+      ticks.next();
+      const again = records();
+      ticks.next();
+      noRecords();
+      noReports();
+      expect(again.cancelled).toBe(false);
+      again.flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain('page 2');
+      expect(text(element)).toContain('/opt/r2');
+    });
+
+    it('leaves a resent read of the report that is slower than a tick to finish, and sends nothing on that tick', async () => {
+      const fixture = await shown(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      ticks.next();
+      reports().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+
+      ticks.next();
+      const again = reports();
+      ticks.next();
+      noReports();
+      noRecords();
+      expect(again.cancelled).toBe(false);
+      again.flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain('/opt/r1');
+    });
+
+    it('keeps a page refused again due, under the notice', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush(QUOTA, TOO_MANY);
+      ticks.next();
+      records().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+
+      ticks.next();
+      noReports();
+      records().flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain('page 2');
+    });
   });
 
-  it.each(['degraded', 'constructor', '__proto__'])(
-    'shows the verdict %s as an unknown verdict with the token, not as Clean and not empty',
-    async (verdict) => {
-      const fixture = await open(false);
-      reports().flush({ result: detail(FIRST, verdict) });
+  describe('a failure, by read', () => {
+    it('keeps the failure of a refresh when a page asked before it arrives, until a report is answered', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      const next = records();
+      ticks.next();
+      reports().flush(
+        { responseStatus: { errorCode: 'NotFound', message: 'x' } },
+        { status: 404, statusText: 'Not Found' },
+      );
       await fixture.whenStable();
-      records().flush(page('r1'));
+      expect(text(element)).toContain(`${REFRESH_FAILED} ${NO_SUCH_REPORT}`);
+      expect(text(element)).toContain('/opt/r1');
+
+      next.flush(page(ATTENTION, 'r2'));
       await fixture.whenStable();
-      const badge = (fixture.nativeElement as HTMLElement).querySelector('app-verdict-badge span');
-      expect(badge?.textContent).toBe(`Unknown verdict: ${verdict}`);
-      expect(badge?.className).toContain('border-slate-400');
-      expect(badge?.className).not.toContain('bg-emerald-100');
-    },
-  );
+      expect(text(element)).toContain('/opt/r2');
+      expect(text(element)).toContain(NO_SUCH_REPORT);
+
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(NO_SUCH_REPORT);
+      expect(text(element)).toContain('/opt/r2');
+    });
+
+    it('keeps the failure of a page through a report that agrees, and drops it when the walk ends', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
+      await fixture.whenStable();
+      expect(text(element)).toContain('refused by the service');
+      expect(text(element)).toContain('/opt/r1');
+      expect(text(element)).toContain('page 1');
+
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(text(element)).toContain('refused by the service');
+      expect(text(element)).toContain('/opt/r1');
+
+      // Another state of the report ends the walk, and the failure of a page of it with the walk.
+      ticks.next();
+      reports().flush(answer(reading('attention', NEWER)));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain('refused by the service');
+      expect(text(element)).toContain('Loading records…');
+      records().flush(page(reading('attention', NEWER), 'r9'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r9');
+    });
+
+    it('drops the failure of a page once rows are shown', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      records().flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
+      await fixture.whenStable();
+      expect(text(element)).toContain('refused by the service');
+
+      button(element, 'Next').click();
+      records().flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain('refused by the service');
+      expect(text(element)).toContain('page 2');
+    });
+
+    // The records route answers 404 for a text report as well as for a name it does not know.
+    it("shows the service's message for a 404 of the records, and reads the first page again on the tick", async () => {
+      const fixture = await open(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      records().flush(
+        { responseStatus: { errorCode: 'NotFound', message: 'layout has no records' } },
+        { status: 404, statusText: 'Not Found' },
+      );
+      await fixture.whenStable();
+      expect(text(element)).toContain('layout has no records');
+      expect(text(element)).not.toContain(NO_SUCH_REPORT);
+      expect(text(element)).not.toContain('Loading');
+      expect(badge(element)).toBe('Needs attention');
+
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      records().flush(page(ATTENTION, 'r1'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain('layout has no records');
+      expect(text(element)).toContain('/opt/r1');
+    });
+
+    it('shows the failure of a refresh over the report shown, with its own line', async () => {
+      const fixture = await shown(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      ticks.next();
+      reports().flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
+      await fixture.whenStable();
+      expect(element.querySelector('[role=alert]')?.textContent?.trim()).toBe(
+        `${REFRESH_FAILED} refused by the service`,
+      );
+      expect(text(element)).toContain('/opt/r1');
+      expect(badge(element)).toBe('Needs attention');
+    });
+
+    it('leaves the failure and the refusal of one report when the route opens another', async () => {
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      reports().flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
+      await fixture.whenStable();
+      expect(text(element)).toContain('refused by the service');
+      ticks.next();
+      reports().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+
+      fixture.componentRef.setInput('name', 'assets');
+      await fixture.whenStable();
+      expect(text(element)).not.toContain('refused by the service');
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain('Loading…');
+      backend.expectOne('/api/reports/assets').flush(answer({ ...NONE, name: 'assets' }));
+    });
+
+    // Status 0 and 5xx open the error page through the interceptor, which this page does not stand beside.
+    it.each([0, 500, 503])(
+      'has no line of its own for a read that fails with status %i',
+      async (status) => {
+        const fixture = await shown(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        button(element, 'Next').click();
+        records().flush(FORBIDDEN, { status, statusText: 'X' });
+        ticks.next();
+        reports().flush(FORBIDDEN, { status, statusText: 'X' });
+        await fixture.whenStable();
+        expect(element.querySelector('[role=alert]')).toBeNull();
+        expect(text(element)).toContain('/opt/r1');
+      },
+    );
+
+    describe('a 2xx that is no answer', () => {
+      it('stands where the page was loading on the first read of the report, and the next tick recovers', async () => {
+        const fixture = await open();
+        const element = fixture.nativeElement as HTMLElement;
+        reports().flush({});
+        await fixture.whenStable();
+        expect(element.querySelector('[role=alert]')?.textContent?.trim()).toBe(INVALID_ANSWER);
+        expect(text(element)).not.toContain('Loading');
+        expect(text(element)).not.toContain('status 200');
+
+        ticks.next();
+        reports().flush(answer(NONE));
+        await fixture.whenStable();
+        expect(text(element)).not.toContain(INVALID_ANSWER);
+        expect(text(element)).toContain(NOT_COLLECTED);
+      });
+
+      it('stands where the records were loading on the first page, and the next tick recovers', async () => {
+        const fixture = await open(ATTENTION);
+        const element = fixture.nativeElement as HTMLElement;
+        records().flush({
+          responseStatus: { errorCode: 'Fault', message: 'a message under a 200' },
+        });
+        await fixture.whenStable();
+        expect(text(element)).toContain(INVALID_ANSWER);
+        expect(text(element)).not.toContain('a message under a 200');
+        expect(text(element)).not.toContain('Loading');
+        expect(badge(element)).toBe('Needs attention');
+
+        ticks.next();
+        reports().flush(answer(ATTENTION));
+        records().flush(page(ATTENTION, 'r1'));
+        await fixture.whenStable();
+        expect(text(element)).not.toContain(INVALID_ANSWER);
+        expect(text(element)).toContain('/opt/r1');
+      });
+
+      it('says over the report shown that the refresh failed, and the next tick recovers', async () => {
+        const fixture = await shown(ATTENTION);
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        reports().flush({ result: null });
+        await fixture.whenStable();
+        expect(text(element)).toContain(`${REFRESH_FAILED} ${INVALID_ANSWER}`);
+        expect(text(element)).toContain('/opt/r1');
+
+        ticks.next();
+        reports().flush(answer(ATTENTION));
+        await fixture.whenStable();
+        expect(text(element)).not.toContain(REFRESH_FAILED);
+        expect(text(element)).not.toContain(INVALID_ANSWER);
+        expect(text(element)).toContain('/opt/r1');
+      });
+
+      // An error envelope under a 200 says nothing of the cursor's walk, whatever field it names.
+      it('shows its line and reads no report when its error envelope names the cursor, on a first page', async () => {
+        const fixture = await open(ATTENTION);
+        const element = fixture.nativeElement as HTMLElement;
+        records().flush(refusedField('cursor'));
+        await fixture.whenStable();
+        noReports();
+        expect(text(element)).toContain(INVALID_ANSWER);
+        expect(text(element)).not.toContain('Loading');
+      });
+
+      it('shows its line and reads no report when its error envelope names the cursor, on a later page', async () => {
+        const fixture = await shown(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        button(element, 'Next').click();
+        records().flush(refusedField('cursor'));
+        await fixture.whenStable();
+        noReports();
+        expect(text(element)).toContain(INVALID_ANSWER);
+        expect(text(element)).toContain('page 1');
+        expect(text(element)).toContain('/opt/r1');
+        expect(text(element)).not.toContain(SAME_CAPTURE);
+      });
+    });
+  });
+
+  describe('a refused cursor or pin ends the walk', () => {
+    const REFUSALS: [string, object, object][] = [
+      ['a 410', GONE, { status: 410, statusText: 'Gone' }],
+      ['a 400 that names the cursor', refusedField('cursor'), BAD_REQUEST],
+      ['a 400 that names the snapshot', refusedField('snapshot'), BAD_REQUEST],
+      ['a 400 that names the cursor without a message', refusedField('cursor', ''), BAD_REQUEST],
+    ];
+
+    it.each(REFUSALS)(
+      'drops the rows and reads the report at once when a cursor is refused with %s, and says that the first page is of the same capture',
+      async (_name, body, init) => {
+        const fixture = await shown(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+
+        button(element, 'Next').click();
+        records().flush(body, init);
+        await fixture.whenStable();
+        expect(text(element)).not.toContain('/opt/r1');
+        // The refusal has no line of its own: the first page follows.
+        expect(element.querySelector('[role=alert]')).toBeNull();
+        reports().flush(answer(ATTENTION));
+        await fixture.whenStable();
+
+        const restart = records();
+        expect(cursorOf(restart)).toBeNull();
+        expect(snapshotOf(restart)).toBe(FIRST);
+        restart.flush(page(ATTENTION, 'r1', 'c1'));
+        await fixture.whenStable();
+        expect(text(element)).toContain(SAME_CAPTURE);
+        expect(text(element)).not.toContain(NEWER_CAPTURE);
+        expect(text(element)).toContain('page 1');
+        expect(text(element)).toContain('/opt/r1');
+
+        // The notice is of the first page: the next move ends it.
+        button(element, 'Next').click();
+        records().flush(page(ATTENTION, 'r2'));
+        await fixture.whenStable();
+        expect(text(element)).toContain('page 2');
+        expect(text(element)).not.toContain(SAME_CAPTURE);
+      },
+    );
+
+    it('says that a newer capture is available when the report read after a refused cursor names one', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+
+      button(element, 'Next').click();
+      records().flush(GONE, { status: 410, statusText: 'Gone' });
+      await fixture.whenStable();
+      reports().flush(answer(reading('attention', NEWER)));
+      await fixture.whenStable();
+
+      const restart = records();
+      expect(cursorOf(restart)).toBeNull();
+      expect(snapshotOf(restart)).toBe(NEWER);
+      restart.flush(page(reading('attention', NEWER), 'r9', 'c9'));
+      await fixture.whenStable();
+      expect(text(element)).toContain(NEWER_CAPTURE);
+      expect(text(element)).not.toContain(SAME_CAPTURE);
+      expect(text(element)).toContain('page 1');
+      expect(text(element)).toContain('/opt/r9');
+
+      // A filter change ends the notice as a move does.
+      select(element, 'unreadable');
+      records().flush(page(reading('attention', NEWER), 'r5'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(NEWER_CAPTURE);
+    });
+
+    it('leaves a read of the report that is on its way to answer a refused cursor', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      ticks.next();
+      const refresh = reports();
+      button(element, 'Next').click();
+      records().flush(GONE, { status: 410, statusText: 'Gone' });
+      await fixture.whenStable();
+      noReports();
+      expect(refresh.cancelled).toBe(false);
+
+      refresh.flush(answer(ATTENTION));
+      const restart = records();
+      expect(cursorOf(restart)).toBeNull();
+      restart.flush(page(ATTENTION, 'r1'));
+      await fixture.whenStable();
+      expect(text(element)).toContain(SAME_CAPTURE);
+    });
+
+    it('still reads the first page after a refused cursor when the read of the report is refused with a 429', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+
+      button(element, 'Next').click();
+      records().flush(GONE, { status: 410, statusText: 'Gone' });
+      await fixture.whenStable();
+      reports().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+      expect(text(element)).not.toContain('/opt/r1');
+
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      const restart = records();
+      expect(cursorOf(restart)).toBeNull();
+      expect(snapshotOf(restart)).toBe(FIRST);
+      restart.flush(page(ATTENTION, 'r1', 'c1'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain(SAME_CAPTURE);
+      expect(text(element)).toContain('page 1');
+    });
+
+    // A first page carries no cursor, so its refusal is the pin's. Reading the report again at once would ask for
+    // the same page with the same pin, without an end while the service refuses.
+    it.each<[string, object, object, string]>([
+      ['a 410', GONE, { status: 410, statusText: 'Gone' }, 'expired'],
+      [
+        'a 400 with a message',
+        refusedField('snapshot', 'no such snapshot'),
+        BAD_REQUEST,
+        'no such snapshot',
+      ],
+      [
+        'a 400 with an empty message',
+        refusedField('snapshot', ''),
+        BAD_REQUEST,
+        'The request failed with status 400.',
+      ],
+    ])(
+      'sends one read of the report a tick while the pin of a first page is refused with %s',
+      async (_name, body, init, line) => {
+        const fixture = await open(ATTENTION);
+        const element = fixture.nativeElement as HTMLElement;
+        for (let refusal = 0; refusal < 3; refusal++) {
+          records().flush(body, init);
+          await fixture.whenStable();
+          noReports();
+          noRecords();
+          expect(text(element)).toContain(line);
+          expect(text(element)).not.toContain('Loading');
+          expect(badge(element)).toBe('Needs attention');
+
+          ticks.next();
+          noRecords();
+          reports().flush(answer(ATTENTION));
+          await fixture.whenStable();
+        }
+        const first = records();
+        expect(cursorOf(first)).toBeNull();
+        first.flush(page(ATTENTION, 'r1'));
+        await fixture.whenStable();
+        expect(text(element)).not.toContain(line);
+        expect(text(element)).toContain('/opt/r1');
+        // No rows were shown before these.
+        expect(text(element)).not.toContain(SAME_CAPTURE);
+      },
+    );
+
+    it('drops the rows of the filter before when the pin of a new filter is refused, and reads that filter on the tick', async () => {
+      const fixture = await shown(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      select(element, 'unreadable');
+      records().flush(refusedField('snapshot', 'no such snapshot'), BAD_REQUEST);
+      await fixture.whenStable();
+      noReports();
+      expect(text(element)).toContain('no such snapshot');
+      expect(text(element)).not.toContain('/opt/r1');
+      expect(text(element)).not.toContain(OTHER_FILTER);
+
+      ticks.next();
+      reports().flush(answer(reading('attention', NEWER)));
+      const first = records();
+      expect(severityOf(first)).toBe('unreadable');
+      expect(snapshotOf(first)).toBe(NEWER);
+      first.flush(page(reading('attention', NEWER), 'r5'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain('no such snapshot');
+      expect(text(element)).toContain('/opt/r5');
+      expect(text(element)).toContain(NEWER_CAPTURE);
+    });
+  });
+
+  describe('the texts', () => {
+    const ZERO = { attention: 0, unreadable: 0, info: 0, ok: 0 };
+
+    // Exits 4 and 5 can come without a row, and the counts are of the capture, not of the filter.
+    it.each<[Reading, string | undefined]>([
+      ['clean', undefined],
+      ['attention', undefined],
+      ['unreadable', undefined],
+      ['attention', 'attention'],
+    ])(
+      'says "No records." under a reading read as %s whose counts are all zero, under the filter %s',
+      async (verdict, severity) => {
+        const empty = reading(verdict, FIRST, { counts: ZERO });
+        const fixture = await shown(empty, []);
+        const element = fixture.nativeElement as HTMLElement;
+        if (severity) {
+          select(element, severity);
+          records().flush(page(empty, []));
+          await fixture.whenStable();
+        }
+        expect(text(element)).toContain('No records.');
+        expect(text(element)).not.toContain('match this filter');
+        expect(element.querySelector('table')).toBeNull();
+      },
+    );
+
+    it('says that no records match the filter shown under a reading that has records', async () => {
+      const fixture = await shown(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      select(element, 'unreadable');
+      await fixture.whenStable();
+      // The rows shown are still the unfiltered ones.
+      expect(text(element)).not.toContain('No records');
+      records().flush(page(ATTENTION, []));
+      await fixture.whenStable();
+      expect(text(element)).toContain('No records match this filter.');
+      expect(text(element)).not.toContain('No records.');
+
+      // The line is of the filter shown: back under "all", an empty page is not the filter's doing.
+      select(element, '');
+      records().flush(page(ATTENTION, []));
+      await fixture.whenStable();
+      expect(text(element)).toContain('No records.');
+      expect(text(element)).not.toContain('match this filter');
+    });
+
+    it.each<[string, Report, string, string | undefined]>([
+      [
+        'a collection that timed out',
+        TIMED_OUT,
+        'Collection timed out. Records are unavailable.',
+        'timed-out',
+      ],
+      [
+        'a collection that failed',
+        unread('failed'),
+        'Collection failed. Records are unavailable.',
+        undefined,
+      ],
+      [
+        'a usage error',
+        unread('usageError', { exitCode: 2 }),
+        'The command reported a usage error. Records are unavailable.',
+        undefined,
+      ],
+      [
+        'a stream past the bound',
+        unread('malformed', { snapshotErrorCode: 'stream-too-large' }),
+        `${STREAM_TOO_LARGE} Records are unavailable.`,
+        'stream-too-large',
+      ],
+      [
+        'a capture without its meta',
+        unread('malformed', { snapshotErrorCode: 'meta-missing' }),
+        'The capture is malformed. Records are unavailable.',
+        'meta-missing',
+      ],
+      [
+        'a stream that is malformed',
+        MALFORMED,
+        'The capture is malformed. Records are unavailable.',
+        'stream-malformed',
+      ],
+      ['no capture', NONE, NOT_COLLECTED, undefined],
+      [
+        'a kind the client does not know',
+        { ...CLEAN, kind: 'matrix' },
+        'This client does not recognize report kind “matrix”.',
+        undefined,
+      ],
+      [
+        'a kind every object inherits',
+        { ...CLEAN, kind: 'constructor' },
+        'This client does not recognize report kind “constructor”.',
+        undefined,
+      ],
+      [
+        'a reading without its counts',
+        { ...CLEAN, counts: null },
+        'Records are unavailable.',
+        undefined,
+      ],
+      [
+        'a reading without its snapshot',
+        { ...CLEAN, snapshotId: null },
+        'Records are unavailable.',
+        undefined,
+      ],
+    ])('says of %s what it is, once, with its code', async (_name, report, line, code) => {
+      const fixture = await open(report);
+      const element = fixture.nativeElement as HTMLElement;
+      // backend.verify() in afterEach fails on a records request.
+      const lines = Array.from(element.querySelectorAll('p')).map((p) => p.textContent?.trim());
+      expect(lines).toEqual([line]);
+      expect(element.querySelector('.font-mono')?.textContent?.trim()).toBe(code);
+    });
+
+    it('says of a failure that did not time out that collection failed, whatever its code', async () => {
+      const fixture = await open(unread('failed', { snapshotErrorCode: 'stream-too-large' }));
+      expect(text(fixture.nativeElement as HTMLElement)).toContain(
+        'Collection failed. Records are unavailable.',
+      );
+    });
+
+    it('does not say of a capture that is not malformed that a stream is too large', async () => {
+      const fixture = await open({ ...TEXT, snapshotErrorCode: 'stream-too-large' });
+      expect(text(fixture.nativeElement as HTMLElement)).not.toContain(STREAM_TOO_LARGE);
+    });
+
+    it.each(['matrix', 'constructor'])(
+      'shows neither the selector nor the output of a report of the kind %s',
+      async (kind) => {
+        const fixture = await open({ ...TEXT, kind });
+        const element = fixture.nativeElement as HTMLElement;
+        expect(element.querySelector('select')).toBeNull();
+        expect(element.querySelector('pre')).toBeNull();
+        expect(text(element)).toContain(`This client does not recognize report kind “${kind}”.`);
+      },
+    );
+
+    it.each(['degraded', 'constructor', '__proto__'])(
+      'shows the verdict %s as an unknown verdict with the token, and says nothing of its records',
+      async (verdict) => {
+        const fixture = await open(reading('clean', FIRST, { verdict }));
+        const element = fixture.nativeElement as HTMLElement;
+        // backend.verify() in afterEach fails on a records request: a verdict the client does not know is no reading.
+        const label = element.querySelector('app-verdict-badge span');
+        expect(label?.textContent).toBe(`Unknown verdict: ${verdict}`);
+        expect(label?.className).toContain('border-slate-400');
+        expect(label?.className).not.toContain('bg-emerald-100');
+        expect(element.querySelector('p')).toBeNull();
+        expect(element.querySelector('select')!.disabled).toBe(true);
+      },
+    );
+
+    it.each<[string, Report, string]>([
+      ['its output', { text: 'kept output' }, 'kept output'],
+      ['an empty output', { text: '' }, 'The command wrote nothing to standard output.'],
+      ['no output', {}, 'The output of this capture is not available'],
+    ])(
+      'says that a stream of a text report is past the bound, above %s',
+      async (_name, changes, below) => {
+        const { text: _text, ...report } = TEXT;
+        const fixture = await open({
+          ...report,
+          verdict: 'malformed',
+          snapshotErrorCode: 'stream-too-large',
+          ...changes,
+        });
+        const element = fixture.nativeElement as HTMLElement;
+        const shownText = text(element);
+        expect(shownText).toContain(STREAM_TOO_LARGE);
+        expect(shownText).not.toContain('Records are unavailable');
+        expect(shownText.indexOf(STREAM_TOO_LARGE)).toBeLessThan(shownText.indexOf(below));
+        expect(badge(element)).toBe('Malformed');
+        expect(element.querySelector('.font-mono')?.textContent?.trim()).toBe('stream-too-large');
+      },
+    );
+
+    it('says that a text report was not collected, that a collected one wrote nothing, and that a damaged one has no output', async () => {
+      const fixture = await open({ ...NONE, kind: 'text' });
+      const element = fixture.nativeElement as HTMLElement;
+      expect(text(element)).toContain(NOT_COLLECTED);
+      expect(text(element)).not.toContain('wrote nothing');
+      expect(text(element)).toContain('never checked');
+
+      ticks.next();
+      reports().flush(answer({ ...TEXT, text: '' }));
+      await fixture.whenStable();
+      expect(text(element)).toContain('The command wrote nothing to standard output.');
+      expect(text(element)).toContain('ai-tools-admin 1.42.0');
+      expect(text(element)).not.toContain(NOT_COLLECTED);
+
+      // A capture whose meta or output is lost has an id and no text: its output is not available, which is not empty.
+      ticks.next();
+      const { text: _text, ...lost } = TEXT;
+      reports().flush(
+        answer({
+          ...lost,
+          verdict: 'malformed',
+          snapshotErrorCode: 'meta-missing',
+          snapshotId: NEWER,
+        }),
+      );
+      await fixture.whenStable();
+      expect(text(element)).toContain('The output of this capture is not available');
+      expect(text(element)).not.toContain('wrote nothing');
+      expect(text(element)).not.toContain(NOT_COLLECTED);
+      expect(text(element)).not.toContain(STREAM_TOO_LARGE);
+    });
+  });
+});
+
+@Component({
+  imports: [RouterOutlet, SignOut],
+  template: '<header><app-sign-out /></header><router-outlet />',
+})
+class Shell {}
+
+@Component({ template: 'the key page' })
+class KeyPage {}
+
+/**
+ * The page under the platform's interceptor, which ends a page's requests when a sign-out starts and sends none
+ * while the sign-out waits for its answer. A request ended so calls neither of its handlers.
+ */
+describe('ReportPage, when a sign-out ends its reads', () => {
+  let backend: HttpTestingController;
+  let ticks: Subject<void>;
+  let fixture: ComponentFixture<Shell>;
+  let element: HTMLElement;
+
+  beforeEach(async () => {
+    ticks = new Subject<void>();
+    TestBed.configureTestingModule({
+      imports: [Shell],
+      providers: [
+        provideRouter(
+          [
+            { path: 'report/:name', component: ReportPage },
+            { path: 'sign-in', component: KeyPage },
+          ],
+          withComponentInputBinding(),
+        ),
+        provideHttpClient(withInterceptors([errorInterceptor])),
+        provideHttpClientTesting(),
+        { provide: REFRESH, useValue: ticks },
+      ],
+    });
+    backend = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(Shell);
+    element = fixture.nativeElement as HTMLElement;
+    await TestBed.inject(Router).navigateByUrl('/report/layout');
+    await fixture.whenStable();
+    backend.expectOne('/api/reports/layout').flush(answer(ATTENTION));
+    records().flush(page(ATTENTION, 'r1', 'c1'));
+    await fixture.whenStable();
+  });
+
+  afterEach(() => backend.verify());
+
+  const isRecords = (request: { url: string }) => request.url === '/api/reports/layout/records';
+  const records = () => backend.expectOne(isRecords);
+  const none = () => {
+    backend.expectNone(isRecords);
+    backend.expectNone('/api/reports/layout');
+  };
+  const signOut = () => element.querySelector<HTMLButtonElement>('header button')!.click();
+  const session = () => backend.expectOne('/api/session');
+
+  it('sends the first page of a filter again on the tick after a sign-out the service refused, and nothing while it waits', async () => {
+    const control = element.querySelector('select')!;
+    control.value = 'unreadable';
+    control.dispatchEvent(new Event('change'));
+    const filtered = records();
+
+    signOut();
+    expect(filtered.cancelled).toBe(true);
+    const leaving = session();
+    ticks.next();
+    none();
+
+    leaving.flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
+    await fixture.whenStable();
+    none();
+    // The read ended without an answer: it was not refused, and the quota's line does not show.
+    expect(element.textContent).not.toContain(THROTTLED);
+    expect(element.textContent).toContain(OTHER_FILTER);
+
+    ticks.next();
+    backend.expectNone('/api/reports/layout');
+    const again = records();
+    expect(again.request.params.get('severity')).toBe('unreadable');
+    expect(again.request.params.get('cursor')).toBeNull();
+    again.flush(page(ATTENTION, 'r5', 'c5'));
+    await fixture.whenStable();
+    expect(element.textContent).toContain('/opt/r5');
+    expect(element.textContent).not.toContain(OTHER_FILTER);
+    expect(
+      Array.from(element.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Next')
+        ?.disabled,
+    ).toBe(false);
+
+    // The tick after it reads the report as every tick does.
+    ticks.next();
+    backend.expectNone(isRecords);
+    backend.expectOne('/api/reports/layout').flush(answer(ATTENTION));
+  });
+
+  it('sends a page that was due again before the sign-out on the tick after it, still under the quota line', async () => {
+    Array.from(element.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Next')!
+      .click();
+    records().flush(QUOTA, TOO_MANY);
+    await fixture.whenStable();
+
+    signOut();
+    const leaving = session();
+    ticks.next();
+    none();
+    leaving.flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
+    await fixture.whenStable();
+    expect(element.textContent).toContain(THROTTLED);
+
+    ticks.next();
+    const again = records();
+    expect(again.request.params.get('cursor')).toBe('c1');
+    again.flush(page(ATTENTION, 'r2'));
+    await fixture.whenStable();
+    expect(element.textContent).not.toContain(THROTTLED);
+    expect(element.textContent).toContain('page 2');
+  });
+
+  it('reads the report on the tick after a sign-out the service refused, when no page was on its way', async () => {
+    signOut();
+    const leaving = session();
+    ticks.next();
+    none();
+    leaving.flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
+    await fixture.whenStable();
+
+    ticks.next();
+    backend.expectNone(isRecords);
+    backend.expectOne('/api/reports/layout').flush(answer(ATTENTION));
+    await fixture.whenStable();
+    expect(element.textContent).toContain('/opt/r1');
+  });
+
+  it('sends no read once the key page is open', async () => {
+    const control = element.querySelector('select')!;
+    control.value = 'unreadable';
+    control.dispatchEvent(new Event('change'));
+    const filtered = records();
+
+    signOut();
+    expect(filtered.cancelled).toBe(true);
+    session().flush({ result: {} });
+    await fixture.whenStable();
+    expect(TestBed.inject(Router).url).toBe('/sign-in');
+    expect(element.textContent).toContain('the key page');
+
+    ticks.next();
+    none();
+  });
 });
