@@ -148,7 +148,8 @@ interface Rows {
  * it, and a read slower than a tick would then never be answered.
  *
  * A failure has the line of its read. The report's stays until a report is answered; the records' stays until rows
- * are shown or the walk ends. Without rows, the next report answered asks for the first page again.
+ * are shown or the walk ends. A page that failed is read again after the next tick, by the report that tick reads;
+ * a report that was on its way when the page failed does not ask for it.
  *
  * The filter the reader selects and the filter of the rows shown are two values. They differ while the first page
  * of a new filter is on its way, and for as long as the service refuses it: the rows shown are then the filter
@@ -383,6 +384,12 @@ export class ReportPage {
    * says so in its notice. While it is set no rows are shown, so the page that arrives is a first page.
    */
   private replaced: string | undefined;
+  /**
+   * True from a page read that failed until the next tick, or until a page is asked for or the walk ends. The
+   * failed page is read again on a tick: a read of the report that was on its way when the page failed answers
+   * before one, and would ask for the page again with what the service has just refused.
+   */
+  private retryDeferred = false;
   private detailRequest?: Subscription;
   private pageRequest?: Subscription;
 
@@ -396,6 +403,7 @@ export class ReportPage {
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
         this.now.set(Date.now());
+        this.retryDeferred = false;
         const pending = this.pending();
         // One request for the tick. A page that is due again goes first, and alone: the service is limiting
         // requests, or a sign-out is ending them.
@@ -502,8 +510,8 @@ export class ReportPage {
       return;
     }
     // Without rows, a pending read is a first page under the filter selected, which is left to finish: asking again
-    // would end it, and a first page slower than a tick would never arrive.
-    if (!this.rows() && !this.pending()) {
+    // would end it, and a first page slower than a tick would never arrive. A page that failed waits for the tick.
+    if (!this.rows() && !this.pending() && !this.retryDeferred) {
       this.readPage({
         snapshot: report.snapshotId,
         severity: this.severity(),
@@ -533,6 +541,7 @@ export class ReportPage {
     const { cursor } = read.position;
     this.pageRequest?.unsubscribe();
     this.pending.set({ read, due });
+    this.retryDeferred = false;
     let answered = false;
     this.pageRequest = this.api
       .records(this.name(), {
@@ -566,12 +575,14 @@ export class ReportPage {
     this.pending.set(undefined);
     // The answer is typed by a cast: without a summary to compare or a list of rows it is no answer.
     if (!page.report || !Array.isArray(page.items)) {
+      this.retryDeferred = true;
       this.recordsFailure.set(INVALID_ANSWER);
       return;
     }
     const report = this.detail();
     if (!report || !sameReport(report, page.report)) {
       this.endWalk();
+      this.retryDeferred = true;
       this.recordsFailure.set(DISAGREEMENT);
       return;
     }
@@ -602,6 +613,7 @@ export class ReportPage {
       // A first page whose pin is refused: reading the report again at once would repeat without an end while the
       // service refuses, so the failure shows and the next tick reads again.
     }
+    this.retryDeferred = true;
     const line = failureLine(error);
     if (line) {
       this.recordsFailure.set(line);
@@ -616,6 +628,7 @@ export class ReportPage {
     this.pageRequest?.unsubscribe();
     this.pending.set(undefined);
     this.recordsFailure.set(undefined);
+    this.retryDeferred = false;
     const rows = this.rows();
     if (rows) {
       this.replaced = rows.page.report.snapshotId ?? undefined;

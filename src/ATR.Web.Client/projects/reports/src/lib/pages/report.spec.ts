@@ -893,6 +893,46 @@ describe('ReportPage', () => {
       expect(text(element)).toContain(SAME_CAPTURE);
     });
 
+    it('does not ask again for a page that disagreed when a refresh answers before the tick', async () => {
+      const fixture = await open(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      const first = records();
+      ticks.next();
+      const refresh = reports();
+      first.flush(page(ATTENTION, 'r1', undefined, { verdict: 'clean' }));
+      await fixture.whenStable();
+      expect(text(element)).toContain(DISAGREEMENT);
+
+      refresh.flush(answer(ATTENTION));
+      await fixture.whenStable();
+      noRecords();
+      expect(text(element)).toContain(DISAGREEMENT);
+
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      records().flush(page(ATTENTION, 'r1'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r1');
+      expect(text(element)).not.toContain(DISAGREEMENT);
+    });
+
+    it('does not ask again for a page that was no answer when a refresh answers before the tick', async () => {
+      const fixture = await open(ATTENTION);
+      const first = records();
+      ticks.next();
+      const refresh = reports();
+      first.flush({ result: { items: [], limit: 50, hasMore: false } });
+      await fixture.whenStable();
+
+      refresh.flush(answer(ATTENTION));
+      await fixture.whenStable();
+      noRecords();
+
+      ticks.next();
+      reports().flush(answer(ATTENTION));
+      records().flush(page(ATTENTION, 'r1'));
+    });
+
     it('takes a page without a summary for no answer, and keeps the rows shown', async () => {
       const fixture = await shown(ATTENTION, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
@@ -1674,6 +1714,82 @@ describe('ReportPage', () => {
         expect(text(element)).not.toContain(SAME_CAPTURE);
       },
     );
+
+    // A read of the report that was on its way when a first page failed is not the tick the page waits for: its
+    // answer is shown, and the page is not asked for again before the next tick.
+    it.each<[string, object, object]>([
+      ['a 410', GONE, { status: 410, statusText: 'Gone' }],
+      ['a 400 without a message', refusedField('snapshot', ''), BAD_REQUEST],
+    ])(
+      'does not ask again for a first page whose pin was refused with %s when a refresh answers before the tick',
+      async (_name, body, init) => {
+        const fixture = await shown(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        const refresh = reports();
+        select(element, 'attention');
+        records().flush(body, init);
+        await fixture.whenStable();
+
+        refresh.flush(answer({ ...ATTENTION, stale: true }));
+        await fixture.whenStable();
+        noRecords();
+        expect(text(element)).toContain('(stale)');
+
+        ticks.next();
+        noRecords();
+        reports().flush(answer({ ...ATTENTION, stale: true }));
+        const again = records();
+        expect(snapshotOf(again)).toBe(FIRST);
+        expect(severityOf(again)).toBe('attention');
+        expect(cursorOf(again)).toBeNull();
+        again.flush(page(ATTENTION, 'r5'));
+        await fixture.whenStable();
+        expect(text(element)).toContain('/opt/r5');
+      },
+    );
+
+    // What a failed first page waits for is the tick on the same report. Another state of the report, and a page
+    // the reader asks for, are read at once.
+    it.each<[string, Report]>([
+      ['a newer capture', reading('attention', NEWER)],
+      ['another verdict of the same capture', reading('unreadable')],
+    ])(
+      'reads the first page at once when a refresh answers %s after a refused pin',
+      async (_name, changed) => {
+        const fixture = await open(ATTENTION);
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        const refresh = reports();
+        records().flush(refusedField('snapshot', 'no such snapshot'), BAD_REQUEST);
+        await fixture.whenStable();
+        expect(text(element)).toContain('no such snapshot');
+
+        refresh.flush(answer(changed));
+        await fixture.whenStable();
+        expect(text(element)).not.toContain('no such snapshot');
+        const first = records();
+        expect(snapshotOf(first)).toBe(changed['snapshotId']);
+        first.flush(page(changed, 'r9'));
+        await fixture.whenStable();
+        expect(text(element)).toContain('/opt/r9');
+      },
+    );
+
+    it('reads a filter the reader selects at once after a refused pin', async () => {
+      const fixture = await open(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      records().flush(refusedField('snapshot', 'no such snapshot'), BAD_REQUEST);
+      await fixture.whenStable();
+
+      select(element, 'attention');
+      const filtered = records();
+      expect(severityOf(filtered)).toBe('attention');
+      filtered.flush(page(ATTENTION, 'r5'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r5');
+      expect(text(element)).not.toContain('no such snapshot');
+    });
 
     it('drops the rows of the filter before when the pin of a new filter is refused, and reads that filter on the tick', async () => {
       const fixture = await shown(ATTENTION, 'r1', 'c1');
