@@ -12,6 +12,11 @@ import { API_ROOT_URL, PlatformRoutes } from './configuration';
  * `awaitingFirstAnswer` holds from an accepted sign-in until the first request the service answers, so a 401 in
  * between means the browser did not send the cookie back, which the key page then says (`cookieNotKept`).
  *
+ * `signOutUnconfirmed` holds from a sign-out that failed until one that is answered or an accepted sign-in. The
+ * service expires the cookie before it writes its answer, so after an answer that cannot be read, or none, the
+ * session is ended or it is not, and a refusal leaves it open. A sign-in starts another session, which that
+ * sign-out was not asked to end.
+ *
  * `leaving` is true from the start of a sign-out until its answer. The interceptor ends this page's other requests
  * when it turns true and starts none while it is: an answer that renews the cookie and arrives after the sign-out's
  * answer would set the cookie again. A request from another tab is not this page's to end.
@@ -20,6 +25,7 @@ import { API_ROOT_URL, PlatformRoutes } from './configuration';
 export class SessionState {
   awaitingFirstAnswer = false;
   readonly cookieNotKept = signal(false);
+  readonly signOutUnconfirmed = signal(false);
   readonly leaving = new BehaviorSubject(false);
 }
 
@@ -37,7 +43,10 @@ export class SessionApi {
     this.state.cookieNotKept.set(false);
     return createSession(this.http, this.rootUrl, { body: { apiKey } }).pipe(
       unwrap<CreateSessionResponse>(),
-      tap(() => (this.state.awaitingFirstAnswer = true)),
+      tap(() => {
+        this.state.awaitingFirstAnswer = true;
+        this.state.signOutUnconfirmed.set(false);
+      }),
     );
   }
 
@@ -45,7 +54,13 @@ export class SessionApi {
     return defer(() => {
       this.state.leaving.next(true);
       return deleteSession(this.http, this.rootUrl).pipe(unwrap<DeleteSessionResponse>());
-    }).pipe(finalize(() => this.state.leaving.next(false)));
+    }).pipe(
+      tap({
+        next: () => this.state.signOutUnconfirmed.set(false),
+        error: () => this.state.signOutUnconfirmed.set(true),
+      }),
+      finalize(() => this.state.leaving.next(false)),
+    );
   }
 }
 
