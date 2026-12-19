@@ -23,6 +23,7 @@ const TEXTS: PlatformTexts = {
   keyPurpose: 'Administering this host needs an API key.',
   keyFile: { writtenBy: 'setup.sh', path: '/etc/example/admin-key' },
   errors: { '503': 'The admin service is starting.' },
+  homeLink: 'Back to the hosts',
 };
 
 /**
@@ -127,9 +128,10 @@ describe('the platform configured by an application', () => {
     const errorPage = error.nativeElement as HTMLElement;
     expect(errorPage.textContent).toContain('The admin service is starting.');
     expect(errorPage.querySelector('a')?.getAttribute('href')).toBe('/start');
+    expect(errorPage.querySelector('a')?.textContent).toBe('Back to the hosts');
 
     error.componentRef.setInput('code', '0');
     await error.whenStable();
-    expect(errorPage.textContent).toContain('The service did not answer.');
+    expect(errorPage.textContent).toContain('No complete answer arrived from the service.');
   });
 });

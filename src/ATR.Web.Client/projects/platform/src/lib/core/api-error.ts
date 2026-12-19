@@ -17,6 +17,11 @@ export class ApiError extends Error {
   fieldError(fieldName: string): string | undefined {
     return this.responseStatus?.errors?.find((error) => error.fieldName === fieldName)?.message;
   }
+
+  /** True when the server's errors name the request field, whatever message it gave for it. */
+  namesField(fieldName: string): boolean {
+    return this.responseStatus?.errors?.some((error) => error.fieldName === fieldName) ?? false;
+  }
 }
 
 /**
@@ -30,6 +35,26 @@ export const THROTTLED =
 export function isThrottled(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 429;
 }
+
+/**
+ * What a page shows for a 2xx that is no answer (`isInvalidAnswer`): the request reached the service, and the page
+ * has no result to show.
+ */
+export const INVALID_ANSWER = "The service's answer was incomplete or invalid.";
+
+/**
+ * True for a 2xx that is no answer: its JSON ended early or did not parse, or `unwrap` refused its envelope. The
+ * interceptor leaves it to the page, which has no status to explain: a 200 is not what failed.
+ */
+export function isInvalidAnswer(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 200 && error.status < 300;
+}
+
+/**
+ * What a page says over the data it keeps showing when a read on a refresh failed, followed by the failure's own
+ * line. A page the quota refused says `THROTTLED` instead.
+ */
+export const REFRESH_FAILED = 'The refresh failed; what is shown is from the answer before it.';
 
 /** The shape every `{Verb}{Noun}ResponseDTO` shares. */
 interface Envelope<T> {

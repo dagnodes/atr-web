@@ -1,5 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import {
+  HttpTestingController,
+  TestRequest,
+  provideHttpClientTesting,
+} from '@angular/common/http/testing';
 import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
@@ -78,15 +82,33 @@ describe('App', () => {
     await fixture.whenStable();
   });
 
-  it('stays and says so when the sign-out is refused, since the cookie is still valid', async () => {
+  const NOT_CONFIRMED = 'Sign-out could not be confirmed; the session may still be open.';
+  const alert = () =>
+    (fixture.nativeElement as HTMLElement).querySelector('header [role=alert]')?.textContent;
+
+  // The service expires the cookie before it writes its answer, so no failure tells whether the session ended: a
+  // refusal, an answer that cannot be read and no answer have the one line.
+  it.each([
+    [
+      'is refused',
+      (request: TestRequest) =>
+        request.flush(
+          { responseStatus: { errorCode: 'Forbidden' } },
+          { status: 403, statusText: 'X' },
+        ),
+    ],
+    ['is answered with a 200 that holds no result', (request: TestRequest) => request.flush({})],
+    [
+      'is not answered',
+      (request: TestRequest) =>
+        request.error(new ProgressEvent('error'), { status: 0, statusText: '' }),
+    ],
+  ])('stays and says that it could not be confirmed when the sign-out %s', async (_, answer) => {
     signOut()?.click();
-    backend
-      .expectOne('/api/session')
-      .flush({ responseStatus: { errorCode: 'Forbidden' } }, { status: 403, statusText: 'X' });
+    answer(backend.expectOne('/api/session'));
     await fixture.whenStable();
-    const alert = (fixture.nativeElement as HTMLElement).querySelector('header [role=alert]');
     expect(router.url).toBe('/');
-    expect(alert?.textContent).toContain('the session is still open');
+    expect(alert()).toBe(NOT_CONFIRMED);
     expect(signOut()?.disabled).toBe(false);
 
     signOut()?.click();

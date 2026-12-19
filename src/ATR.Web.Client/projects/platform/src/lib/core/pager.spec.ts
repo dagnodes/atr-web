@@ -47,9 +47,18 @@ describe('Pager', () => {
 
   it.each([
     ['a 410', true, refusal(410)],
+    ['a 410 that names no field', true, new ApiError(410)],
     ['a 400 naming the cursor', true, refusal(400, 'cursor')],
     ['a 400 naming a field the consumer named', true, refusal(400, 'snapshot')],
     ['a 400 naming another field', false, refusal(400, 'limit')],
+    ['a 400 naming no field', false, refusal(400)],
+    // The field alone is not the refusal: an error envelope under another status says nothing of the walk.
+    ['a 200 naming the cursor', false, refusal(200, 'cursor')],
+    ['a 403 naming the cursor', false, refusal(403, 'cursor')],
+    ['a 500 naming the cursor', false, refusal(500, 'cursor')],
+    ['a 200 naming a field the consumer named', false, refusal(200, 'snapshot')],
+    ['a 403 naming a field the consumer named', false, refusal(403, 'snapshot')],
+    ['a 500 naming a field the consumer named', false, refusal(500, 'snapshot')],
     ['a 429', false, refusal(429)],
     ['an error that is not an ApiError', false, new Error('x')],
   ])('on %s, restarts the walk: %s', (_, restarts, error) => {
@@ -58,5 +67,13 @@ describe('Pager', () => {
 
   it('does not restart for a field its consumer did not name', () => {
     expect(new Pager().restarts(refusal(400, 'snapshot'))).toBe(false);
+  });
+
+  it('restarts for a 400 that names the cursor without a message', () => {
+    const error = new ApiError(400, {
+      errorCode: 'ValidationException',
+      errors: [{ errorCode: 'Invalid', fieldName: 'cursor', message: '' }],
+    });
+    expect(new Pager().restarts(error)).toBe(true);
   });
 });

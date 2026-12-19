@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
+import { INVALID_ANSWER } from '../core/api-error';
 import { SessionState } from '../core/session-api';
 import { SignInPage } from './sign-in';
 
@@ -99,6 +100,27 @@ describe('SignInPage', () => {
     const alert = page().querySelector('[role=alert]')?.textContent;
     expect(alert).toContain('accepts this key and is limiting its requests');
     expect(alert).not.toContain('Too many keys were refused');
+    expect(button().disabled).toBe(false);
+  });
+
+  // A 2xx that is no answer does not say whether the session was made, and its status is not what failed.
+  it.each([
+    ['holds no result', {}],
+    [
+      'carries an error beside its result',
+      {
+        result: { expiresAt: '2027-03-12T10:00:00Z' },
+        responseStatus: { errorCode: 'Conflict', message: 'server text' },
+      },
+    ],
+  ])('says that the answer was invalid when a 200 %s, and takes another', async (_, body) => {
+    await open();
+    await submit(KEY);
+    backend.expectOne('/api/session').flush(body);
+    await fixture.whenStable();
+    expect(page().querySelector('[role=alert]')?.textContent).toBe(INVALID_ANSWER);
+    expect(navigateByUrl).not.toHaveBeenCalled();
+    expect(TestBed.inject(SessionState).awaitingFirstAnswer).toBe(false);
     expect(button().disabled).toBe(false);
   });
 

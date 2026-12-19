@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { createSession } from '../../api/functions';
 import { CreateSessionResponse } from '../../api/models';
-import { ApiError, unwrap } from './api-error';
+import { ApiError, isInvalidAnswer, unwrap } from './api-error';
 
 describe('unwrap', () => {
   let http: HttpClient;
@@ -59,6 +59,8 @@ describe('unwrap', () => {
     expect(apiError.responseStatus?.errorCode).toBe('ValidationException');
     expect(apiError.fieldError('apiKey')).toBe('the key is missing');
     expect(apiError.fieldError('cursor')).toBeUndefined();
+    expect(apiError.namesField('apiKey')).toBe(true);
+    expect(apiError.namesField('cursor')).toBe(false);
   });
 
   it('throws an ApiError with status 0 and no responseStatus when no response arrives', async () => {
@@ -119,5 +121,24 @@ describe('unwrap', () => {
     const error = (await pending.catch((thrown: unknown) => thrown)) as ApiError;
     expect(error).toBeInstanceOf(ApiError);
     expect(error.status).toBe(200);
+  });
+});
+
+describe('isInvalidAnswer', () => {
+  it.each([200, 201, 204, 299])('is true for an ApiError of status %i', (status) => {
+    expect(isInvalidAnswer(new ApiError(status))).toBe(true);
+  });
+
+  it('is true for a 2xx whose envelope carried an error with a message', () => {
+    expect(isInvalidAnswer(new ApiError(200, { errorCode: 'Conflict', message: 'x' }))).toBe(true);
+  });
+
+  it.each([0, 199, 300, 400, 404, 429, 500])('is false for an ApiError of status %i', (status) => {
+    expect(isInvalidAnswer(new ApiError(status))).toBe(false);
+  });
+
+  it('is false for an error that is not an ApiError', () => {
+    expect(isInvalidAnswer(new Error('x'))).toBe(false);
+    expect(isInvalidAnswer({ status: 200 })).toBe(false);
   });
 });

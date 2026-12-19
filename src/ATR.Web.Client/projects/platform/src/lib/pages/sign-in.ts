@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import { Component, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { ApiError } from '../core/api-error';
+import { ApiError, INVALID_ANSWER, isInvalidAnswer } from '../core/api-error';
 import { PLATFORM_ROUTES, PLATFORM_TEXTS } from '../core/configuration';
 import { SessionApi, SessionState, returnPath, signInAddress } from '../core/session-api';
 
@@ -92,9 +92,13 @@ export class SignInPage {
 
   /**
    * A 403 for the host name says where the browser signs in, and a 429 for the key's request quota is not the 429
-   * of refused keys; every other refusal has its line in `messages`.
+   * of refused keys; every other refusal has its line in `messages`. A 2xx that is no answer has the platform's line
+   * for it, whatever message it carried: the page does not know whether the service made the session.
    */
   private explain(error: ApiError): string {
+    if (isInvalidAnswer(error)) {
+      return INVALID_ANSWER;
+    }
     if (error.responseStatus?.errorCode === 'QuotaExceeded') {
       return 'The service accepts this key and is limiting its requests for the moment. Try again within a minute.';
     }

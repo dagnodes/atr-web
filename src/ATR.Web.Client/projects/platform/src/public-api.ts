@@ -12,6 +12,7 @@ export * from './lib/core/pager';
 export * from './lib/core/session-api';
 export * from './lib/pages/error';
 export * from './lib/pages/sign-in';
+export * from './lib/shared/own';
 export * from './lib/shared/refresh';
 export * from './lib/shared/sign-out';
 export * from './lib/shared/time';

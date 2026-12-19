@@ -14,7 +14,7 @@ import { SessionApi, SessionState } from '../core/session-api';
   template: `@if (!onSignIn()) {
     @if (signOutFailed()) {
       <span role="alert" class="mr-2 text-rose-700"
-        >Sign-out failed; the session is still open.</span
+        >Sign-out could not be confirmed; the session may still be open.</span
       >
     }
     <button
@@ -40,7 +40,11 @@ export class SignOut {
     { initialValue: false },
   );
 
-  /** Set while the last sign-out was not answered, so the header does not show an open session as ended. */
+  /**
+   * Set while the last sign-out's answer did not confirm it. The service expires the cookie before it writes its
+   * answer, so after an answer that cannot be read, or none, the session is ended or it is not; a refusal leaves it
+   * open. One line is true of each, and the header shows neither an open session as ended nor an ended one as open.
+   */
   protected readonly signOutFailed = signal(false);
 
   /** True while a sign-out waits for its answer; the button is disabled for that time. */
