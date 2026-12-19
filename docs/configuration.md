@@ -17,14 +17,65 @@ as `Environment=` lines. The addresses the installed service answers on are the 
 | `Session:IdleTimeoutDays` | `30` | a session without a request for this many days has ended; 1 to 3650, at most the absolute lifetime |
 | `Session:AbsoluteLifetimeDays` | `90` | a session ends this many days after its sign-in; 1 to 3650 |
 | `Quota:RequestsPerMinute` | `120` | the requests under `/api` that come back to one API key's budget in a minute, and the most the budget holds, its sessions included; 10 to 10000 |
+| `Concurrency:MaxRequests` | `4` | the requests under an API key or a session that are answered at one time; a further one waits up to 10 seconds for a place and is then a 503 `ServiceBusy`; 1 to 100. The default is sized for the unit's `MemoryMax=512M` ([memory](#memory-and-the-requests-answered-at-one-time)) |
 | `Serilog:MinimumLevel:Default` | `Information` | log level; the log goes to the journal as compact JSON. A line names the route a request matched, not its path; ASP.NET Core's events below `Warning`, which write the URL, are dropped whatever `Serilog:MinimumLevel:Override` sets; and a request under another name or past its key's budget writes one line a minute at every level, `Debug` included |
 
 The TLS protocol (1.3) and HTTP/1.1 are fixed in the code, and no setting loosens them. So are the server's limits,
 sized to this API: 100 connections, a request line of 2048 bytes, 8192 bytes of request headers in 50 lines, a body
 of 1024 bytes, 10 seconds for the TLS handshake and for a request's headers, and 90 seconds for an idle connection.
+A client takes an answer at 32 KiB a second or faster, about 260 kbit/s: an answer has its length at that rate to
+be sent, and 30 seconds at the least, after which the service closes the connection.
 No proxy stands in front of the service, so it reads no forwarding header, and
 `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` stops the start. The collector's paths are fixed:
 `/usr/local/libexec/ai-tools/ai-tools-admin` and `/usr/local/bin/ai-tools`.
+
+## Memory and the requests answered at one time
+
+The unit runs the backend under `MemoryMax=512M`. A request reads its report's capture whole and keeps its
+serialized answer until the client has taken it, so the memory the backend holds grows with the requests it answers
+at one time. `Concurrency:MaxRequests` is that count:
+
+- A request with an accepted API key or session takes a place before its handler runs and gives it back when its
+  answer is sent, or when its connection is closed for a client that did not take the answer in its time.
+- A request that finds every place taken waits, in the order of arrival. After 10 seconds without a place it is
+  a 503 with the code `ServiceBusy` and `Retry-After: 5`, and it has spent one request of its key's budget. A page
+  shows the answer's message and reads again on its next refresh; a script waits and asks again.
+- A request without an accepted credential does not wait and does not take a place: the sign-in, the sign-out,
+  `/up`, the client's files and every 401.
+- The journal has one line a minute while requests are refused, which names the count and this key, and one line
+  for each connection closed over an answer that was not taken.
+
+The default of 4 serves the pages of a few readers, which read one or two requests each on a refresh: with the
+captures of an ordinary host an answer takes milliseconds, and a request that waits does so for as long. The count
+is the service's and not a key's: a client that takes its answers slowly keeps its places for the time those
+answers have, and the requests of the other clients wait meanwhile.
+
+The measure behind the default, on a host of 20 processors with .NET 10.0.16: every stream of every report at the
+collector's bound of 1 MiB, which makes the largest answer about 12 MiB; 100 requests sent at once, three times
+over to one process; and the runtime's heap held to 384 MiB, which is what it takes for itself under
+`MemoryMax=512M`.
+
+| `Concurrency:MaxRequests` | Answers | Peak resident memory |
+|---|---|---|
+| 4 | every request answered, a 503 `ServiceBusy` among them where a batch took longer than the wait | 410 MiB |
+| 8 | every request answered | 499 MiB |
+| 100, a place for each connection | 500s for lack of memory in most batches; the process ended in two | up to 503 MiB |
+
+An idle backend holds about 85 MiB, so a place comes to about 80 MiB of the peak at the default. The measure did
+not run under a cgroup, where the kernel counts the memory and ends a process at the limit.
+
+A host with more readers raises the count and the memory together, in one drop-in, with 100 MiB of `MemoryMax` for
+each place added:
+
+```ini
+# sudo systemctl edit atr-web-eye.service
+[Service]
+MemoryMax=1G
+Environment=Concurrency__MaxRequests=8
+```
+
+A count raised without the memory gives up the bound: requests then end as 500s, or the kernel ends the process
+at `MemoryMax` and the socket starts it again on the next connection.
 
 ## The collector's timeouts
 

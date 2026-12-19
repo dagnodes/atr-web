@@ -62,6 +62,10 @@ the key once a minute while it goes on. A request without a key or a session, a 
 sign-out spend no budget. The budget counts requests: it does not keep connections or processor time free for
 another client.
 
+A request with an accepted key or session also takes one of the places of the requests answered at one time
+(`Concurrency:MaxRequests`, 4; [configuration](configuration.md#memory-and-the-requests-answered-at-one-time)).
+One that waited 10 seconds without a place is a 503 with the code `ServiceBusy` and a `Retry-After`.
+
 The port's SELinux type still decides which confined programs reach the listener at all: `ai_tools_t`, an ATR
 agent session, may connect to `http_port_t`, and with ATR's `localipc` group to unlabeled, unreserved and ephemeral
 ports, and not to `nginx_upstream_port_t`, the type `install.sh` gives the port. The key file in the operator's

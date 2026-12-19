@@ -48,7 +48,7 @@ lists what it still takes from this repository's root.
 | Project | Contains | References |
 |---|---|---|
 | `ATR.Web.Eye` | `Program.cs` (explicit `Main`), which composes the platform's `Configure/*` and the reports feature; `Configure/Snapshots.cs`, `appsettings*.json`; `wwwroot/` is the client's build output and is not committed | Platform, ServiceInterface, ServiceModel |
-| `ATR.Web.Platform` | what a host needs that has no ATR type: `Access/` (the gate, API keys, session tokens, the host check, the certificate checks), `Errors/`, `Configure/*` extension methods, `Endpoints/` (the envelope conventions, the session endpoints), `Paging/` (`limit` and the cursor's codec) | PlatformModel |
+| `ATR.Web.Platform` | what a host needs that has no ATR type: `Access/` (the gate, API keys, session tokens, the count of requests answered at one time, the host check, the certificate checks), `Errors/`, `Configure/*` extension methods, `Endpoints/` (the envelope conventions, the session endpoints), `Paging/` (`limit` and the cursor's codec) | PlatformModel |
 | `ATR.Web.PlatformModel` | the envelope types in `Types/`, the session requests and payloads | no other project |
 | `ATR.Web.ServiceInterface` | the reports feature: `Endpoints/`, `Records/` (snapshot reader, verdicts, the mapping of a row to the API's types, the severities' tokens, the cursor's payload) | Platform, PlatformModel, ServiceModel, `DagNodes.ATR.Contracts` |
 | `ATR.Web.ServiceModel` | the reports' requests, payloads and envelopes per feature file; `Types/` for shared POCOs | PlatformModel and no other project |
@@ -114,6 +114,11 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
 - A 429 names its cause in `ErrorCode`: `TooManyRequests` while refused keys have stopped the key checks,
   `QuotaExceeded` when an accepted key's budget of requests holds none (`RequestQuotaTests`). A request under
   a name outside `AllowedHosts` is a 400 `InvalidHost` on every path (`HostCheckTests`).
+- A request the gate lets through under a credential takes one of `Concurrency:MaxRequests` places until its
+  answer is sent, and one that waited 10 seconds without a place is a 503 `ServiceBusy` with `Retry-After`; a 503
+  of a handler carries another code (`ConcurrencyLimitTests`). The count bounds the backend's memory, so a success
+  is held in arrays of its request, not in a shared pool's (`WholeEnvelopeBodyTests`), and is sent within the
+  time its length has at the listener's minimum rate.
 - JSON: camelCase, nulls omitted, `JsonNumberHandling.Strict`, enums as strings. A report identifier (`layout`,
   `post-upgrade`) comes from an explicit map, not from an enum naming policy.
 

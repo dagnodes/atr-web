@@ -7,9 +7,10 @@ using Microsoft.Extensions.Logging;
 namespace ATR.Web.Tests;
 
 /// <summary>
-/// The level of the line the error writer logs for a refusal. A refusal is a Warning, one line for each. Two are the
-/// exception, with no line of the writer at any level, because their number is a client's to choose and another line
-/// reports them at a bounded rate: the host check's, which needs no credential, and the 429 of a key past its budget.
+/// The level of the line the error writer logs for a refusal. A refusal is a Warning, one line for each. The
+/// exceptions have no line of the writer at any level, because their number is a client's to choose and another line
+/// reports them at a bounded rate: the host check's, which needs no credential, the 429 of a key past its budget,
+/// and the 503 of a request that waited without a place among the requests answered at one time.
 /// The logger here takes every category at every level, so it sees the writer's own line.
 /// </summary>
 [TestFixture]
@@ -43,6 +44,8 @@ public sealed class ErrorLogLevelTests
         {
             Assert.That(await LevelsOfAsync(EnvelopeErrorResult.InvalidHost()).ConfigureAwait(false), Is.Empty);
             Assert.That(await LevelsOfAsync(EnvelopeErrorResult.QuotaExceeded(TimeSpan.FromSeconds(1))).ConfigureAwait(false),
+                Is.Empty);
+            Assert.That(await LevelsOfAsync(EnvelopeErrorResult.ServiceBusy(TimeSpan.FromSeconds(1))).ConfigureAwait(false),
                 Is.Empty);
         }
     }

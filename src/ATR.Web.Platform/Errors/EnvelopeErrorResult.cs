@@ -90,6 +90,20 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
             Message = "This API key's budget of requests holds none; the time in Retry-After is until its next one.",
         }, RetryAfter(retryAfter), LogLevel.None);
 
+    /// <summary>503 <c>ServiceBusy</c> with <c>Retry-After</c> in whole seconds, rounded up: the request waited
+    /// for a place among the requests answered at one time and none came back. The code tells a client this answer
+    /// from a 503 of a handler, which is about what the request asked for. The writer writes no line for it, at
+    /// any level: a client that asks while the service is busy would otherwise write one for each request, and
+    /// <c>ConcurrencyLimit</c> writes one a minute.</summary>
+    public static EnvelopeErrorResult ServiceBusy(TimeSpan retryAfter) => new(
+        StatusCodes.Status503ServiceUnavailable,
+        new ResponseStatus
+        {
+            ErrorCode = "ServiceBusy",
+            Message = "The service is answering as many requests as it answers at one time; ask again after the "
+                      + "time in Retry-After.",
+        }, RetryAfter(retryAfter), LogLevel.None);
+
     private static (string Name, string Value) RetryAfter(TimeSpan wait) =>
         ("Retry-After", Math.Max(1, (long)Math.Ceiling(wait.TotalSeconds))
             .ToString(System.Globalization.CultureInfo.InvariantCulture));

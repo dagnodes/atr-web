@@ -55,8 +55,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         ArgumentNullException.ThrowIfNull(context);
         var request = context.Request;
         var endpoint = context.GetEndpoint();
-        if (!request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
-            && endpoint?.Metadata.GetMetadata<EnvelopeMetadata>() is null)
+        if (!IsGated(request, endpoint))
         {
             return true;
         }
@@ -69,7 +68,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
                 "A request that is not a GET needs this service's own origin in its Origin header.")).ConfigureAwait(false);
         }
 
-        if (endpoint?.Metadata.GetMetadata<AnonymousAccessMetadata>() is not null)
+        if (AllowsNoCredential(endpoint))
         {
             return true;
         }
@@ -118,6 +117,23 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
 
         return true;
     }
+
+    /// <summary>True for a request that <see cref="AllowAsync"/> lets through under an API key or a session
+    /// alone: one of the gate's that did not match an endpoint marked <see cref="AnonymousAccessMetadata"/>.
+    /// After the gate allowed a request, this says that it carries an accepted credential.</summary>
+    public static bool NeedsCredential(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var endpoint = context.GetEndpoint();
+        return IsGated(context.Request, endpoint) && !AllowsNoCredential(endpoint);
+    }
+
+    private static bool IsGated(HttpRequest request, Endpoint? endpoint) =>
+        request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
+        || endpoint?.Metadata.GetMetadata<EnvelopeMetadata>() is not null;
+
+    private static bool AllowsNoCredential(Endpoint? endpoint) =>
+        endpoint?.Metadata.GetMetadata<AnonymousAccessMetadata>() is not null;
 
     /// <summary>
     /// Checks a presented key and takes one request from its budget. Returns its entry, or the refusal to write: 429
