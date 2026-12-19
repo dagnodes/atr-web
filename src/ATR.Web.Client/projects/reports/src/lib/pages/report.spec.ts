@@ -123,8 +123,13 @@ function summary(report: Report): Report {
 /**
  * One page of `report`'s records, as the service would answer it: its summary, and rows of the severity asked for,
  * or of the report's verdict without a filter. A page with a next cursor is a full one of 50 rows, the first with
- * the id given; a page without one has the rows given, since the client does not count the rows of a last page. The
- * helper refuses rows the report's counts do not have, so a filter that matches nothing is answered with no rows.
+ * the id given, and the report has more than 50 records for it. The helper refuses rows of a severity the report's
+ * counts do not have, so a filter that matches nothing is answered with no rows.
+ *
+ * Two simplifications. A page without a next cursor has the rows given, however many the counts leave for a last
+ * page: the client does not count them. And the helper does not know which page of a walk it answers, so a walk
+ * past its second page takes a report with the records for it.
+ *
  * A page that disagrees with its report is a test's own, by `changes` to the summary.
  */
 function page(
@@ -143,11 +148,15 @@ function page(
         : [ids];
   const counts = report['counts'] as Record<string, number> | null | undefined;
   if (counts && Object.keys(changes).length === 0) {
+    const ofSeverity = counts[severity] ?? 0;
     const matching = filter
-      ? (counts[filter] ?? 0)
+      ? ofSeverity
       : Object.values(counts).reduce((sum, count) => sum + count, 0);
-    if (rows.length > matching || (nextCursor !== undefined && matching <= 50)) {
-      throw new Error(`The report has ${matching} records under ${filter ?? 'no filter'}.`);
+    if (rows.length > ofSeverity) {
+      throw new Error(`The report has ${ofSeverity} records of the severity ${severity}.`);
+    }
+    if (nextCursor !== undefined && (rows.length !== 50 || matching <= 50)) {
+      throw new Error(`A page of ${rows.length} of ${matching} records has no page after it.`);
     }
   }
   return {
@@ -316,6 +325,39 @@ describe('ReportPage', () => {
       expect(text(element)).toContain('/opt/r6');
       expect(text(element)).toContain('page 2');
     });
+
+    // The other filter tests select `attention`, and those of a filter that matches nothing answer without looking
+    // at the request: a page that sent one severity for every selection would pass them all.
+    it.each(['attention', 'unreadable', 'info', 'ok'])(
+      'sends the severity %s with the pin on the first page of its filter, and again when the tick sends a refused one',
+      async (severity) => {
+        const mixed = createRecordsReport('unreadable', FIRST, {
+          counts: { attention: 2, unreadable: 2, info: 2, ok: 2 },
+        });
+        const fixture = await openWithRecords(mixed);
+        const element = fixture.nativeElement as HTMLElement;
+
+        select(element, severity);
+        const first = records();
+        expect(severityOf(first)).toBe(severity);
+        expect(snapshotOf(first)).toBe(FIRST);
+        expect(cursorOf(first)).toBeNull();
+        first.flush(QUOTA, TOO_MANY);
+        await fixture.whenStable();
+
+        ticks.next();
+        const again = records();
+        expect(severityOf(again)).toBe(severity);
+        expect(snapshotOf(again)).toBe(FIRST);
+        again.flush(filteredPage(mixed, severity, ['r5', 'r6']));
+        await fixture.whenStable();
+        const shownSeverities = Array.from(element.querySelectorAll('tbody tr td:first-child')).map(
+          (cell) => cell.textContent?.trim(),
+        );
+        expect(shownSeverities).toEqual([severity, severity]);
+        expect(element.querySelector('select')!.value).toBe(severity);
+      },
+    );
 
     it('reads the report again on a refresh and keeps the walk on its snapshot', async () => {
       const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
@@ -491,10 +533,14 @@ describe('ReportPage', () => {
     });
 
     it('sends no page with the cursor of rows of another filter, forward or back', async () => {
-      const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+      // A second page with a page after it: more than 100 records.
+      const long = createRecordsReport('attention', FIRST, {
+        counts: { attention: 101, unreadable: 0, info: 0, ok: 0 },
+      });
+      const fixture = await openWithRecords(long, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
       button(element, 'Next').click();
-      records().flush(page(ATTENTION, 'r2', 'c2'));
+      records().flush(page(long, 'r2', 'c2'));
       await fixture.whenStable();
 
       select(element, 'attention');
@@ -507,7 +553,7 @@ describe('ReportPage', () => {
       button(element, 'Previous').dispatchEvent(new Event('click'));
       noRecords();
       expect(filtered.cancelled).toBe(false);
-      filtered.flush(filteredPage(ATTENTION, 'attention', 'r5'));
+      filtered.flush(filteredPage(long, 'attention', 'r5'));
     });
   });
 
