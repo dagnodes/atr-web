@@ -589,7 +589,9 @@ describe('ReportPage', () => {
     await fixture.whenStable();
     expect(pending.cancelled).toBe(true);
     backend.expectOne('/api/reports/assets').flush({
-      result: { report: { name: 'assets', kind: 'records', verdict: 'notCollected', stale: false } },
+      result: {
+        report: { name: 'assets', kind: 'records', verdict: 'notCollected', stale: false },
+      },
     });
     await fixture.whenStable();
     expect(text(fixture.nativeElement as HTMLElement)).toContain(NOT_COLLECTED);
@@ -673,4 +675,95 @@ describe('ReportPage', () => {
     expect(text(element)).not.toContain('wrote nothing');
     expect(text(element)).not.toContain(NOT_COLLECTED);
   });
+
+  it('does not restart the walk for an error envelope under a 200 that names the cursor', async () => {
+    const fixture = await open();
+    const element = fixture.nativeElement as HTMLElement;
+    records().flush(page('r1', 'c1'));
+    await fixture.whenStable();
+
+    button(element, 'Next').click();
+    records().flush({
+      responseStatus: {
+        errorCode: 'ValidationException',
+        errors: [{ errorCode: 'InvalidCursor', fieldName: 'cursor', message: 'x' }],
+      },
+    });
+    await fixture.whenStable();
+    backend.expectNone('/api/reports/layout');
+    expect(text(element)).toContain('page 1');
+    expect(text(element)).toContain('/opt/r1');
+    expect(text(element)).not.toContain('A newer snapshot replaced');
+  });
+
+  it('offers every severity once, after all, in the order of their weight', async () => {
+    const fixture = await open();
+    records().flush(page('r1'));
+    await fixture.whenStable();
+    const options = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('select option'),
+    ) as HTMLOptionElement[];
+    expect(options.map((option) => option.value)).toEqual([
+      '',
+      'attention',
+      'unreadable',
+      'info',
+      'ok',
+    ]);
+    expect(options.map((option) => option.textContent?.trim())).toEqual([
+      'all',
+      'attention',
+      'unreadable',
+      'info',
+      'ok',
+    ]);
+  });
+
+  // An option the page did not render, as a script or an extension can add one: a token that is no severity, and
+  // names that every object inherits.
+  it.each(['critical', 'constructor', '__proto__', 'toString'])(
+    'sends nothing and keeps the filter selected when the selector is changed to %s',
+    async (value) => {
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      records().flush(page('r1', 'c1'));
+      await fixture.whenStable();
+      const select = element.querySelector('select')!;
+      select.value = 'unreadable';
+      select.dispatchEvent(new Event('change'));
+      records().flush(page('r5', 'c5'));
+      await fixture.whenStable();
+
+      select.add(new Option(value, value));
+      select.value = value;
+      expect(select.value).toBe(value);
+      select.dispatchEvent(new Event('change'));
+      await fixture.whenStable();
+      // backend.verify() in afterEach fails on a records request this change would send.
+      expect(select.value).toBe('unreadable');
+      expect(text(element)).toContain('/opt/r5');
+      expect(text(element)).not.toContain('filter before this one');
+      expect(button(element, 'Next').disabled).toBe(false);
+
+      button(element, 'Next').click();
+      const next = records();
+      expect(cursorOf(next)).toBe('c5');
+      next.flush(page('r6'));
+    },
+  );
+
+  it.each(['degraded', 'constructor', '__proto__'])(
+    'shows the verdict %s as an unknown verdict with the token, not as Clean and not empty',
+    async (verdict) => {
+      const fixture = await open(false);
+      reports().flush({ result: detail(FIRST, verdict) });
+      await fixture.whenStable();
+      records().flush(page('r1'));
+      await fixture.whenStable();
+      const badge = (fixture.nativeElement as HTMLElement).querySelector('app-verdict-badge span');
+      expect(badge?.textContent).toBe(`Unknown verdict: ${verdict}`);
+      expect(badge?.className).toContain('border-slate-400');
+      expect(badge?.className).not.toContain('bg-emerald-100');
+    },
+  );
 });

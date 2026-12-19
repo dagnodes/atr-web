@@ -135,7 +135,9 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
   the rule (`ContractTests.EveryZeroIsIntentional`, and `RecordSeverityTests` for the library). Absence is
   a nullable. Implicit initialization never states success, health, authorization or verification.
 - Angular: standalone components, signals, zoneless, built-in control flow, functional interceptors, Tailwind 4
-  utilities without a component CSS framework.
+  utilities without a component CSS framework. A token of an answer or a segment of the address is looked up in
+  a record with the platform's `ownValue`, not by indexing it, and a token outside the record is shown as unknown
+  with the token: the service can be newer than the client a tab holds.
 
 ## Commands
 
