@@ -17,6 +17,7 @@ import {
   REFRESH,
   THROTTLED,
   isThrottled,
+  ownValue,
 } from '@dagnodes/atr-web-platform';
 import { Subscription } from 'rxjs';
 import {
@@ -30,7 +31,16 @@ import { RawText } from '../shared/raw-text';
 import { VerdictBadge } from '../shared/verdict-badge';
 
 const PAGE_SIZE = 50;
-const SEVERITIES: AtrRecordSeverity[] = ['attention', 'unreadable', 'info', 'ok'];
+/**
+ * The filter's options in the order shown, each severity with its label. A token added to the generated union does
+ * not compile until it has an entry here, and `filter` refuses a value that is not a key of this record.
+ */
+const SEVERITIES: Record<AtrRecordSeverity, string> = {
+  attention: 'attention',
+  unreadable: 'unreadable',
+  info: 'info',
+  ok: 'ok',
+};
 const NEWER_SNAPSHOT =
   'A newer snapshot replaced the one these pages came from; showing its first page.';
 const OTHER_FILTER = 'The records below are those of the filter before this one.';
@@ -126,8 +136,10 @@ type Read = { read: 'report'; restart: string | undefined } | ({ read: 'records'
             (change)="filter($event)"
           >
             <option value="" [selected]="!severity()">all</option>
-            @for (option of severities; track option) {
-              <option [value]="option" [selected]="severity() === option">{{ option }}</option>
+            @for (option of severities; track option[0]) {
+              <option [value]="option[0]" [selected]="severity() === option[0]">
+                {{ option[1] }}
+              </option>
             }
           </select>
           @if (notice(); as notice) {
@@ -223,7 +235,7 @@ export class ReportPage {
 
   private readonly api = inject(ReportsApi);
   protected readonly now = signal(Date.now());
-  protected readonly severities = SEVERITIES;
+  protected readonly severities = Object.entries(SEVERITIES);
   /** The report shown; for a records report, it and `page` are always of one snapshot. */
   protected readonly detail = signal<AtrReportDetail | undefined>(undefined);
   protected readonly page = signal<QueryAtrReportRecordsResponse | undefined>(undefined);
@@ -285,8 +297,17 @@ export class ReportPage {
   }
 
   protected filter(event: Event): void {
-    const value = (event.target as HTMLSelectElement).value;
-    const severity = value === '' ? undefined : (value as AtrRecordSeverity);
+    const select = event.target as HTMLSelectElement;
+    const value = select.value;
+    // The value is the element's, which a script or an extension can set to an option the page did not render. For
+    // a value that is not a severity, the filter stays, no request is sent, and the element shows the filter again.
+    // So it is for an element left without a selection, by a value none of its options has: its value then reads as
+    // the empty string, which is the option "all".
+    if (select.selectedIndex < 0 || (value !== '' && !isSeverity(value))) {
+      select.value = this.severity() ?? '';
+      return;
+    }
+    const severity = value === '' ? undefined : value;
     this.severity.set(severity);
     // A report without a snapshot has no records to filter; its first capture is read with the filter selected.
     const report = this.detail();
@@ -449,6 +470,11 @@ export class ReportPage {
     }
     // Status 0 and 5xx open the error page through the interceptor.
   }
+}
+
+/** True for a token of the filter's options, read as an own property of their record. */
+function isSeverity(value: string): value is AtrRecordSeverity {
+  return ownValue(SEVERITIES, value) !== undefined;
 }
 
 /** True while a request has been sent and not yet answered. */

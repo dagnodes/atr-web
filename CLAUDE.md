@@ -135,7 +135,9 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
   the rule (`ContractTests.EveryZeroIsIntentional`, and `RecordSeverityTests` for the library). Absence is
   a nullable. Implicit initialization never states success, health, authorization or verification.
 - Angular: standalone components, signals, zoneless, built-in control flow, functional interceptors, Tailwind 4
-  utilities without a component CSS framework.
+  utilities without a component CSS framework. A token of an answer or a segment of the address is looked up in
+  a record with the platform's `ownValue`, not by indexing it, and a token outside the record is shown as unknown
+  with the token: the service can be newer than the client a tab holds.
 
 ## Commands
 
@@ -144,8 +146,9 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
   `node_modules` label, the terminal crash of the host's Node, the development port. Read it before building.
 - Gates: `./verify.sh build`, `test`, `contract`, `client`, `all`. After an API change, `./verify.sh api` rewrites
   `src/ATR.Web.Client/openapi.json` and regenerates each library's `src/api/`; commit them, since `client` fails on
-  a difference. `client` also compiles the platform library without the other projects' paths, so it imports no
-  ATR type, and runs the specs of the three projects under the `eye` test target.
+  a difference. `client` also checks the client's sources outside `src/api/` with Prettier, compiles the platform
+  library without the other projects' paths, so it imports no ATR type, and runs the specs of the three projects
+  under the `eye` test target.
 - Run locally: `dotnet run --project src/ATR.Web.Eye` and `npm start --prefix src/ATR.Web.Client` (`ng serve`
   proxies `/api` and `/up` to the backend at the address `src/ATR.Web.Client/projects/eye/proxy.conf.json` names).
 

@@ -64,13 +64,17 @@ export class Pager {
 
   /**
    * True when the service refused a page in a way that only the first page answers: a 410, since the list the cursor
-   * walked is gone, or a refusal that names `cursor` or one of `restartFields` (a 400).
+   * walked is gone, or a 400 whose errors name `cursor` or one of `restartFields`. The same field named under another
+   * status is not that refusal: an error envelope under a 200 or a 403 says nothing of the cursor's walk.
    */
   restarts(error: unknown): boolean {
+    if (!(error instanceof ApiError)) {
+      return false;
+    }
     return (
-      error instanceof ApiError &&
-      (error.status === 410 ||
-        ['cursor', ...this.restartFields].some((field) => error.fieldError(field)))
+      error.status === 410 ||
+      (error.status === 400 &&
+        ['cursor', ...this.restartFields].some((field) => error.namesField(field)))
     );
   }
 }

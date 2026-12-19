@@ -1,17 +1,30 @@
-import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { ApiError, REFRESH, THROTTLED, isThrottled } from '@dagnodes/atr-web-platform';
+import {
+  ApiError,
+  INVALID_ANSWER,
+  REFRESH,
+  REFRESH_FAILED,
+  THROTTLED,
+  isInvalidAnswer,
+  isThrottled,
+} from '@dagnodes/atr-web-platform';
 import { Subscription } from 'rxjs';
 import { GetAtrOverviewResponse } from '../../api/models';
 import { ReportsApi } from '../core/reports-api';
 import { LastChecked } from '../shared/last-checked';
+import { isKnownKind } from '../shared/report-kind';
 import { VerdictBadge } from '../shared/verdict-badge';
 
 /**
  * One tile per report: verdict, counts, when it was last checked and the ATR version of that check, read again on
- * every `REFRESH` tick. Each report is captured on its own, so each tile states its own time and version. A read the
- * service refuses with a 429 leaves the tiles as they are, under a line that says so, and the next tick reads again.
+ * every `REFRESH` tick. Each report is captured on its own, so each tile states its own time and version.
+ *
+ * The page has one read and one state for how it last ended without an overview: refused by the quota (a 429), or
+ * failed with a line. Either takes the other's place and the next overview clears it, so the page never shows the
+ * line of a read before the last. Tiles already shown stay under the line, which then says they are from the answer
+ * before; the next tick reads again.
  */
 @Component({
   selector: 'app-overview',
@@ -21,6 +34,9 @@ import { VerdictBadge } from '../shared/verdict-badge';
       <p role="status" class="mb-4 text-sm text-amber-800">{{ throttledNotice }}</p>
     }
     @if (overview(); as overview) {
+      @if (failure(); as failure) {
+        <p role="alert" class="mb-4 text-sm text-rose-700">{{ refreshFailed }} {{ failure }}</p>
+      }
       <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         @for (report of overview.reports; track report.name) {
           <li>
@@ -35,7 +51,9 @@ import { VerdictBadge } from '../shared/verdict-badge';
                 <app-verdict-badge [verdict]="report.verdict" />
               </div>
               <p class="mt-2 text-sm text-slate-700">
-                @if (report.counts; as counts) {
+                @if (!isKnownKind(report.kind)) {
+                  kind {{ report.kind }}, which this client does not know
+                } @else if (report.counts; as counts) {
                   {{ counts.attention }} attention · {{ counts.unreadable }} unreadable ·
                   {{ counts.info }} info · {{ counts.ok }} ok
                 } @else if (report.kind === 'text') {
@@ -64,8 +82,8 @@ import { VerdictBadge } from '../shared/verdict-badge';
           </li>
         }
       </ul>
-    } @else if (error(); as error) {
-      <p class="text-rose-700">{{ error }}</p>
+    } @else if (failure(); as failure) {
+      <p class="text-rose-700">{{ failure }}</p>
     } @else if (!throttled()) {
       <p class="text-slate-500">Loading…</p>
     }
@@ -74,9 +92,21 @@ import { VerdictBadge } from '../shared/verdict-badge';
 export class OverviewPage {
   private readonly api = inject(ReportsApi);
   protected readonly overview = signal<GetAtrOverviewResponse | undefined>(undefined);
-  protected readonly error = signal<string | undefined>(undefined);
-  protected readonly throttled = signal(false);
+  /** How the last read ended when it brought no overview: `throttled` for a 429, and a failure's line otherwise. */
+  private readonly unanswered = signal<{ throttled: true } | { line: string } | undefined>(
+    undefined,
+  );
+  protected readonly throttled = computed(() => {
+    const unanswered = this.unanswered();
+    return unanswered !== undefined && 'throttled' in unanswered;
+  });
+  protected readonly failure = computed(() => {
+    const unanswered = this.unanswered();
+    return unanswered !== undefined && 'line' in unanswered ? unanswered.line : undefined;
+  });
   protected readonly throttledNotice = THROTTLED;
+  protected readonly refreshFailed = REFRESH_FAILED;
+  protected readonly isKnownKind = isKnownKind;
   protected readonly now = signal(Date.now());
   private request?: Subscription;
 
@@ -100,17 +130,23 @@ export class OverviewPage {
       next: (overview) => {
         this.now.set(Date.now());
         this.overview.set(overview);
-        this.error.set(undefined);
-        this.throttled.set(false);
+        this.unanswered.set(undefined);
       },
-      error: (error: unknown) => {
-        if (isThrottled(error)) {
-          this.throttled.set(true);
-        } else {
-          this.throttled.set(false);
-          this.error.set(error instanceof ApiError ? error.message : String(error));
-        }
-      },
+      error: (error: unknown) => this.unanswered.set(unansweredBy(error)),
     });
   }
+}
+
+/**
+ * What the page keeps of a read that failed. A 2xx that is no answer has the platform's line and not its own message:
+ * "The request failed with status 200." names a status that is not what failed.
+ */
+function unansweredBy(error: unknown): { throttled: true } | { line: string } {
+  if (isThrottled(error)) {
+    return { throttled: true };
+  }
+  if (isInvalidAnswer(error)) {
+    return { line: INVALID_ANSWER };
+  }
+  return { line: error instanceof ApiError ? error.message : String(error) };
 }

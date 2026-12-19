@@ -7,11 +7,13 @@ import { PLATFORM_ROUTES } from './configuration';
 import { SessionState } from './session-api';
 
 /**
- * A request that reached no server (status 0) or failed on it (5xx) opens the error page with its status, keeping the
- * address the reader asked for. A 401 opens the key page with the address to come back to, since the session is
- * missing or has ended; the session routes' own failures are the key page's and the sign-out's to show. Every other
- * 4xx is the page's to show: a 400 or 410 on a cursor restarts the walk, a 404 names what does not exist.
- * The error is rethrown in every case, so the caller's own handling still runs. `PLATFORM_ROUTES` names both pages.
+ * A request without a complete answer (status 0: no server was reached, or the answer's stream failed after a part
+ * of it) or one that failed on the server (5xx) opens the error page with its status, keeping the address the reader
+ * asked for. A 401 opens the key page with the address to come back to, since the session is missing or has ended;
+ * the session routes' own failures are the key page's and the sign-out's to show. Every other 4xx is the page's to
+ * show: a 400 or 410 on a cursor restarts the walk, a 404 names what does not exist. So is a 2xx whose JSON does not
+ * parse, which arrives here as an error under its 2xx status (`isInvalidAnswer`). The error is rethrown in every
+ * case, so the caller's own handling still runs. `PLATFORM_ROUTES` names both pages.
  *
  * A 401 on the first request after an accepted sign-in means the browser did not send the session cookie, which
  * `SessionState.cookieNotKept` tells the key page; without it the page would ask for the key again and again.

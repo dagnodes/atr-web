@@ -10,10 +10,11 @@ const TEXTS: PlatformTexts = {
   keyPurpose: "The reports describe this host's security state, so reading them needs an API key.",
   keyFile: { writtenBy: 'install.sh', path: '~/.config/atr-web/eye/api-key' },
   errors: {
-    '0': 'The service did not answer. Check that atr-web-eye is running.',
+    '0': 'No complete answer arrived from the service. Check that atr-web-eye is running.',
     '503':
       'The report snapshot could not be read. Check the snapshot timer and the snapshot directory.',
   },
+  homeLink: 'Back to the overview',
 };
 
 export const appConfig: ApplicationConfig = {
