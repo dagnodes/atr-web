@@ -1406,6 +1406,50 @@ describe('ReportPage', () => {
       expect(text(element)).toContain('page 2');
     });
 
+    // The rows of the filter before stay, with the walk disabled: without another read the page would stay between
+    // the two filters until the reader selected again.
+    it.each<[string, object, object, string]>([
+      ['a 403', FORBIDDEN, { status: 403, statusText: 'Forbidden' }, 'refused by the service'],
+      ['a 2xx that is no answer', {}, { status: 200, statusText: 'OK' }, INVALID_ANSWER],
+    ])(
+      'reads the filter selected again after the next tick when its first page failed with %s',
+      async (_name, body, init, line) => {
+        const fixture = await shown(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        select(element, 'attention');
+        records().flush(body, init);
+        await fixture.whenStable();
+        expect(text(element)).toContain(line);
+        expect(text(element)).toContain('/opt/r1');
+        expect(text(element)).toContain(OTHER_FILTER);
+        expect(button(element, 'Next').disabled).toBe(true);
+        expect(element.querySelector('select')!.value).toBe('attention');
+
+        ticks.next();
+        noRecords();
+        reports().flush(answer(ATTENTION));
+        const again = records();
+        expect(severityOf(again)).toBe('attention');
+        expect(cursorOf(again)).toBeNull();
+        expect(snapshotOf(again)).toBe(FIRST);
+        await fixture.whenStable();
+        // The rows of the filter before stay until those of the filter selected arrive.
+        expect(text(element)).toContain('/opt/r1');
+        again.flush(page(ATTENTION, 'r5', 'c5'));
+        await fixture.whenStable();
+        expect(text(element)).toContain('/opt/r5');
+        expect(text(element)).not.toContain(line);
+        expect(text(element)).not.toContain(OTHER_FILTER);
+        expect(button(element, 'Next').disabled).toBe(false);
+
+        // The filters agree again: the tick after it reads the report alone.
+        ticks.next();
+        reports().flush(answer(ATTENTION));
+        await fixture.whenStable();
+        expect(text(element)).toContain('/opt/r5');
+      },
+    );
+
     // The records route answers 404 for a text report as well as for a name it does not know.
     it("shows the service's message for a 404 of the records, and reads the first page again on the tick", async () => {
       const fixture = await open(ATTENTION);
@@ -1859,6 +1903,29 @@ describe('ReportPage', () => {
       await fixture.whenStable();
       expect(text(element)).toContain('No records.');
       expect(text(element)).not.toContain('match this filter');
+    });
+
+    it('names the filter of an empty page while another filter is selected', async () => {
+      const fixture = await shown(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      select(element, 'unreadable');
+      records().flush(page(ATTENTION, []));
+      await fixture.whenStable();
+      expect(text(element)).toContain('No records match this filter.');
+
+      // The selector shows the filter the service refused, and "this filter" would read as that one.
+      select(element, 'attention');
+      records().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain('No records match the unreadable filter.');
+      expect(text(element)).not.toContain('No records match this filter.');
+      expect(text(element)).toContain(OTHER_FILTER);
+
+      ticks.next();
+      records().flush(page(ATTENTION, 'r5'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r5');
+      expect(text(element)).not.toContain('No records match');
     });
 
     it.each<[string, Report, string, string | undefined]>([

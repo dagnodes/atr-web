@@ -154,7 +154,8 @@ interface Rows {
  * The filter the reader selects and the filter of the rows shown are two values. They differ while the first page
  * of a new filter is on its way, and for as long as the service refuses it: the rows shown are then the filter
  * before, which a line says, and "previous" and "next" would walk that filter under the new one's name, so both are
- * disabled. The filter selected is kept while the report is no reading, and the next reading is read with it.
+ * disabled. A first page of the filter selected that failed is read again as any failed page is, after the next
+ * tick. The filter selected is kept while the report is no reading, and the next reading is read with it.
  */
 @Component({
   selector: 'app-report',
@@ -244,7 +245,7 @@ interface Rows {
         }
         @if (rows(); as rows) {
           @if (rows.page.items.length === 0) {
-            <p class="mt-4 text-slate-500">{{ emptyLine(rows) }}</p>
+            <p class="mt-4 text-slate-500">{{ emptyLine(rows, otherFilter()) }}</p>
           } @else {
             <div class="mt-3 overflow-x-auto">
               <table class="w-full border-collapse text-left text-sm">
@@ -509,9 +510,13 @@ export class ReportPage {
       this.replaced = undefined;
       return;
     }
-    // Without rows, a pending read is a first page under the filter selected, which is left to finish: asking again
-    // would end it, and a first page slower than a tick would never arrive. A page that failed waits for the tick.
-    if (!this.rows() && !this.pending() && !this.retryDeferred) {
+    // The first page under the filter selected is owed while no rows are shown, and while the rows shown are of
+    // the filter before, whose own first page failed. A pending read is that page, and is left to finish: asking
+    // again would end it, and a first page slower than a tick would never arrive. A page that failed waits for the
+    // tick.
+    const rows = this.rows();
+    const owed = !rows || rows.severity !== this.severity();
+    if (owed && !this.pending() && !this.retryDeferred) {
       this.readPage({
         snapshot: report.snapshotId,
         severity: this.severity(),
@@ -713,12 +718,15 @@ function unavailableLine(report: AtrReportSummary): string | undefined {
 /**
  * What the page says under rows that are none. A reading whose counts are all zero has no records under any filter;
  * otherwise an empty page under a filter says that the filter left none, since the service counts before it filters.
+ * While another filter is selected, the line names the filter of the rows: "this filter" would read as the one the
+ * selector shows.
  */
-function emptyLine(rows: Rows): string {
+function emptyLine(rows: Rows, otherFilter: boolean): string {
   const counts = rows.page.report.counts;
-  return rows.severity !== undefined && counts && SEVERITY_TOKENS.some((token) => counts[token])
-    ? NO_MATCH
-    : NO_RECORDS;
+  if (rows.severity === undefined || !counts || !SEVERITY_TOKENS.some((token) => counts[token])) {
+    return NO_RECORDS;
+  }
+  return otherFilter ? `No records match the ${SEVERITIES[rows.severity]} filter.` : NO_MATCH;
 }
 
 /**
