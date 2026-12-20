@@ -12,15 +12,18 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import {
   ApiError,
+  ELAPSED,
   INVALID_ANSWER,
   PagePosition,
   Pager,
   REFRESH,
   REFRESH_FAILED,
-  THROTTLED,
+  Refusal,
+  getLatestNotice,
+  hasUnexpiredWait,
   isInvalidAnswer,
-  isThrottled,
   ownValue,
+  toRefusal,
 } from '@dagnodes/atr-web-platform';
 import { Subscription, finalize } from 'rxjs';
 import {
@@ -116,13 +119,15 @@ interface RecordsPageRequest {
 }
 
 /**
- * The request for a page that has no answer yet. `retryReason` is set once a tick is to send it again: `throttled`
- * after a 429, under the quota's line, and `interrupted` after a request that ended without an answer, as the
+ * The request for a page that has no answer yet. `retryReason` is set once a tick is to send it again: `refused`
+ * after a 429 or the 503 of a busy service, and `interrupted` after a request that ended without an answer, as the
  * interceptor ends a page's requests when a sign-out starts.
  */
 interface PendingRecordsRequest {
   request: RecordsPageRequest;
-  retryReason: 'throttled' | 'interrupted' | undefined;
+  retryReason: 'refused' | 'interrupted' | undefined;
+  /** The refusal of a `refused` read: its notice and its wait, which are this read's until it is answered. */
+  refusal?: Refusal;
 }
 
 /** The rows shown: a page, the filter it was read with, and what the page says of the rows it took the place of. */
@@ -151,17 +156,21 @@ interface DisplayedRecordsPage {
  * first page follows; a first page whose pin is refused shows its failure and waits for the tick, since reading again
  * at once would repeat for as long as the service refuses.
  *
- * On a `REFRESH` tick the page sends one request: the page read that is due again, or else the report. A 429 leaves
- * what is shown under a line that says so, and the read it refused is due again until its own answer arrives: the
- * report's until a report is answered, and a page's until that page is answered, a report that disagrees ends it,
- * or the reader asks for another page. A read still on its way is left to finish, since sending it again would end
- * it, and a read slower than a tick would then never be answered.
+ * On a `REFRESH` tick the page sends one request: the page read that is due again, or else the report. A 429, and
+ * the 503 of a busy service, leaves what is shown under a line that says so, and the read it refused is due again
+ * until its own answer arrives: the report's until a report is answered, and a page's until that page is answered,
+ * a report that disagrees ends it, or the reader asks for another page. Each refused read keeps its own refusal,
+ * so one read's answer does not end the other's wait: the line shown is of the refusal that arrived last among
+ * those the page still holds, and a tick sends nothing while a busy service's `Retry-After` has not passed for
+ * either read. A read still on its way is left to finish, since sending it again would end it, and a read slower
+ * than a tick would then never be answered.
  *
  * A failure has the line of its read. The report's stays until a report is answered; the records' stays until rows
  * are shown or the walk ends. While the filter selected still needs its first page after a page that failed, the
  * retry for the same report waits for the next tick: a report that answers before that tick does not ask for the
  * page, and one that answers after it does, whenever it was sent. A next or previous page that failed leaves the
- * rows shown, and the reader asks again. A refused cursor does not wait: the report is read at once.
+ * rows shown, and the reader asks again. A refused cursor does not wait: the report is read at once, unless
+ * a busy service's `Retry-After` for the report has not passed, when the tick after it reads the report.
  *
  * The filter the reader selects and the filter of the rows shown are two values. They differ while the first page
  * of a new filter is on its way, and for as long as the service refuses it: the rows shown are then the filter
@@ -175,8 +184,8 @@ interface DisplayedRecordsPage {
   imports: [RouterLink, VerdictBadge, LastChecked, RawText],
   template: `
     <a routerLink="/" class="text-sm text-sky-700 underline">Overview</a>
-    @if (isAnyRequestThrottled()) {
-      <p role="status" class="mt-2 text-sm text-amber-800">{{ throttledNotice }}</p>
+    @if (waitNotice(); as notice) {
+      <p role="status" class="mt-2 text-sm text-amber-800">{{ notice }}</p>
     }
     @if (detail(); as report) {
       @if (detailFailure(); as failure) {
@@ -331,13 +340,13 @@ interface DisplayedRecordsPage {
           }
         } @else if (isLoadingRecords()) {
           <p class="mt-4 text-slate-500">Loading records…</p>
-        } @else if (!recordsFailure() && !isAnyRequestThrottled() && !isLoadingReport()) {
+        } @else if (!recordsFailure() && !waitNotice() && !isLoadingReport()) {
           <p class="mt-4 text-slate-500">{{ reloadOnRefresh }}</p>
         }
       }
     } @else if (detailFailure(); as failure) {
       <p role="alert" class="mt-4 text-rose-700">{{ failure }}</p>
-    } @else if (!isAnyRequestThrottled()) {
+    } @else if (!waitNotice()) {
       <p class="mt-4 text-slate-500">Loading…</p>
     }
   `,
@@ -396,8 +405,12 @@ export class ReportPage {
    * does not say meanwhile that the records wait for the next refresh.
    */
   protected readonly isLoadingReport = signal(false);
-  /** True from a read of the report the service refused with a 429 until a read of it is answered. */
-  private readonly isReportThrottled = signal(false);
+  private readonly elapsed = inject(ELAPSED);
+  /**
+   * The refusal of a read of the report that the service refused for the moment, with a 429 or as busy, until
+   * a read of the report is answered.
+   */
+  private readonly reportRefusal = signal<Refusal | undefined>(undefined);
   private readonly pendingPage = signal<PendingRecordsRequest | undefined>(undefined);
   /**
    * True while a page is on its way that no tick sent again. Without rows the page then says that records are
@@ -408,10 +421,15 @@ export class ReportPage {
     return pending !== undefined && pending.retryReason === undefined;
   });
   protected readonly reloadOnRefresh = RELOAD_ON_REFRESH;
-  protected readonly isAnyRequestThrottled = computed(
-    () => this.isReportThrottled() || this.pendingPage()?.retryReason === 'throttled',
+  /** The refusal of the page of records that is due again, while it is refused. */
+  private readonly pageRefusal = computed(() => {
+    const pending = this.pendingPage();
+    return pending?.retryReason === 'refused' ? pending.refusal : undefined;
+  });
+  /** The notice of the refusal that arrived last, of the report's and the page's. */
+  protected readonly waitNotice = computed(() =>
+    getLatestNotice(this.reportRefusal(), this.pageRefusal()),
   );
-  protected readonly throttledNotice = THROTTLED;
   /**
    * The snapshot of rows the page dropped and the reader did not leave, until a first page takes their place and
    * says so in its notice. While it is set no rows are shown, so the page that arrives is a first page.
@@ -436,6 +454,10 @@ export class ReportPage {
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
         this.now.set(Date.now());
+        // A busy service has not room for either read while its Retry-After has not passed for one of them.
+        if (hasUnexpiredWait(this.elapsed(), this.reportRefusal(), this.pageRefusal())) {
+          return;
+        }
         this.isPageRetryDeferred = false;
         const pending = this.pendingPage();
         // One request for the tick. A page that is due again goes first, and alone: the service is limiting
@@ -446,7 +468,7 @@ export class ReportPage {
             // a page asked for anew.
             this.loadRecordsPage(
               pending.request,
-              pending.retryReason === 'throttled' ? 'throttled' : undefined,
+              pending.retryReason === 'refused' ? pending.refusal : undefined,
             );
           }
         } else {
@@ -508,7 +530,7 @@ export class ReportPage {
     this.reportSubscription?.unsubscribe();
     this.detail.set(undefined);
     this.detailFailure.set(undefined);
-    this.isReportThrottled.set(false);
+    this.reportRefusal.set(undefined);
     this.clearRecordsState();
     this.replacedSnapshotId = undefined;
     this.selectedSeverity.set(undefined);
@@ -534,7 +556,7 @@ export class ReportPage {
   /** Shows the report answered, and ends or starts the loading of its records as the report says. */
   private showReport(report: AtrReportDetail): void {
     this.now.set(Date.now());
-    this.isReportThrottled.set(false);
+    this.reportRefusal.set(undefined);
     // The answer is typed by a cast. One without a report, with the report of another name than the route's, or
     // without what the page decides by, is no answer to what the page asked, and what is shown stays.
     if (!hasRequiredReportFields(report, this.name())) {
@@ -567,11 +589,12 @@ export class ReportPage {
   }
 
   private failReport(error: unknown): void {
-    if (isThrottled(error)) {
-      this.isReportThrottled.set(true);
+    const refusal = toRefusal(error, this.elapsed());
+    if (refusal !== undefined) {
+      this.reportRefusal.set(refusal);
       return;
     }
-    this.isReportThrottled.set(false);
+    this.reportRefusal.set(undefined);
     const line =
       error instanceof ApiError && error.status === 404
         ? NO_SUCH_REPORT
@@ -582,13 +605,14 @@ export class ReportPage {
   }
 
   /**
-   * Reads one page of records, in place of the page read before it. `retryReason` is set for a refused read a tick
-   * sends again, which stays refused until it is answered.
+   * Reads one page of records, in place of the page read before it. `refusal` is set for a refused read a tick
+   * sends again, which stays refused, under that refusal's notice, until it is answered.
    */
-  private loadRecordsPage(request: RecordsPageRequest, retryReason?: 'throttled'): void {
+  private loadRecordsPage(request: RecordsPageRequest, refusal?: Refusal): void {
     const { cursor } = request.position;
+    const retryReason = refusal === undefined ? undefined : 'refused';
     this.recordsSubscription?.unsubscribe();
-    this.pendingPage.set({ request, retryReason });
+    this.pendingPage.set({ request, retryReason, refusal });
     this.isPageRetryDeferred = false;
     let answered = false;
     this.recordsSubscription = this.api
@@ -612,7 +636,11 @@ export class ReportPage {
         // the read is due again, so a filter selected or a page asked for is not lost with it.
         complete: () => {
           if (!answered) {
-            this.pendingPage.set({ request, retryReason: retryReason ?? 'interrupted' });
+            this.pendingPage.set({
+              request,
+              retryReason: retryReason ?? 'interrupted',
+              refusal,
+            });
           }
         },
       });
@@ -647,15 +675,20 @@ export class ReportPage {
   }
 
   private failPage(request: RecordsPageRequest, error: unknown): void {
-    if (isThrottled(error)) {
-      this.pendingPage.set({ request, retryReason: 'throttled' });
+    const refusal = toRefusal(error, this.elapsed());
+    if (refusal !== undefined) {
+      this.pendingPage.set({ request, retryReason: 'refused', refusal });
       return;
     }
     this.pendingPage.set(undefined);
     if (this.pager.restarts(error)) {
       this.clearRecordsState();
       if (request.position.cursor !== undefined) {
-        this.loadReportDetail();
+        // The walk has ended, and the report is read again at once for its first page. Not while a busy
+        // service's wait for the report has not passed: the tick after it reads the report, as every tick does.
+        if (!hasUnexpiredWait(this.elapsed(), this.reportRefusal())) {
+          this.loadReportDetail();
+        }
         return;
       }
       // A first page whose pin is refused: reading the report again at once would repeat without an end while the

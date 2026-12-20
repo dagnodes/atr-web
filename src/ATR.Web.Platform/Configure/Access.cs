@@ -42,20 +42,38 @@ public static partial class Access
             .BindConfiguration(RequestQuotaOptions.Section)
             .ValidateDataAnnotations()
             .ValidateOnStart();
+        builder.Services.AddOptions<ConcurrencyLimitOptions>()
+            .BindConfiguration(ConcurrencyLimitOptions.Section)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
         builder.Services.AddSingleton<FailedAttempts>();
         builder.Services.AddSingleton<RequestQuota>();
         builder.Services.AddSingleton<AccessGate>();
+        builder.Services.AddSingleton<ConcurrencyLimit>();
         builder.Services.AddHostedService<CredentialsAtStart>();
         return builder;
     }
 
     /// <summary>Puts the gate ahead of the static files and the endpoints, and behind the error handling, which
-    /// writes its refusals. Routing has run by then, so the gate sees the endpoint a request matched.</summary>
+    /// writes its refusals. Routing has run by then, so the gate sees the endpoint a request matched. A request
+    /// the gate lets through under a credential then runs within <see cref="ConcurrencyLimit"/>, in the one
+    /// middleware, so no request waits for a place ahead of the gate. The rest of the pipeline runs inside the
+    /// place: a handler, the serialization of its answer and the write of the answer to the connection.</summary>
     public static WebApplication UseApiAccess(this WebApplication app)
     {
         app.Use(async (context, next) =>
         {
-            if (await context.RequestServices.GetRequiredService<AccessGate>().AllowAsync(context).ConfigureAwait(false))
+            var services = context.RequestServices;
+            if (!await services.GetRequiredService<AccessGate>().AllowAsync(context).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            if (AccessGate.RequiresCredential(context))
+            {
+                await services.GetRequiredService<ConcurrencyLimit>().RunAsync(context, next).ConfigureAwait(false);
+            }
+            else
             {
                 await next(context).ConfigureAwait(false);
             }

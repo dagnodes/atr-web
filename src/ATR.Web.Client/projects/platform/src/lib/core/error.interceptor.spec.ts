@@ -43,6 +43,32 @@ describe('errorInterceptor', () => {
     expect((error as { status: number }).status).toBe(status);
   });
 
+  it('leaves the 503 of a busy service to the page, which waits it out', async () => {
+    const pending = firstValueFrom(http.get('/api/overview')).catch((thrown: unknown) => thrown);
+    backend
+      .expectOne('/api/overview')
+      .flush(
+        { responseStatus: { errorCode: 'ServiceBusy', message: 'busy' } },
+        { status: 503, statusText: 'Service Unavailable', headers: { 'Retry-After': '5' } },
+      );
+    const error = await pending;
+    expect(navigate).not.toHaveBeenCalled();
+    expect((error as { status: number }).status).toBe(503);
+  });
+
+  it.each([
+    ['of a snapshot that cannot be read', { responseStatus: { errorCode: 'SnapshotUnavailable' } }],
+    ['without an envelope', 'Service Unavailable'],
+    ['without a body', null],
+  ])('opens /error/503 for a 503 %s', async (_, body) => {
+    const pending = firstValueFrom(http.get('/api/overview')).catch((thrown: unknown) => thrown);
+    backend
+      .expectOne('/api/overview')
+      .flush(body, { status: 503, statusText: 'Service Unavailable' });
+    await pending;
+    expect(navigate).toHaveBeenCalledWith(['/error', 503], { skipLocationChange: true });
+  });
+
   it.each([400, 403, 404, 410, 429])('leaves a %i to the page', async (status) => {
     const error = await fail(status);
     expect(navigate).not.toHaveBeenCalled();

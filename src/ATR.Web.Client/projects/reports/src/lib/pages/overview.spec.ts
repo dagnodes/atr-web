@@ -2,12 +2,25 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { INVALID_ANSWER, REFRESH, REFRESH_FAILED, THROTTLED } from '@dagnodes/atr-web-platform';
+import {
+  ELAPSED,
+  INVALID_ANSWER,
+  REFRESH,
+  REFRESH_FAILED,
+  SERVICE_BUSY,
+  THROTTLED,
+} from '@dagnodes/atr-web-platform';
 import { Subject } from 'rxjs';
 import { OverviewPage } from './overview';
 
 const QUOTA = { responseStatus: { errorCode: 'QuotaExceeded', message: 'quota' } };
 const TOO_MANY = { status: 429, statusText: 'Too Many Requests' };
+const BUSY = { responseStatus: { errorCode: 'ServiceBusy', message: 'no place' } };
+const UNAVAILABLE = {
+  status: 503,
+  statusText: 'Service Unavailable',
+  headers: { 'Retry-After': '5' },
+};
 const FORBIDDEN = { responseStatus: { errorCode: 'Forbidden', message: 'refused' } };
 const CLEAN_STYLE = 'bg-emerald-100';
 const UNKNOWN_STYLE = 'border-slate-400';
@@ -33,9 +46,13 @@ function overview(verdict: string, kind = 'records') {
 describe('OverviewPage', () => {
   let backend: HttpTestingController;
   let ticks: Subject<void>;
+  /** The page's elapsed clock, in milliseconds, which `later` moves; the wall clock is the test bed's. */
+  let elapsed: number;
+  const later = (seconds: number) => (elapsed += seconds * 1000);
 
   async function open() {
     ticks = new Subject<void>();
+    elapsed = 0;
     TestBed.configureTestingModule({
       imports: [OverviewPage],
       providers: [
@@ -43,6 +60,7 @@ describe('OverviewPage', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: REFRESH, useValue: ticks },
+        { provide: ELAPSED, useValue: () => elapsed },
       ],
     });
     backend = TestBed.inject(HttpTestingController);
@@ -88,6 +106,169 @@ describe('OverviewPage', () => {
     await fixture.whenStable();
     expect(text(element)).not.toContain(THROTTLED);
     expect(text(element)).toContain('Needs attention');
+  });
+
+  describe('under a busy service', () => {
+    afterEach(() => vi.useRealTimers());
+    /** Sets the wall clock, which the page shows times by and does not measure a wait by. */
+    const setWallClock = (iso: string) =>
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(iso) });
+
+    it('keeps its tiles under a notice of its own, and reads again on a refresh after the Retry-After', async () => {
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      read().flush(overview('clean'));
+      await fixture.whenStable();
+
+      ticks.next();
+      read().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+      expect(text(element)).toContain(SERVICE_BUSY);
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).not.toContain(REFRESH_FAILED);
+      expect(text(element)).not.toContain('no place');
+      expect(text(element)).toContain('Clean');
+
+      later(5);
+      ticks.next();
+      read().flush(overview('attention'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(SERVICE_BUSY);
+      expect(text(element)).toContain('Needs attention');
+    });
+
+    it('sends nothing on a refresh that comes before the Retry-After has passed', async () => {
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      read().flush(overview('clean'));
+      await fixture.whenStable();
+      ticks.next();
+      read().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+
+      later(4.999);
+      ticks.next();
+      backend.expectNone('/api/overview');
+      await fixture.whenStable();
+      expect(text(element)).toContain(SERVICE_BUSY);
+
+      later(0.001);
+      ticks.next();
+      read().flush(overview('clean'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(SERVICE_BUSY);
+    });
+
+    it('says that the service is busy when its first read is refused, and recovers', async () => {
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      read().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+      expect(text(element)).toContain(SERVICE_BUSY);
+      expect(text(element)).not.toContain('Loading');
+
+      later(5);
+      ticks.next();
+      read().flush(overview('clean'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(SERVICE_BUSY);
+      expect(text(element)).toContain('Clean');
+    });
+
+    it('shows the line of the last refusal when a busy service is followed by the quota, and the other way', async () => {
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      read().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+
+      later(5);
+      ticks.next();
+      read().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+      expect(text(element)).not.toContain(SERVICE_BUSY);
+
+      ticks.next();
+      read().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+      expect(text(element)).toContain(SERVICE_BUSY);
+      expect(text(element)).not.toContain(THROTTLED);
+      later(5);
+      ticks.next();
+      read().flush(overview('clean'));
+    });
+
+    it('shows a 503 with another code as the failure it is', async () => {
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      read().flush(
+        { responseStatus: { errorCode: 'SnapshotUnavailable', message: 'no snapshot' } },
+        UNAVAILABLE,
+      );
+      await fixture.whenStable();
+      expect(text(element)).toContain('no snapshot');
+      expect(text(element)).not.toContain(SERVICE_BUSY);
+      // No Retry-After is waited for: the next refresh reads again.
+      ticks.next();
+      read().flush(overview('clean'));
+    });
+
+    it('reads on the next refresh after it recovered, whatever the wall clock was set to meanwhile', async () => {
+      setWallClock('2026-11-05T12:00:00Z');
+      const fixture = await open();
+      read().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+      later(5);
+      ticks.next();
+      read().flush(overview('clean'));
+      await fixture.whenStable();
+
+      // An hour back: a wait kept as a time of the wall clock would last until that clock caught up.
+      setWallClock('2026-11-05T11:00:05Z');
+      ticks.next();
+      read().flush(overview('attention'));
+      await fixture.whenStable();
+      expect(text(fixture.nativeElement as HTMLElement)).toContain('Needs attention');
+    });
+
+    it('waits out the Retry-After by the elapsed clock when the wall clock is set ahead', async () => {
+      setWallClock('2026-11-05T12:00:00Z');
+      const fixture = await open();
+      read().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+
+      setWallClock('2026-11-05T13:00:00Z');
+      later(0.001);
+      ticks.next();
+      backend.expectNone('/api/overview');
+      later(4.999);
+      ticks.next();
+      read().flush(overview('clean'));
+    });
+
+    it('reads on the next refresh after a failure or a 429, with the wall clock set back', async () => {
+      setWallClock('2026-11-05T12:00:00Z');
+      const fixture = await open();
+      read().flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
+      await fixture.whenStable();
+      setWallClock('2026-11-05T11:00:00Z');
+      ticks.next();
+      read().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      setWallClock('2026-11-05T10:00:00Z');
+      ticks.next();
+      read().flush(overview('clean'));
+    });
+
+    it('sends nothing after the page is left while it waits', async () => {
+      const fixture = await open();
+      read().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+      fixture.destroy();
+      later(5);
+      ticks.next();
+      backend.expectNone('/api/overview');
+    });
   });
 
   it('says that the service limits the key when its first read is refused, and recovers', async () => {

@@ -71,6 +71,26 @@ public static class Listen
     /// without a new handshake, and is closed before a second tick.</summary>
     public static readonly TimeSpan KeepAliveTimeout = TimeSpan.FromSeconds(90);
 
+    /// <summary>The rate a client takes an answer at, or its connection is closed: a quarter of 1 Mbit/s, so
+    /// a mobile line at megabit speeds reads the largest answer, and a client that stopped reading does not keep
+    /// the answer in memory and its place among the requests answered at one time (<c>ConcurrencyLimit</c>).
+    /// Kestrel gives one write of n bytes the longer of n at this rate and
+    /// <see cref="MinResponseGracePeriod"/>; a success, which is written in parts, has
+    /// <see cref="GetResponseSendTimeout"/> of its whole length (<c>WholeEnvelopeResult</c>).</summary>
+    public const int MinResponseBytesPerSecond = 32 * 1024;
+
+    /// <summary>What an answer has at the least, whatever its size, which is the time of 960 KiB at the rate:
+    /// a line that loses its signal for some seconds keeps a shorter answer.</summary>
+    public static readonly TimeSpan MinResponseGracePeriod = TimeSpan.FromSeconds(30);
+
+    /// <summary>The time an answer of <paramref name="bytes"/> bytes has to be sent: its length at
+    /// <see cref="MinResponseBytesPerSecond"/>, and <see cref="MinResponseGracePeriod"/> at the least.</summary>
+    public static TimeSpan GetResponseSendTimeout(long bytes)
+    {
+        var transferDuration = TimeSpan.FromSeconds((double)bytes / MinResponseBytesPerSecond);
+        return transferDuration > MinResponseGracePeriod ? transferDuration : MinResponseGracePeriod;
+    }
+
     /// <summary>
     /// Makes Kestrel's endpoints every socket systemd passes (<c>atr-web-eye.socket</c>, with the addresses its drop-ins
     /// add), or, without one, the address <c>Listen:Url</c> names, which is validated on start either way. An endpoint
@@ -163,6 +183,7 @@ public static class Listen
         limits.MaxRequestBufferSize = MaxRequestBufferBytes;
         limits.RequestHeadersTimeout = HeadersTimeout;
         limits.KeepAliveTimeout = KeepAliveTimeout;
+        limits.MinResponseDataRate = new MinDataRate(MinResponseBytesPerSecond, MinResponseGracePeriod);
     }
 
     /// <summary>

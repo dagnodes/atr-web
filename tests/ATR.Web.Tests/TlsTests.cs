@@ -99,8 +99,9 @@ public sealed class TlsTests
     }
 
     /// <summary>A client that trusts <see cref="Root"/> alone, with no network, that reaches
-    /// <c>https://atr.localhost:&lt;port&gt;</c> on the loopback address.</summary>
-    internal static HttpClient ClientFor(int port)
+    /// <c>https://atr.localhost:&lt;port&gt;</c> on the loopback address. <paramref name="configureSocket"/> runs
+    /// on each connection's socket before it connects.</summary>
+    internal static HttpClient ClientFor(int port, Action<Socket>? configureSocket = null)
     {
         var handler = new SocketsHttpHandler
         {
@@ -109,6 +110,7 @@ public sealed class TlsTests
                 var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
                 try
                 {
+                    configureSocket?.Invoke(socket);
                     await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback, port), cancellationToken).ConfigureAwait(false);
                     return new NetworkStream(socket, ownsSocket: true);
                 }

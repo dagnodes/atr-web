@@ -155,8 +155,20 @@ public sealed class ListenTests
             Assert.That(limits.MaxRequestBufferSize, Is.EqualTo(16384));
             Assert.That(limits.RequestHeadersTimeout, Is.EqualTo(TimeSpan.FromSeconds(10)));
             Assert.That(limits.KeepAliveTimeout, Is.EqualTo(TimeSpan.FromSeconds(90)));
+            Assert.That(limits.MinResponseDataRate?.BytesPerSecond, Is.EqualTo(32768));
+            Assert.That(limits.MinResponseDataRate?.GracePeriod, Is.EqualTo(TimeSpan.FromSeconds(30)));
         }
     }
+
+    /// <summary>An answer has its length at 32 KiB a second to be sent, and 30 seconds at the least, which is
+    /// the time of 960 KiB: the largest answer, of about 12 MiB, has 6 minutes and 24 seconds.</summary>
+    [TestCase(0, 30)]
+    [TestCase(1082, 30)]
+    [TestCase(960 * 1024, 30)]
+    [TestCase(1024 * 1024, 32)]
+    [TestCase(12 * 1024 * 1024, 384)]
+    public void AnAnswerHasItsLengthAtTheMinimumRateAndTheGracePeriodAtTheLeast(long bytes, int seconds) =>
+        Assert.That(Listen.GetResponseSendTimeout(bytes), Is.EqualTo(TimeSpan.FromSeconds(seconds)));
 
     /// <summary>No proxy stands in front of the service. With <c>ASPNETCORE_FORWARDEDHEADERS_ENABLED=true</c> the
     /// framework would take a client's address and scheme from headers any local process can send.</summary>

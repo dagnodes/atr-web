@@ -92,6 +92,7 @@ RestrictAddressFamilies=AF_UNIX
 IPAddressDeny=any
 IPAddressAllow=localhost
 
-# Resources: the backend reads each report file whole per request.
+# Resources: the backend reads each report file whole per request and answers Concurrency:MaxRequests requests at
+# one time, which MemoryMax is sized for: a drop-in raises the two together (docs/configuration.md).
 MemoryMax=512M
 TasksMax=256
