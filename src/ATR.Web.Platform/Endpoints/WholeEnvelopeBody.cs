@@ -39,8 +39,8 @@ internal sealed class WholeEnvelopeBody : IBufferWriter<byte>
     private static readonly ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> SegmentingOptions = [];
 
     private readonly List<ReadOnlyMemory<byte>> _segments = [];
-    private byte[] _current = [];
-    private int _written;
+    private byte[] _currentSegment = [];
+    private int _bytesWrittenInSegment;
 
     private WholeEnvelopeBody()
     {
@@ -76,41 +76,41 @@ internal sealed class WholeEnvelopeBody : IBufferWriter<byte>
             JsonSerializer.Serialize(writer, envelope, segmenting);
         }
 
-        body.CloseCurrent();
+        body.CommitCurrentSegment();
         return body;
     }
 
     public void Advance(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, _current.Length - _written);
-        _written += count;
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, _currentSegment.Length - _bytesWrittenInSegment);
+        _bytesWrittenInSegment += count;
         Length += count;
     }
 
     public Memory<byte> GetMemory(int sizeHint = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(sizeHint);
-        if (_current.Length - _written < Math.Max(sizeHint, 1))
+        if (_currentSegment.Length - _bytesWrittenInSegment < Math.Max(sizeHint, 1))
         {
-            CloseCurrent();
-            _current = GC.AllocateUninitializedArray<byte>(Math.Max(sizeHint, SegmentBytes));
+            CommitCurrentSegment();
+            _currentSegment = GC.AllocateUninitializedArray<byte>(Math.Max(sizeHint, SegmentBytes));
         }
 
-        return _current.AsMemory(_written);
+        return _currentSegment.AsMemory(_bytesWrittenInSegment);
     }
 
     public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
 
-    private void CloseCurrent()
+    private void CommitCurrentSegment()
     {
-        if (_written > 0)
+        if (_bytesWrittenInSegment > 0)
         {
-            _segments.Add(_current.AsMemory(0, _written));
+            _segments.Add(_currentSegment.AsMemory(0, _bytesWrittenInSegment));
         }
 
-        _current = [];
-        _written = 0;
+        _currentSegment = [];
+        _bytesWrittenInSegment = 0;
     }
 
     /// <summary>Writes a string value as the serializer does, a long one in segments. The writer carries the first
@@ -126,20 +126,20 @@ internal sealed class WholeEnvelopeBody : IBufferWriter<byte>
 
         public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
         {
-            var rest = value.AsSpan();
-            if (rest.Length <= SegmentCharacters)
+            var remainingChars = value.AsSpan();
+            if (remainingChars.Length <= SegmentCharacters)
             {
-                writer.WriteStringValue(rest);
+                writer.WriteStringValue(remainingChars);
                 return;
             }
 
-            while (rest.Length > SegmentCharacters)
+            while (remainingChars.Length > SegmentCharacters)
             {
-                writer.WriteStringValueSegment(rest[..SegmentCharacters], isFinalSegment: false);
-                rest = rest[SegmentCharacters..];
+                writer.WriteStringValueSegment(remainingChars[..SegmentCharacters], isFinalSegment: false);
+                remainingChars = remainingChars[SegmentCharacters..];
             }
 
-            writer.WriteStringValueSegment(rest, isFinalSegment: true);
+            writer.WriteStringValueSegment(remainingChars, isFinalSegment: true);
         }
 
         public override string ReadAsPropertyName(ref Utf8JsonReader reader, Type typeToConvert,

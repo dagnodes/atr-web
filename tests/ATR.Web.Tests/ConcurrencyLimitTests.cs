@@ -74,15 +74,15 @@ public sealed class ConcurrencyLimitTests
     }
 
     /// <summary>Sends a request and returns once it waits for a place.</summary>
-    private async Task<Task<HttpResponseMessage>> WaitAsync(string path, int waiting,
+    private async Task<Task<HttpResponseMessage>> SendAndWaitForQueueAsync(string path, int waiting,
         CancellationToken cancellationToken = default)
     {
         var response = GetAsync(path, cancellationToken);
-        await UntilAsync(() => Places.Waiting == waiting).ConfigureAwait(false);
+        await WaitUntilAsync(() => Places.QueuedRequestCount == waiting).ConfigureAwait(false);
         return response;
     }
 
-    private static async Task UntilAsync(Func<bool> condition)
+    private static async Task WaitUntilAsync(Func<bool> condition)
     {
         using var patience = new CancellationTokenSource(Patience);
         while (!condition())
@@ -105,8 +105,8 @@ public sealed class ConcurrencyLimitTests
     {
         var first = await HoldAsync("first").ConfigureAwait(false);
         var second = await HoldAsync("second").ConfigureAwait(false);
-        var third = await WaitAsync(Held + "?name=third", waiting: 1).ConfigureAwait(false);
-        var fourth = await WaitAsync(Held + "?name=fourth", waiting: 2).ConfigureAwait(false);
+        var third = await SendAndWaitForQueueAsync(Held + "?name=third", waiting: 1).ConfigureAwait(false);
+        var fourth = await SendAndWaitForQueueAsync(Held + "?name=fourth", waiting: 2).ConfigureAwait(false);
         Assert.That(_probe.Entered, Is.EqualTo(new[] { "first", "second" }), "two have a place and two wait");
 
         first.Release.SetResult();
@@ -116,7 +116,7 @@ public sealed class ConcurrencyLimitTests
             Assert.That(await StatusOfAsync(first.Response).ConfigureAwait(false), Is.EqualTo(HttpStatusCode.OK));
             Assert.That(_probe.Entered, Is.EqualTo(new[] { "first", "second", "third" }),
                 "the request that waited longest takes the place that came back");
-            Assert.That(Places.Waiting, Is.EqualTo(1));
+            Assert.That(Places.QueuedRequestCount, Is.EqualTo(1));
         }
 
         second.Release.SetResult();
@@ -139,11 +139,11 @@ public sealed class ConcurrencyLimitTests
     {
         var first = await HoldAsync("first").ConfigureAwait(false);
         await HoldAsync("second").ConfigureAwait(false);
-        var third = await WaitAsync(Held + "?name=third", waiting: 1).ConfigureAwait(false);
+        var third = await SendAndWaitForQueueAsync(Held + "?name=third", waiting: 1).ConfigureAwait(false);
 
         // The clock's timer ends the wait inside Advance, on this thread, so the count is read after it.
         _time.Advance(TimeSpan.FromSeconds(10) - TimeSpan.FromTicks(1));
-        Assert.That(Places.Waiting, Is.EqualTo(1), "one tick before the wait ends");
+        Assert.That(Places.QueuedRequestCount, Is.EqualTo(1), "one tick before the wait ends");
 
         _time.Advance(TimeSpan.FromTicks(1));
         using var response = await third.WaitAsync(Patience).ConfigureAwait(false);
@@ -163,7 +163,7 @@ public sealed class ConcurrencyLimitTests
             Assert.That(response.Headers.GetValues("X-Content-Type-Options"), Is.EqualTo(new[] { "nosniff" }));
             Assert.That(response.Headers.Contains("Strict-Transport-Security"), Is.True);
             Assert.That(_probe.Entered, Is.EqualTo(new[] { "first", "second" }), "the handler did not run");
-            Assert.That(Places.Waiting, Is.Zero);
+            Assert.That(Places.QueuedRequestCount, Is.Zero);
         }
 
         first.Release.SetResult();
@@ -176,12 +176,12 @@ public sealed class ConcurrencyLimitTests
         var first = await HoldAsync("first").ConfigureAwait(false);
         await HoldAsync("second").ConfigureAwait(false);
         using var leaving = new CancellationTokenSource();
-        var third = await WaitAsync(Held + "?name=third", waiting: 1, leaving.Token).ConfigureAwait(false);
+        var third = await SendAndWaitForQueueAsync(Held + "?name=third", waiting: 1, leaving.Token).ConfigureAwait(false);
 
         await leaving.CancelAsync().ConfigureAwait(false);
         Assert.That(async () => await third.WaitAsync(Patience).ConfigureAwait(false),
             Throws.InstanceOf<OperationCanceledException>());
-        await UntilAsync(() => Places.Waiting == 0).ConfigureAwait(false);
+        await WaitUntilAsync(() => Places.QueuedRequestCount == 0).ConfigureAwait(false);
 
         first.Release.SetResult();
         await HoldAsync("fourth").ConfigureAwait(false);
@@ -248,7 +248,7 @@ public sealed class ConcurrencyLimitTests
             ranForTheClientThatLeft++;
             return Task.CompletedTask;
         });
-        Assert.That(limit.Waiting, Is.EqualTo(1));
+        Assert.That(limit.QueuedRequestCount, Is.EqualTo(1));
 
         await using var givingThePlaceBack = leaving.Token.Register(holder.SetResult).ConfigureAwait(false);
         await leaving.CancelAsync().ConfigureAwait(false);
@@ -265,7 +265,7 @@ public sealed class ConcurrencyLimitTests
             Assert.That(ranForTheClientThatLeft, Is.Zero);
             Assert.That(IsUnanswered(waiter), Is.True);
             Assert.That(ranNext, Is.EqualTo(1));
-            Assert.That(limit.Waiting, Is.Zero);
+            Assert.That(limit.QueuedRequestCount, Is.Zero);
         }
     }
 
@@ -280,7 +280,7 @@ public sealed class ConcurrencyLimitTests
 
         await HoldAsync("first").ConfigureAwait(false);
         await HoldAsync("second").ConfigureAwait(false);
-        Assert.That(Places.Waiting, Is.Zero);
+        Assert.That(Places.QueuedRequestCount, Is.Zero);
     }
 
     /// <summary>The gate comes first: with every place taken, a request without an accepted credential has its 401
@@ -319,7 +319,7 @@ public sealed class ConcurrencyLimitTests
                 .ConfigureAwait(false), Is.EqualTo(HttpStatusCode.OK));
             Assert.That(await SendAsync(HttpMethod.Delete, "/api/session").ConfigureAwait(false), Is.EqualTo(HttpStatusCode.OK));
             Assert.That(await SendAsync(HttpMethod.Get, "/up").ConfigureAwait(false), Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(Places.Waiting, Is.Zero);
+            Assert.That(Places.QueuedRequestCount, Is.Zero);
             Assert.That(_probe.Entered, Is.EqualTo(new[] { "first", "second" }));
         }
     }
@@ -331,7 +331,7 @@ public sealed class ConcurrencyLimitTests
     {
         var first = await HoldAsync("first").ConfigureAwait(false);
         await HoldAsync("second").ConfigureAwait(false);
-        var unknown = await WaitAsync("/api/no-such-route", waiting: 1).ConfigureAwait(false);
+        var unknown = await SendAndWaitForQueueAsync("/api/no-such-route", waiting: 1).ConfigureAwait(false);
 
         first.Release.SetResult();
         Assert.That(await StatusOfAsync(unknown).ConfigureAwait(false), Is.EqualTo(HttpStatusCode.NotFound));
@@ -353,7 +353,7 @@ public sealed class ConcurrencyLimitTests
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Held + "?name=session", UriKind.Relative));
         request.Headers.Add("Cookie", cookie);
         var pending = _host.Anonymous.SendAsync(request);
-        await UntilAsync(() => Places.Waiting == 1).ConfigureAwait(false);
+        await WaitUntilAsync(() => Places.QueuedRequestCount == 1).ConfigureAwait(false);
         _time.Advance(TimeSpan.FromSeconds(10));
         Assert.That(await StatusOfAsync(pending).ConfigureAwait(false), Is.EqualTo(HttpStatusCode.ServiceUnavailable));
     }
@@ -379,7 +379,7 @@ public sealed class ConcurrencyLimitTests
             {
                 pending.Add(host.Client.GetAsync(new Uri(Held + "?name=" + request, UriKind.Relative)));
                 var waiting = Math.Max(0, request - 2);
-                await UntilAsync(() => probe.Entered.Count == Math.Min(request, 2) && limit.Waiting == waiting)
+                await WaitUntilAsync(() => probe.Entered.Count == Math.Min(request, 2) && limit.QueuedRequestCount == waiting)
                     .ConfigureAwait(false);
             }
 
@@ -390,7 +390,7 @@ public sealed class ConcurrencyLimitTests
             {
                 Assert.That(past.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests), text);
                 Assert.That(text, Does.Contain("\"errorCode\":\"QuotaExceeded\""));
-                Assert.That(limit.Waiting, Is.EqualTo(8));
+                Assert.That(limit.QueuedRequestCount, Is.EqualTo(8));
             }
         }
         finally
@@ -419,7 +419,7 @@ public sealed class ConcurrencyLimitTests
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Held + "?name=session", UriKind.Relative));
         request.Headers.Add("Cookie", cookie);
         var pending = _host.Anonymous.SendAsync(request);
-        await UntilAsync(() => Places.Waiting == 1).ConfigureAwait(false);
+        await WaitUntilAsync(() => Places.QueuedRequestCount == 1).ConfigureAwait(false);
         _time.Advance(TimeSpan.FromSeconds(10));
         using var refused = await pending.WaitAsync(Patience).ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
@@ -443,7 +443,7 @@ public sealed class ConcurrencyLimitTests
             var pending = new List<Task<HttpResponseMessage>>();
             for (var request = 1; request <= requests; request++)
             {
-                pending.Add(await WaitAsync(Held + "?name=unheard", waiting: request).ConfigureAwait(false));
+                pending.Add(await SendAndWaitForQueueAsync(Held + "?name=unheard", waiting: request).ConfigureAwait(false));
             }
 
             _time.Advance(TimeSpan.FromSeconds(10));
@@ -523,7 +523,7 @@ public sealed class ConcurrencyLimitTests
             HttpCompletionOption.ResponseHeadersRead).WaitAsync(Patience).ConfigureAwait(false);
         await handlerReturned.Task.WaitAsync(Patience).ConfigureAwait(false);
         var next = other.GetAsync(new Uri("api/reports", UriKind.Relative));
-        await UntilAsync(() => limit.Waiting == 1).ConfigureAwait(false);
+        await WaitUntilAsync(() => limit.QueuedRequestCount == 1).ConfigureAwait(false);
         Assert.That(next.IsCompleted, Is.False, "the answer before it is still being sent");
 
         var body = await large.Content.ReadAsByteArrayAsync().WaitAsync(Patience).ConfigureAwait(false);
@@ -564,10 +564,10 @@ public sealed class ConcurrencyLimitTests
         using var large = await stalled.GetAsync(new Uri("api/probe/large/secret-name", UriKind.Relative),
             HttpCompletionOption.ResponseHeadersRead).WaitAsync(Patience).ConfigureAwait(false);
         var length = large.Content.Headers.ContentLength!.Value;
-        var allowed = Listen.TimeToSend(length);
+        var allowed = Listen.GetResponseSendTimeout(length);
         time.Advance(allowed - TimeSpan.FromTicks(1));
         var next = other.GetAsync(new Uri("api/reports", UriKind.Relative));
-        await UntilAsync(() => limit.Waiting == 1).ConfigureAwait(false);
+        await WaitUntilAsync(() => limit.QueuedRequestCount == 1).ConfigureAwait(false);
         Assert.That(next.IsCompleted, Is.False, "one tick before the answer's time ends");
 
         time.Advance(TimeSpan.FromTicks(1));

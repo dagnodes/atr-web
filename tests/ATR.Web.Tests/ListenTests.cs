@@ -168,7 +168,7 @@ public sealed class ListenTests
     [TestCase(1024 * 1024, 32)]
     [TestCase(12 * 1024 * 1024, 384)]
     public void AnAnswerHasItsLengthAtTheMinimumRateAndTheGracePeriodAtTheLeast(long bytes, int seconds) =>
-        Assert.That(Listen.TimeToSend(bytes), Is.EqualTo(TimeSpan.FromSeconds(seconds)));
+        Assert.That(Listen.GetResponseSendTimeout(bytes), Is.EqualTo(TimeSpan.FromSeconds(seconds)));
 
     /// <summary>No proxy stands in front of the service. With <c>ASPNETCORE_FORWARDEDHEADERS_ENABLED=true</c> the
     /// framework would take a client's address and scheme from headers any local process can send.</summary>

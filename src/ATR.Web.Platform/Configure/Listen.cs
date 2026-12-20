@@ -76,7 +76,7 @@ public static class Listen
     /// the answer in memory and its place among the requests answered at one time (<c>ConcurrencyLimit</c>).
     /// Kestrel gives one write of n bytes the longer of n at this rate and
     /// <see cref="MinResponseGracePeriod"/>; a success, which is written in parts, has
-    /// <see cref="TimeToSend"/> of its whole length (<c>WholeEnvelopeResult</c>).</summary>
+    /// <see cref="GetResponseSendTimeout"/> of its whole length (<c>WholeEnvelopeResult</c>).</summary>
     public const int MinResponseBytesPerSecond = 32 * 1024;
 
     /// <summary>What an answer has at the least, whatever its size, which is the time of 960 KiB at the rate:
@@ -85,10 +85,10 @@ public static class Listen
 
     /// <summary>The time an answer of <paramref name="bytes"/> bytes has to be sent: its length at
     /// <see cref="MinResponseBytesPerSecond"/>, and <see cref="MinResponseGracePeriod"/> at the least.</summary>
-    public static TimeSpan TimeToSend(long bytes)
+    public static TimeSpan GetResponseSendTimeout(long bytes)
     {
-        var atTheRate = TimeSpan.FromSeconds((double)bytes / MinResponseBytesPerSecond);
-        return atTheRate > MinResponseGracePeriod ? atTheRate : MinResponseGracePeriod;
+        var transferDuration = TimeSpan.FromSeconds((double)bytes / MinResponseBytesPerSecond);
+        return transferDuration > MinResponseGracePeriod ? transferDuration : MinResponseGracePeriod;
     }
 
     /// <summary>

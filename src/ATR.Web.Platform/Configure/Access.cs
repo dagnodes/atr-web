@@ -69,7 +69,7 @@ public static partial class Access
                 return;
             }
 
-            if (AccessGate.NeedsCredential(context))
+            if (AccessGate.RequiresCredential(context))
             {
                 await services.GetRequiredService<ConcurrencyLimit>().RunAsync(context, next).ConfigureAwait(false);
             }

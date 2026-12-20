@@ -30,7 +30,7 @@ public sealed class ConcurrencyLimitOptions
 /// <see cref="MaxWait"/> at most, and is then a 503 <c>ServiceBusy</c> with <c>Retry-After</c>. A request keeps
 /// its place from before its handler runs until its answer is written to the connection, so the bytes of an
 /// answer that is being sent are counted too. An answer has the time of its length at the listener's minimum
-/// send rate (<see cref="Listen.TimeToSend"/>); then its connection is closed, which gives the place back.
+/// send rate (<see cref="Listen.GetResponseSendTimeout"/>); then its connection is closed, which gives the place back.
 /// <para>The access gate runs first (<c>UseApiAccess</c>), and a request takes a place only where the gate let it
 /// through under an API key or a session: a request without a credential, which the gate refused or which needs
 /// none, neither waits nor makes another wait. A request that waits or is refused here has spent one request of
@@ -48,7 +48,7 @@ public sealed partial class ConcurrencyLimit : IDisposable
 
     private static readonly TimeSpan LogInterval = TimeSpan.FromMinutes(1);
 
-    private readonly ConcurrencyLimiter _places;
+    private readonly ConcurrencyLimiter _limiter;
     private readonly TimeProvider _time;
     private readonly ILogger<ConcurrencyLimit> _logger;
     private readonly long _origin;
@@ -64,7 +64,7 @@ public sealed partial class ConcurrencyLimit : IDisposable
         _time = time;
         _logger = logger;
         _origin = time.GetTimestamp();
-        _places = new ConcurrencyLimiter(new ConcurrencyLimiterOptions
+        _limiter = new ConcurrencyLimiter(new ConcurrencyLimiterOptions
         {
             PermitLimit = Limit,
             // Every request the listener can hold may wait: HTTP/1.1 carries one request on a connection at
@@ -77,7 +77,7 @@ public sealed partial class ConcurrencyLimit : IDisposable
     public int Limit { get; }
 
     /// <summary>The requests that wait for a place at this moment, for a test to read.</summary>
-    internal long Waiting => _places.GetStatistics()?.CurrentQueuedCount ?? 0;
+    internal long QueuedRequestCount => _limiter.GetStatistics()?.CurrentQueuedCount ?? 0;
 
     /// <summary>Runs <paramref name="next"/> with a place, which is given back when it returns or throws. Without
     /// a place after <see cref="MaxWait"/> the refusal is written and <paramref name="next"/> does not run. A
@@ -92,7 +92,7 @@ public sealed partial class ConcurrencyLimit : IDisposable
             return;
         }
 
-        using var place = await TakePlaceAsync(context.RequestAborted).ConfigureAwait(false);
+        using var lease = await AcquireLeaseAsync(context.RequestAborted).ConfigureAwait(false);
         // Read again after the wait, whatever its outcome: a place can come back in the moment the client
         // leaves, and a handler that started then would work for nobody while a request that waits is held up.
         if (context.RequestAborted.IsCancellationRequested)
@@ -100,13 +100,13 @@ public sealed partial class ConcurrencyLimit : IDisposable
             return;
         }
 
-        if (place.IsAcquired)
+        if (lease.IsAcquired)
         {
             await next(context).ConfigureAwait(false);
             return;
         }
 
-        if (IsRefusalToLog())
+        if (TryBeginRefusalLog())
         {
             Log.Busy(_logger, Limit, (int)MaxWait.TotalSeconds);
         }
@@ -114,37 +114,37 @@ public sealed partial class ConcurrencyLimit : IDisposable
         await EnvelopeErrorResult.ServiceBusy(RetryAfter).ExecuteAsync(context).ConfigureAwait(false);
     }
 
-    public void Dispose() => _places.Dispose();
+    public void Dispose() => _limiter.Dispose();
 
     /// <summary>A place, or a lease that holds none: the wait ended, the client left, or more requests wait than
     /// the listener has connections.</summary>
-    private async ValueTask<RateLimitLease> TakePlaceAsync(CancellationToken requestAborted)
+    private async ValueTask<RateLimitLease> AcquireLeaseAsync(CancellationToken requestAborted)
     {
-        var place = _places.AttemptAcquire();
-        if (place.IsAcquired)
+        var lease = _limiter.AttemptAcquire();
+        if (lease.IsAcquired)
         {
-            return place;
+            return lease;
         }
 
         // The limiter gives a place to no caller of AttemptAcquire while a request waits, so the order of
         // arrival holds. The timer is the injected clock's, and only a request that waits makes one.
-        using var waitEnded = new CancellationTokenSource(MaxWait, _time);
-        using var either = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, waitEnded.Token);
+        using var queueTimeout = new CancellationTokenSource(MaxWait, _time);
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, queueTimeout.Token);
         try
         {
-            var waitedFor = await _places.AcquireAsync(1, either.Token).ConfigureAwait(false);
-            place.Dispose();
-            return waitedFor;
+            var queuedLease = await _limiter.AcquireAsync(1, linkedCancellation.Token).ConfigureAwait(false);
+            lease.Dispose();
+            return queuedLease;
         }
         catch (OperationCanceledException)
         {
             // The limiter took the request out of its queue; the lease that failed above states the outcome.
-            return place;
+            return lease;
         }
     }
 
     /// <summary>True for one refusal in <see cref="LogInterval"/>, by the monotonic clock.</summary>
-    private bool IsRefusalToLog()
+    private bool TryBeginRefusalLog()
     {
         lock (_logLock)
         {
