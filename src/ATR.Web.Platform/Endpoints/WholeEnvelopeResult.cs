@@ -13,9 +13,12 @@ namespace ATR.Web.Platform.Endpoints;
 /// server's buffer, so the server does not hold a second copy of a long answer while a client reads it. The
 /// listener's minimum send rate gives each write its grace period at the least, counted from that write, so it
 /// closes the connection of a client that leaves one segment waiting longer, and not of one that takes each
-/// segment inside it, however long the whole answer then takes. The time the whole answer has is kept here:
-/// <see cref="Listen.TimeToSend"/> of its length by the injected clock, after which the connection is closed and
-/// the request gives back the memory and the place it holds.</para>
+/// segment inside it, however long the whole answer then takes. The time the writes of the whole answer have is
+/// kept here: <see cref="Listen.TimeToSend"/> of its length by the injected clock, after which the connection is
+/// closed and the request gives back the memory and the place it holds.</para>
+/// <para>That time ends with the last write the server accepts, not with the client's last read: the
+/// connection's buffers, the server's and the client's, take what they hold at once, so an answer that fits them
+/// is sent before its client has read it.</para>
 /// </summary>
 internal sealed partial class WholeEnvelopeResult(WholeEnvelopeBody body) : IResult
 {
@@ -28,30 +31,34 @@ internal sealed partial class WholeEnvelopeResult(WholeEnvelopeBody body) : IRes
         response.ContentLength = body.Length;
         var services = httpContext.RequestServices;
         var allowed = Listen.TimeToSend(body.Length);
+        var send = new Send(httpContext);
         using var sendEnds = new CancellationTokenSource(allowed, services.GetRequiredService<TimeProvider>());
-        await using var closing = sendEnds.Token
-            .Register(static context => ((HttpContext)context!).Abort(), httpContext).ConfigureAwait(false);
-        // The server cancels the request's token some time after Abort and completes a write to the closed
-        // connection without an error, so the end of the answer's time is read from its own token.
-        var written = 0;
+        var closing = sendEnds.Token.Register(static send => ((Send)send!).TimeOut(), send);
         try
         {
             foreach (var segment in body.Segments)
             {
-                if (sendEnds.IsCancellationRequested)
+                // The server cancels the request's token some time after Abort and completes a write to the
+                // closed connection without an error, so the end of the answer's time is read from the send.
+                if (send.TimedOut)
                 {
                     break;
                 }
 
                 await response.Body.WriteAsync(segment, httpContext.RequestAborted).ConfigureAwait(false);
-                written++;
             }
         }
-        catch (OperationCanceledException) when (sendEnds.IsCancellationRequested)
+        catch (OperationCanceledException) when (send.TimedOut)
         {
         }
+        finally
+        {
+            // After this the clock does not close the connection, and a callback that had begun has returned.
+            send.End();
+            await closing.DisposeAsync().ConfigureAwait(false);
+        }
 
-        if (written < body.Segments.Count && sendEnds.IsCancellationRequested)
+        if (send.TimedOut)
         {
             var logger = services.GetRequiredService<ILogger<WholeEnvelopeResult>>();
             if (logger.IsEnabled(LogLevel.Information))
@@ -59,6 +66,33 @@ internal sealed partial class WholeEnvelopeResult(WholeEnvelopeBody body) : IRes
                 var method = LogText.Method(httpContext.Request.Method);
                 var route = LogText.Route(httpContext.GetEndpoint());
                 Log.NotTaken(logger, method, route, body.Length, (long)allowed.TotalSeconds);
+            }
+        }
+    }
+
+    /// <summary>
+    /// How one answer's send ended, decided once: by the writes, which all returned or of which one threw, or by
+    /// the clock, which then closes the connection. The clock's callback and the writing method run on
+    /// different threads, and whichever changes the state first has decided, so a connection is closed only
+    /// while its answer is being written, and each connection closed here is logged, the last write's too.
+    /// </summary>
+    private sealed class Send(HttpContext context)
+    {
+        private const int Writing = 0;
+        private const int Ended = 1;
+        private const int OutOfTime = 2;
+
+        private int _state = Writing;
+
+        public bool TimedOut => Volatile.Read(ref _state) == OutOfTime;
+
+        public void End() => Interlocked.CompareExchange(ref _state, Ended, Writing);
+
+        public void TimeOut()
+        {
+            if (Interlocked.CompareExchange(ref _state, OutOfTime, Writing) == Writing)
+            {
+                context.Abort();
             }
         }
     }
