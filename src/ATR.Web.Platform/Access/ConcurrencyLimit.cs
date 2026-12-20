@@ -80,21 +80,29 @@ public sealed partial class ConcurrencyLimit : IDisposable
     internal long Waiting => _places.GetStatistics()?.CurrentQueuedCount ?? 0;
 
     /// <summary>Runs <paramref name="next"/> with a place, which is given back when it returns or throws. Without
-    /// a place after <see cref="MaxWait"/> the refusal is written and <paramref name="next"/> does not run; a
-    /// client that leaves while its request waits is not answered.</summary>
+    /// a place after <see cref="MaxWait"/> the refusal is written and <paramref name="next"/> does not run. A
+    /// request whose client has left before <paramref name="next"/> starts is not answered and does not run,
+    /// and a place it was given goes back at once; one that leaves later ends as its handler ends it.</summary>
     public async Task RunAsync(HttpContext context, RequestDelegate next)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
-        using var place = await TakePlaceAsync(context.RequestAborted).ConfigureAwait(false);
-        if (place.IsAcquired)
+        if (context.RequestAborted.IsCancellationRequested)
         {
-            await next(context).ConfigureAwait(false);
             return;
         }
 
+        using var place = await TakePlaceAsync(context.RequestAborted).ConfigureAwait(false);
+        // Read again after the wait, whatever its outcome: a place can come back in the moment the client
+        // leaves, and a handler that started then would work for nobody while a request that waits is held up.
         if (context.RequestAborted.IsCancellationRequested)
         {
+            return;
+        }
+
+        if (place.IsAcquired)
+        {
+            await next(context).ConfigureAwait(false);
             return;
         }
 
@@ -113,7 +121,7 @@ public sealed partial class ConcurrencyLimit : IDisposable
     private async ValueTask<RateLimitLease> TakePlaceAsync(CancellationToken requestAborted)
     {
         var place = _places.AttemptAcquire();
-        if (place.IsAcquired || requestAborted.IsCancellationRequested)
+        if (place.IsAcquired)
         {
             return place;
         }

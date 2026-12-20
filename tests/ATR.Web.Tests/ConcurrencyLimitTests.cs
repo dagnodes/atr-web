@@ -11,6 +11,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 
 namespace ATR.Web.Tests;
@@ -190,6 +192,83 @@ public sealed class ConcurrencyLimitTests
         }
     }
 
+    /// <summary>The limit by itself, with one place: what runs is counted, and a context's response shows
+    /// whether a refusal was written to it.</summary>
+    private static ConcurrencyLimit OnePlace() => new(
+        Options.Create(new ConcurrencyLimitOptions { MaxRequests = 1 }), new FakeTimeProvider(Start),
+        NullLogger<ConcurrencyLimit>.Instance);
+
+    private static DefaultHttpContext RequestOf(CancellationToken requestAborted) => new()
+    {
+        RequestAborted = requestAborted,
+        Response = { Body = new MemoryStream() },
+    };
+
+    private static bool IsUnanswered(DefaultHttpContext context) =>
+        context.Response.StatusCode == StatusCodes.Status200OK && context.Response.Body.Length == 0;
+
+    [Test]
+    public async Task ARequestWhoseClientLeftBeforeItArrivedDoesNotRun()
+    {
+        using var limit = OnePlace();
+        var ran = 0;
+        Task CountAsync(HttpContext context)
+        {
+            ran++;
+            return Task.CompletedTask;
+        }
+
+        var left = RequestOf(new CancellationToken(canceled: true));
+        await limit.RunAsync(left, CountAsync).ConfigureAwait(false);
+        var ranForTheClientThatLeft = ran;
+        await limit.RunAsync(RequestOf(CancellationToken.None), CountAsync).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ranForTheClientThatLeft, Is.Zero);
+            Assert.That(IsUnanswered(left), Is.True, "no refusal is written to a client that left");
+            Assert.That(ran, Is.EqualTo(1), "the place is there for the next request");
+        }
+    }
+
+    /// <summary>A place that comes back in the moment a waiting request's client leaves: the callback registered
+    /// last on the client's token runs first, and ends the request that holds the place before the limit hears
+    /// of the cancellation. The request that waited has the place and a client that left: it does not run, it is
+    /// not refused, and the place goes to the next request.</summary>
+    [Test]
+    public async Task APlaceGivenAsTheClientLeavesIsNotUsedForIt()
+    {
+        using var limit = OnePlace();
+        var holder = new TaskCompletionSource();
+        var holding = limit.RunAsync(RequestOf(CancellationToken.None), _ => holder.Task);
+        using var leaving = new CancellationTokenSource();
+        var waiter = RequestOf(leaving.Token);
+        var ranForTheClientThatLeft = 0;
+        var waiting = limit.RunAsync(waiter, _ =>
+        {
+            ranForTheClientThatLeft++;
+            return Task.CompletedTask;
+        });
+        Assert.That(limit.Waiting, Is.EqualTo(1));
+
+        await using var givingThePlaceBack = leaving.Token.Register(holder.SetResult).ConfigureAwait(false);
+        await leaving.CancelAsync().ConfigureAwait(false);
+        await holding.WaitAsync(Patience).ConfigureAwait(false);
+        await waiting.WaitAsync(Patience).ConfigureAwait(false);
+        var ranNext = 0;
+        await limit.RunAsync(RequestOf(CancellationToken.None), _ =>
+        {
+            ranNext++;
+            return Task.CompletedTask;
+        }).WaitAsync(Patience).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ranForTheClientThatLeft, Is.Zero);
+            Assert.That(IsUnanswered(waiter), Is.True);
+            Assert.That(ranNext, Is.EqualTo(1));
+            Assert.That(limit.Waiting, Is.Zero);
+        }
+    }
+
     [Test]
     public async Task APlaceComesBackWhenAHandlerThrows()
     {
@@ -277,6 +356,78 @@ public sealed class ConcurrencyLimitTests
         await UntilAsync(() => Places.Waiting == 1).ConfigureAwait(false);
         _time.Advance(TimeSpan.FromSeconds(10));
         Assert.That(await StatusOfAsync(pending).ConfigureAwait(false), Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+    }
+
+    /// <summary>The gate runs first, so a request that waits has spent one request of its key's budget: at
+    /// a budget of 10, two requests with a place and eight that wait leave none, and the next is the gate's 429,
+    /// which does not wait.</summary>
+    [Test]
+    public async Task ARequestThatWaitsHasSpentItsKeysBudget()
+    {
+        var probe = new HeldProbe();
+        await using var host = await TestHost.StartAsync("Production", probe.Map, builder =>
+        {
+            builder.Configuration["Concurrency:MaxRequests"] = "2";
+            builder.Configuration["Quota:RequestsPerMinute"] = "10";
+            builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Start));
+        }).ConfigureAwait(false);
+        var limit = host.Server.Services.GetRequiredService<ConcurrencyLimit>();
+        var pending = new List<Task<HttpResponseMessage>>();
+        try
+        {
+            for (var request = 1; request <= 10; request++)
+            {
+                pending.Add(host.Client.GetAsync(new Uri(Held + "?name=" + request, UriKind.Relative)));
+                var waiting = Math.Max(0, request - 2);
+                await UntilAsync(() => probe.Entered.Count == Math.Min(request, 2) && limit.Waiting == waiting)
+                    .ConfigureAwait(false);
+            }
+
+            using var past = await host.Client.GetAsync(new Uri(Held + "?name=past", UriKind.Relative))
+                .WaitAsync(Patience).ConfigureAwait(false);
+            var text = await past.Content.ReadAsStringAsync().ConfigureAwait(false);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(past.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests), text);
+                Assert.That(text, Does.Contain("\"errorCode\":\"QuotaExceeded\""));
+                Assert.That(limit.Waiting, Is.EqualTo(8));
+            }
+        }
+        finally
+        {
+            probe.ReleaseAll();
+        }
+    }
+
+    /// <summary>The gate renews a session's cookie before the request waits, so the refusal carries the
+    /// renewal: the request was the session's, whatever the service then had room for.</summary>
+    [Test]
+    public async Task ARefusedRequestOfASessionKeepsItsRenewal()
+    {
+        using var signIn = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/session", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new { apiKey = TestCredentials.ApiKey }),
+        };
+        signIn.Headers.Add("Origin", TestHost.Origin);
+        using var signedIn = await _host.Anonymous.SendAsync(signIn).ConfigureAwait(false);
+        var cookie = signedIn.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
+        // Past half of the idle timeout of 30 days, where the gate renews.
+        _time.Advance(TimeSpan.FromDays(16));
+        await HoldAsync("first").ConfigureAwait(false);
+        await HoldAsync("second").ConfigureAwait(false);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Held + "?name=session", UriKind.Relative));
+        request.Headers.Add("Cookie", cookie);
+        var pending = _host.Anonymous.SendAsync(request);
+        await UntilAsync(() => Places.Waiting == 1).ConfigureAwait(false);
+        _time.Advance(TimeSpan.FromSeconds(10));
+        using var refused = await pending.WaitAsync(Patience).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(refused.Headers.TryGetValues("Set-Cookie", out var cookies) ? cookies.Single() : null,
+                Does.StartWith("__Host-atr-session=").And.Not.StartWith(cookie + ";"));
+        }
     }
 
     /// <summary>Refusals write one line a minute, not one for each: their number is the clients' to choose. The
