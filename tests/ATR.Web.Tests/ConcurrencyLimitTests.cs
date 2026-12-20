@@ -471,8 +471,8 @@ public sealed class ConcurrencyLimitTests
     }
 
     [Test]
-    public void TheShippedCountIsFour() =>
-        Assert.That(new ConcurrencyLimitOptions().MaxRequests, Is.EqualTo(4));
+    public void TheShippedCountIsTwo() =>
+        Assert.That(new ConcurrencyLimitOptions().MaxRequests, Is.EqualTo(2));
 
     /// <summary>The count is at least one request and at most the listener's connections.</summary>
     [TestCase("1", true)]

@@ -17,7 +17,7 @@ as `Environment=` lines. The addresses the installed service answers on are the 
 | `Session:IdleTimeoutDays` | `30` | a session without a request for this many days has ended; 1 to 3650, at most the absolute lifetime |
 | `Session:AbsoluteLifetimeDays` | `90` | a session ends this many days after its sign-in; 1 to 3650 |
 | `Quota:RequestsPerMinute` | `120` | the requests under `/api` that come back to one API key's budget in a minute, and the most the budget holds, its sessions included; 10 to 10000 |
-| `Concurrency:MaxRequests` | `4` | the requests under an API key or a session that are answered at one time; a further one waits up to 10 seconds for a place and is then a 503 `ServiceBusy`; 1 to 100. The default is sized for the unit's `MemoryMax=512M` ([memory](#memory-and-the-requests-answered-at-one-time)) |
+| `Concurrency:MaxRequests` | `2` | the requests under an API key or a session that are answered at one time; a further one waits up to 10 seconds for a place and is then a 503 `ServiceBusy`; 1 to 100. The default leaves room under the unit's `MemoryMax=512M` ([memory](#memory-and-the-requests-answered-at-one-time)) |
 | `Serilog:MinimumLevel:Default` | `Information` | log level; the log goes to the journal as compact JSON. A line names the route a request matched, not its path; ASP.NET Core's events below `Warning`, which write the URL, are dropped whatever `Serilog:MinimumLevel:Override` sets; and a request under another name or past its key's budget writes one line a minute at every level, `Debug` included |
 
 The TLS protocol (1.3) and HTTP/1.1 are fixed in the code, and no setting loosens them. So are the server's limits,
@@ -53,31 +53,33 @@ at one time. `Concurrency:MaxRequests` is that count:
 - The journal has one line a minute while requests are refused, which names the count and its setting, and one line
   for each connection the service closes at the end of an answer's time.
 
-The default of 4 serves the pages of a few readers, which read one or two requests each on a refresh: with the
-captures of an ordinary host an answer takes milliseconds, and a request that waits does so for as long. The count
-is the service's and not a key's: a client that takes its answers slowly keeps its places for the time those
-answers have, and the requests of the other clients wait meanwhile.
+The default of 2 answers the pages of a few readers in turn. A page reads one or two requests on a refresh, and
+with the captures of an ordinary host an answer takes milliseconds, so a request that waits does so for as long.
+The count is the service's and not a key's: a client that takes its answers slowly keeps its places for the time
+those answers have, and the requests of the other clients wait meanwhile.
 
 The measure behind the default, on a host of 20 processors with .NET 10.0.16, in a cgroup with `MemoryMax=512M`
 and no swap: every stream of every report at the collector's bound of 1 MiB, which makes the largest answer about
-12 MiB, and 100 requests sent at once, three times over to one process.
+12 MiB; the records reports with 64 item components a row; and 100 requests sent at once, in turn for the
+detail of two text reports and of a records report, a page of its records and the overview, 30 times over to one
+process.
 
-| `Concurrency:MaxRequests` | Answers | Peak the kernel counted | Peak resident memory |
-|---|---|---|---|
-| 4 | every request answered | 371 MiB | 419 MiB |
-| 8 | every request answered | 472 MiB | 500 MiB |
-| 100, a place for each connection; without the cgroup, the runtime's heap held to the 384 MiB it has under one | 500s for lack of memory in four of the measure's six cases, and the process ended in a fifth | not measured | 503 MiB |
+| `Concurrency:MaxRequests` | Answers | Peak the kernel counted | Left under 512 MiB | A batch of 100 |
+|---|---|---|---|---|
+| 2 | each of 3,000 whole | 349 MiB | 163 MiB | about 8.5 s |
+| 3 | each of 3,000 whole | 466 MiB | 46 MiB | about 7.4 s |
+| 4 | each of 3,000 whole | 506 MiB | 6 MiB | about 7.0 s |
 
-The kernel ended no process at 4 or at 8, and at 8 the peak is within 40 MiB of the limit. In a run of the same
-measure outside the cgroup, 12 of the 1,800 requests at a count of 4 waited longer than 10 seconds and were a 503
-`ServiceBusy`. With streams of 42 KiB, the largest capture of that host, the same requests peak at 142 MiB
-resident.
+The kernel ended no process at any of the three counts, and the peak still rose in the last batches of each run.
+The default is the count that leaves a third of the limit free, for batches a fifth longer than at 4. Outside
+a cgroup, with a place for each connection and the runtime's heap held to the 384 MiB it has under one, the same
+kinds of request ended as 500s for lack of memory and the process ended. With streams of 42 KiB, the largest
+capture of that host, 100 requests at once peak at 142 MiB resident at a count of 4.
 
-The measure supports a count of 4 under 512 MiB for that host and those captures. It does not give the memory of
-one place: the peaks at 4 and at 8 come from different requests, and the service's memory also holds its
-connections, the runtime's own allocations and pools, and the requests that wait. A capture's shape counts as its
-size does: a records report whose rows carry hundreds of item components had the reader hold about three times
-what the measure's rows do, at the same 1 MiB.
+The measure is of that host and those captures. It does not give the memory of one place: the service's memory
+also holds its connections, the runtime's own allocations and pools, and the requests that wait. A capture's shape
+counts as its size does: a records report whose rows carry hundreds of item components had the reader hold about
+three times what rows without components do, at the same 1 MiB.
 
 A host with more readers raises the count and the memory together, in one drop-in. 100 MiB of `MemoryMax` for each
 place added is a first estimate and not a measured cost, so check the pair under the host's own load before
@@ -86,12 +88,13 @@ relying on it, by the peak and the restarts `systemctl show atr-web-eye -p Memor
 ```ini
 # sudo systemctl edit atr-web-eye.service
 [Service]
-MemoryMax=1G
-Environment=Concurrency__MaxRequests=8
+MemoryMax=768M
+Environment=Concurrency__MaxRequests=4
 ```
 
-A count raised without the memory gives up the bound: requests then end as 500s, or the kernel ends the process
-at `MemoryMax` and the socket starts it again on the next connection.
+A count raised without the memory gives up that room: at 4 the measure passed with 6 MiB to spare. Past the
+limit requests end as 500s, or the kernel ends the process at `MemoryMax` and the socket starts it again on the
+next connection.
 
 ## The collector's timeouts
 

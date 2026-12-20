@@ -16,12 +16,12 @@ public sealed class ConcurrencyLimitOptions
     /// <summary>
     /// The requests under a credential that are answered at one time. A request holds what its handler read and
     /// its serialized answer until the answer is sent, so the memory the service needs grows with this count, and
-    /// the default is sized for the unit's <c>MemoryMax=512M</c> (<c>docs/configuration.md</c> has the measure):
-    /// a host that raises one raises the other. The upper bound is the listener's connections, each of which
+    /// the default leaves a third of the unit's <c>MemoryMax=512M</c> free in the measure of
+    /// <c>docs/configuration.md</c>, where 4 left a hundredth: a host that raises one raises the other. The upper bound is the listener's connections, each of which
     /// carries one request at a time.
     /// </summary>
     [Range(1, Listen.MaxConnections)]
-    public int MaxRequests { get; set; } = 4;
+    public int MaxRequests { get; set; } = 2;
 }
 
 /// <summary>

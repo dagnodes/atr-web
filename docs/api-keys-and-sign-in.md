@@ -63,7 +63,7 @@ sign-out spend no budget. The budget counts requests: it does not keep connectio
 another client.
 
 A request with an accepted key or session also takes one of the places of the requests answered at one time
-(`Concurrency:MaxRequests`, 4; [configuration](configuration.md#memory-and-the-requests-answered-at-one-time)).
+(`Concurrency:MaxRequests`, 2; [configuration](configuration.md#memory-and-the-requests-answered-at-one-time)).
 One that waited 10 seconds without a place is a 503 with the code `ServiceBusy` and a `Retry-After`.
 
 The port's SELinux type still decides which confined programs reach the listener at all: `ai_tools_t`, an ATR
