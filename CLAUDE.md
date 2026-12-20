@@ -114,11 +114,12 @@ public sealed class GetAtrReportResponseDTO : IHasResponseStatus                
 - A 429 names its cause in `ErrorCode`: `TooManyRequests` while refused keys have stopped the key checks,
   `QuotaExceeded` when an accepted key's budget of requests holds none (`RequestQuotaTests`). A request under
   a name outside `AllowedHosts` is a 400 `InvalidHost` on every path (`HostCheckTests`).
-- A request the gate lets through under a credential takes one of `Concurrency:MaxRequests` places until its
-  answer is sent, and one that waited 10 seconds without a place is a 503 `ServiceBusy` with `Retry-After`; a 503
-  of a handler carries another code (`ConcurrencyLimitTests`). The count bounds the backend's memory, so a success
-  is held in arrays of its request, not in a shared pool's (`WholeEnvelopeBodyTests`), and is sent within the
-  time its length has at the listener's minimum rate.
+- A request the gate lets through under a credential takes one of `Concurrency:MaxRequests` places until the
+  last write of its answer returns, and one that waited 10 seconds without a place is a 503 `ServiceBusy` with
+  `Retry-After`; a 503 of a handler carries another code (`ConcurrencyLimitTests`). The count bounds the
+  backend's memory, so a success is held in arrays of its request, not in a shared pool's
+  (`WholeEnvelopeBodyTests`), and its writes have the time its length has at the listener's minimum rate
+  (`WholeEnvelopeResultTests`).
 - JSON: camelCase, nulls omitted, `JsonNumberHandling.Strict`, enums as strings. A report identifier (`layout`,
   `post-upgrade`) comes from an explicit map, not from an enum naming policy.
 

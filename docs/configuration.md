@@ -23,8 +23,12 @@ as `Environment=` lines. The addresses the installed service answers on are the 
 The TLS protocol (1.3) and HTTP/1.1 are fixed in the code, and no setting loosens them. So are the server's limits,
 sized to this API: 100 connections, a request line of 2048 bytes, 8192 bytes of request headers in 50 lines, a body
 of 1024 bytes, 10 seconds for the TLS handshake and for a request's headers, and 90 seconds for an idle connection.
-A client takes an answer at 32 KiB a second or faster, about 260 kbit/s: an answer has its length at that rate to
-be sent, and 30 seconds at the least, after which the service closes the connection.
+The service's writes of an answer have the answer's length at 32 KiB a second, about 260 kbit/s, and 30 seconds at
+the least; a connection that has not accepted them by then is closed. The time runs until the server's last write
+returns, not until the client has read the answer: the buffers of a connection accept what they hold at once, so an
+answer of some hundred KiB can leave the service in a moment and reach a slow client later. A report's answer and
+a sign-in's have that time for the whole answer; the client's files and the answer of an error have the same rate
+for each write of theirs, with the 30 seconds.
 No proxy stands in front of the service, so it reads no forwarding header, and
 `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` stops the start. The collector's paths are fixed:
 `/usr/local/libexec/ai-tools/ai-tools-admin` and `/usr/local/bin/ai-tools`.
@@ -35,11 +39,15 @@ The unit runs the backend under `MemoryMax=512M`. A request reads its report's c
 serialized answer until the client has taken it, so the memory the backend holds grows with the requests it answers
 at one time. `Concurrency:MaxRequests` is that count:
 
-- A request with an accepted API key or session takes a place before its handler runs and gives it back when its
-  answer is sent, or when its connection is closed for a client that did not take the answer in its time.
+- A request with an accepted API key or session takes a place before its handler runs and gives it back when the
+  server's last write of its answer has returned, or when its connection is closed at the end of the answer's
+  time. A connection's buffers can accept the last write before the client has read the answer.
 - A request that finds every place taken waits, in the order of arrival. After 10 seconds without a place it is
-  a 503 with the code `ServiceBusy` and `Retry-After: 5`, and it has spent one request of its key's budget. A page
-  shows the answer's message and reads again on its next refresh; a script waits and asks again.
+  a 503 with the code `ServiceBusy` and `Retry-After: 5`, and it has spent one request of its key's budget.
+  A script tells it by its code from the 503 of a snapshot that cannot be read, `SnapshotUnavailable`, and asks
+  again after the `Retry-After`. ATR Eye's pages do not tell the two apart: for either 503 the browser shows the
+  text about the snapshot timer and the snapshot directory and stops refreshing, and reloading the address reads
+  again.
 - A request without an accepted credential does not wait and does not take a place: the sign-in, the sign-out,
   `/up`, the client's files and every 401.
 - The journal has one line a minute while requests are refused, which names the count and its setting, and one line
@@ -60,13 +68,20 @@ and no swap: every stream of every report at the collector's bound of 1 MiB, whi
 | 8 | every request answered | 472 MiB | 500 MiB |
 | 100, a place for each connection; without the cgroup, the runtime's heap held to the 384 MiB it has under one | 500s for lack of memory in four of the measure's six cases, and the process ended in a fifth | not measured | 503 MiB |
 
-The kernel ended no process at 4 or at 8, and at 8 the peak is within 40 MiB of the limit. An idle backend holds
-about 85 MiB, so a place comes to about 85 MiB of the peak at the default. In a run of the same measure outside
-the cgroup, 12 of the 1,800 requests at a count of 4 waited longer than 10 seconds and were a 503 `ServiceBusy`.
-With streams of 42 KiB, the largest capture of that host, the same requests peak at 142 MiB resident.
+The kernel ended no process at 4 or at 8, and at 8 the peak is within 40 MiB of the limit. In a run of the same
+measure outside the cgroup, 12 of the 1,800 requests at a count of 4 waited longer than 10 seconds and were a 503
+`ServiceBusy`. With streams of 42 KiB, the largest capture of that host, the same requests peak at 142 MiB
+resident.
 
-A host with more readers raises the count and the memory together, in one drop-in, with 100 MiB of `MemoryMax` for
-each place added:
+The measure supports a count of 4 under 512 MiB for that host and those captures. It does not give the memory of
+one place: the peaks at 4 and at 8 come from different requests, and the service's memory also holds its
+connections, the runtime's own allocations and pools, and the requests that wait. A capture's shape counts as its
+size does: a records report whose rows carry hundreds of item components had the reader hold about three times
+what the measure's rows do, at the same 1 MiB.
+
+A host with more readers raises the count and the memory together, in one drop-in. 100 MiB of `MemoryMax` for each
+place added is a first estimate and not a measured cost, so check the pair under the host's own load before
+relying on it, by the peak and the restarts `systemctl show atr-web-eye -p MemoryPeak -p NRestarts` reports:
 
 ```ini
 # sudo systemctl edit atr-web-eye.service
