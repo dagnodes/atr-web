@@ -45,9 +45,8 @@ at one time. `Concurrency:MaxRequests` is that count:
 - A request that finds every place taken waits, in the order of arrival. After 10 seconds without a place it is
   a 503 with the code `ServiceBusy` and `Retry-After: 5`, and it has spent one request of its key's budget.
   A script tells it by its code from the 503 of a snapshot that cannot be read, `SnapshotUnavailable`, and asks
-  again after the `Retry-After`. ATR Eye's pages do not tell the two apart: for either 503 the browser shows the
-  text about the snapshot timer and the snapshot directory and stops refreshing, and reloading the address reads
-  again.
+  again after the `Retry-After`. A page of ATR Eye keeps what it shows under the line "The service is busy. The
+  page reads again on its next refresh.", and reads again on its first refresh after the `Retry-After`.
 - A request without an accepted credential does not wait and does not take a place: the sign-in, the sign-out,
   `/up`, the client's files and every 401.
 - The journal has one line a minute while requests are refused, which names the count and its setting, and one line

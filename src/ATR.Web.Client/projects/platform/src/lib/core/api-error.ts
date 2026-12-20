@@ -19,6 +19,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly responseStatus?: ResponseStatus,
+    /** The answer's `Retry-After` where it is a count of seconds, which is the form the service sends. */
+    readonly retryAfterSeconds?: number,
   ) {
     const serviceMessage = textOf(responseStatus?.message);
     super(serviceMessage ?? `The request failed with status ${status}.`);
@@ -66,6 +68,49 @@ export function isThrottled(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 429;
 }
 
+/** The code of the 503 of a service that answers as many requests as it answers at one time. */
+const SERVICE_BUSY_CODE = 'ServiceBusy';
+
+/**
+ * What a page shows while the service is busy. The answer says nothing of what the page asked for, so the page
+ * keeps what it shows and reads again on a refresh, as under `THROTTLED`.
+ */
+export const SERVICE_BUSY = 'The service is busy. The page reads again on its next refresh.';
+
+/**
+ * True for the 503 of a busy service, by its code: a 503 with another code or without one is a failure of the
+ * request, such as a snapshot that cannot be read, and is the error page's.
+ */
+export function isServiceBusy(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    error.status === 503 &&
+    error.responseStatus?.errorCode === SERVICE_BUSY_CODE
+  );
+}
+
+/** `isServiceBusy` for a response as an interceptor sees it, before `unwrap` makes it an `ApiError`. */
+export function isServiceBusyResponse(error: HttpErrorResponse): boolean {
+  const status = statusOf(error.error);
+  return error.status === 503 && status?.errorCode === SERVICE_BUSY_CODE;
+}
+
+/**
+ * The notice of a refusal that a page waits out with what it shows, the quota's or the busy service's, and undefined
+ * for every other error.
+ */
+export function getWaitNotice(error: unknown): string | undefined {
+  return isServiceBusy(error) ? SERVICE_BUSY : isThrottled(error) ? THROTTLED : undefined;
+}
+
+/**
+ * The time from which a page reads again after `error`, in the milliseconds of `Date.now()`: a busy service's
+ * `Retry-After` from `now`, so a refresh that comes sooner does not ask again, and `now` for every other error.
+ */
+export function getRetryTime(error: unknown, now: number): number {
+  return isServiceBusy(error) ? now + (error.retryAfterSeconds ?? 0) * 1000 : now;
+}
+
 /**
  * What a page shows for a 2xx that is no answer (`isInvalidAnswer`): the request reached the service, and the page
  * has no result to show.
@@ -100,6 +145,21 @@ function isResponseStatus(value: unknown): value is ResponseStatus {
   );
 }
 
+/** The `responseStatus` of an error's body, where the body is an envelope that has one. */
+function statusOf(body: unknown): ResponseStatus | undefined {
+  const status =
+    typeof body === 'object' && body !== null
+      ? (body as Envelope<unknown>).responseStatus
+      : undefined;
+  return isResponseStatus(status) ? status : undefined;
+}
+
+/** A `Retry-After` header that is a count of seconds; a date, which the service does not send, is left out. */
+function retryAfterSecondsOf(error: HttpErrorResponse): number | undefined {
+  const value = error.headers.get('Retry-After');
+  return value !== null && /^\d{1,9}$/.test(value) ? Number(value) : undefined;
+}
+
 /**
  * Maps a generated API call to its `result`, and every failure to an `ApiError`: an error envelope keeps its
  * responseStatus, and a response without one (a proxy page, a network failure) keeps its status alone.
@@ -112,13 +172,8 @@ export function unwrap<T>() {
     source.pipe(
       catchError((error: unknown) => {
         if (error instanceof HttpErrorResponse) {
-          const body: unknown = error.error;
-          const status =
-            typeof body === 'object' && body !== null
-              ? (body as Envelope<T>).responseStatus
-              : undefined;
           return throwError(
-            () => new ApiError(error.status, isResponseStatus(status) ? status : undefined),
+            () => new ApiError(error.status, statusOf(error.error), retryAfterSecondsOf(error)),
           );
         }
         return throwError(() => error);

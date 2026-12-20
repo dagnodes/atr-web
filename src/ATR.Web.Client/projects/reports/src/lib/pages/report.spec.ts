@@ -11,6 +11,7 @@ import {
   INVALID_ANSWER,
   REFRESH,
   REFRESH_FAILED,
+  SERVICE_BUSY,
   SignOut,
   THROTTLED,
   errorInterceptor,
@@ -20,6 +21,12 @@ import { ReportPage } from './report';
 
 const QUOTA = { responseStatus: { errorCode: 'QuotaExceeded', message: 'quota' } };
 const TOO_MANY = { status: 429, statusText: 'Too Many Requests' };
+const BUSY = { responseStatus: { errorCode: 'ServiceBusy', message: 'no place' } };
+const UNAVAILABLE = {
+  status: 503,
+  statusText: 'Service Unavailable',
+  headers: { 'Retry-After': '5' },
+};
 const FORBIDDEN = { responseStatus: { errorCode: 'Forbidden', message: 'refused by the service' } };
 const GONE = { responseStatus: { errorCode: 'CursorExpired', message: 'expired' } };
 const FIRST = '20261105T120000Z';
@@ -1558,6 +1565,215 @@ describe('ReportPage', () => {
     });
   });
 
+  describe('a busy service, by read', () => {
+    // The page reads the clock for the end of the answer's Retry-After; the timers are the test bed's own.
+    beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-05T12:20:00Z') }));
+    afterEach(() => vi.useRealTimers());
+    const later = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
+
+    it('keeps the page shown under a notice of its own when the next page is refused as busy, and reads that page again on a refresh after the Retry-After', async () => {
+      const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+
+      button(element, 'Next').click();
+      expectRecordsRequest().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+      expect(text(element)).toContain(SERVICE_BUSY);
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).not.toContain('no place');
+      expect(text(element)).toContain('page 1');
+      expect(text(element)).toContain('/opt/r1');
+      expect(badge(element)).toBe('Needs attention');
+
+      // A refresh inside the Retry-After sends nothing, the report's read neither.
+      later(4.999);
+      ticks.next();
+      expectNoRecordsRequest();
+      expectNoReportRequest();
+
+      // One request for the tick after it: the refused page, with its cursor and its snapshot.
+      later(0.001);
+      ticks.next();
+      expectNoReportRequest();
+      const again = expectRecordsRequest();
+      expect(cursorOf(again)).toBe('c1');
+      expect(snapshotOf(again)).toBe(FIRST);
+      await fixture.whenStable();
+      expect(text(element)).toContain(SERVICE_BUSY);
+      again.flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(SERVICE_BUSY);
+      expect(text(element)).toContain('page 2');
+      expect(text(element)).toContain('/opt/r2');
+
+      ticks.next();
+      expectReportRequest().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(text(element)).toContain('page 2');
+    });
+
+    it('says that the service is busy when its first read of the report is refused, and recovers with the report and its first page', async () => {
+      const fixture = await open();
+      const element = fixture.nativeElement as HTMLElement;
+      expectReportRequest().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+      expect(text(element)).toContain(SERVICE_BUSY);
+      expect(text(element)).not.toContain('no place');
+
+      later(5);
+      ticks.next();
+      expectReportRequest().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(SERVICE_BUSY);
+      expect(badge(element)).toBe('Needs attention');
+      expectRecordsRequest().flush(page(ATTENTION, 'r1'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('/opt/r1');
+    });
+
+    it('says that the service is busy when its first page is refused, and recovers', async () => {
+      const fixture = await open(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      expectRecordsRequest().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+      expect(text(element)).toContain(SERVICE_BUSY);
+      expect(text(element)).not.toContain('Loading');
+      expect(badge(element)).toBe('Needs attention');
+
+      later(5);
+      ticks.next();
+      expectRecordsRequest().flush(page(ATTENTION, 'r1'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(SERVICE_BUSY);
+      expect(text(element)).toContain('/opt/r1');
+    });
+
+    it('keeps the report, its rows, the filter and the walk when a refresh is refused as busy, and reads the report again on the next', async () => {
+      const fixture = await open(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      expectRecordsRequest().flush(page(ATTENTION, 'r1'));
+      await fixture.whenStable();
+      select(element, 'attention');
+      expectRecordsRequest().flush(filteredPage(ATTENTION, 'attention', 'r1', 'c1'));
+      await fixture.whenStable();
+      button(element, 'Next').click();
+      expectRecordsRequest().flush(filteredPage(ATTENTION, 'attention', 'r2'));
+      await fixture.whenStable();
+
+      ticks.next();
+      expectReportRequest().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+      expect(text(element)).toContain(SERVICE_BUSY);
+      expect(text(element)).not.toContain(REFRESH_FAILED);
+      expect(text(element)).toContain('page 2');
+      expect(text(element)).toContain('/opt/r2');
+      expect(element.querySelector('select')!.value).toBe('attention');
+      expect(button(element, 'Previous').disabled).toBe(false);
+
+      // A refresh inside the Retry-After sends nothing; the one after it reads the report.
+      later(4.999);
+      ticks.next();
+      expectNoRecordsRequest();
+      expectNoReportRequest();
+      later(0.001);
+      ticks.next();
+      expectNoRecordsRequest();
+      expectReportRequest().flush(answer(ATTENTION));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(SERVICE_BUSY);
+      expect(text(element)).toContain('page 2');
+      expect(text(element)).toContain('/opt/r2');
+    });
+
+    it('shows the line of the last refusal when a busy page is refused by the quota on its next read', async () => {
+      const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      expectRecordsRequest().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+
+      later(5);
+      ticks.next();
+      expectRecordsRequest().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      expect(text(element)).toContain(THROTTLED);
+      expect(text(element)).not.toContain(SERVICE_BUSY);
+
+      // The quota's line is read again on the next refresh, without a Retry-After to wait for.
+      ticks.next();
+      const again = expectRecordsRequest();
+      expect(cursorOf(again)).toBe('c1');
+      again.flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(THROTTLED);
+      expect(text(element)).toContain('page 2');
+    });
+
+    it('drops a page refused as busy when the reader asks for another, and sends that one at once', async () => {
+      const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      expectRecordsRequest().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+
+      select(element, 'attention');
+      const asked = expectRecordsRequest();
+      expect(cursorOf(asked)).toBeNull();
+      expect(severityOf(asked)).toBe('attention');
+      asked.flush(filteredPage(ATTENTION, 'attention', 'r3'));
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(SERVICE_BUSY);
+      expect(text(element)).toContain('/opt/r3');
+    });
+
+    // Under the interceptor a 503 of another code opens the error page (the suite of the sign-out below has it);
+    // the page itself has no line for a failure of the server, and none of the busy service's either.
+    it('takes a 503 with another code as no busy service', async () => {
+      const fixture = await openWithRecords(ATTENTION);
+      const element = fixture.nativeElement as HTMLElement;
+      ticks.next();
+      expectReportRequest().flush(
+        { responseStatus: { errorCode: 'SnapshotUnavailable', message: 'no snapshot' } },
+        UNAVAILABLE,
+      );
+      await fixture.whenStable();
+      expect(text(element)).not.toContain(SERVICE_BUSY);
+      expect(text(element)).toContain('/opt/r1');
+      // No Retry-After is waited for: the next refresh reads again.
+      ticks.next();
+      expectReportRequest().flush(answer(ATTENTION));
+    });
+
+    it('sends nothing after the page is left while a read waits', async () => {
+      const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      button(element, 'Next').click();
+      expectRecordsRequest().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+
+      fixture.destroy();
+      later(5);
+      ticks.next();
+      expectNoRecordsRequest();
+      expectNoReportRequest();
+    });
+
+    it('opens another report at once while the report before it waits out a busy service', async () => {
+      const fixture = await open();
+      expectReportRequest().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+
+      fixture.componentRef.setInput('name', 'status');
+      await fixture.whenStable();
+      backend.expectOne('/api/reports/status').flush(answer({ ...TEXT, name: 'status' }));
+      await fixture.whenStable();
+      expect(text(fixture.nativeElement as HTMLElement)).not.toContain(SERVICE_BUSY);
+      // The Retry-After was the other report's: the next refresh reads this one.
+      ticks.next();
+      backend.expectOne('/api/reports/status').flush(answer({ ...TEXT, name: 'status' }));
+    });
+  });
+
   describe('a failure, by read', () => {
     it('keeps the failure of a refresh when a page asked before it arrives, until a report is answered', async () => {
       const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
@@ -2507,6 +2723,30 @@ describe('ReportPage, when a sign-out ends its reads', () => {
     ticks.next();
     backend.expectNone(isRecords);
     backend.expectOne('/api/reports/layout').flush(answer(ATTENTION));
+  });
+
+  it('stays on the report under the busy notice when the interceptor sees the 503 of a busy service', async () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
+    ticks.next();
+    backend.expectOne('/api/reports/layout').flush(BUSY, UNAVAILABLE);
+    await fixture.whenStable();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(element.textContent).toContain(SERVICE_BUSY);
+    expect(element.textContent).toContain('/opt/r1');
+  });
+
+  it('opens the error page for a 503 that is not a busy service', async () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    ticks.next();
+    backend
+      .expectOne('/api/reports/layout')
+      .flush(
+        { responseStatus: { errorCode: 'SnapshotUnavailable', message: 'no snapshot' } },
+        UNAVAILABLE,
+      );
+    await fixture.whenStable();
+    expect(navigate).toHaveBeenCalledWith(['/error', 503], { skipLocationChange: true });
+    expect(element.textContent).not.toContain(SERVICE_BUSY);
   });
 
   it('sends a page that was due again before the sign-out on the tick after it, still under the quota line', async () => {

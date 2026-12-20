@@ -3,13 +3,15 @@ import { inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { EMPTY, catchError, filter, takeUntil, tap, throwError } from 'rxjs';
 import { createSession } from '../../api/functions';
+import { isServiceBusyResponse } from './api-error';
 import { PLATFORM_ROUTES } from './configuration';
 import { SessionState } from './session-api';
 
 /**
  * A request without a complete answer (status 0: no server was reached, or the answer's stream failed after a part
  * of it) or one that failed on the server (5xx) opens the error page with its status, keeping the address the reader
- * asked for. A 401 opens the key page with the address to come back to, since the session is missing or has ended;
+ * asked for, but for the 503 of a busy service (`isServiceBusyResponse`), which says nothing of the request and
+ * is the page's to wait out. A 401 opens the key page with the address to come back to, since the session is missing or has ended;
  * the session routes' own failures are the key page's and the sign-out's to show. Every other 4xx is the page's to
  * show: a 400 or 410 on a cursor restarts the walk, a 404 names what does not exist. So is a 2xx whose JSON does not
  * parse, which arrives here as an error under its 2xx status (`isInvalidAnswer`). The error is rethrown in every
@@ -34,7 +36,9 @@ export const errorInterceptor: HttpInterceptorFn = (request, next) => {
     }),
     catchError((error: unknown) => {
       if (error instanceof HttpErrorResponse) {
-        if (error.status === 0 || error.status >= 500) {
+        if (isServiceBusyResponse(error)) {
+          // The page's to wait out, as a 429 is: it keeps what it shows and reads again on a refresh.
+        } else if (error.status === 0 || error.status >= 500) {
           void router.navigate([routes.error, error.status], { skipLocationChange: true });
         } else if (error.status === 401 && !session) {
           if (state.awaitingFirstAnswer) {

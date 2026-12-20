@@ -6,9 +6,9 @@ import {
   INVALID_ANSWER,
   REFRESH,
   REFRESH_FAILED,
-  THROTTLED,
+  getRetryTime,
+  getWaitNotice,
   isInvalidAnswer,
-  isThrottled,
 } from '@dagnodes/atr-web-platform';
 import { Subscription } from 'rxjs';
 import { GetAtrOverviewResponse } from '../../api/models';
@@ -21,17 +21,18 @@ import { VerdictBadge } from '../shared/verdict-badge';
  * One tile per report: verdict, counts, when it was last checked and the ATR version of that check, read again on
  * every `REFRESH` tick. Each report is captured on its own, so each tile states its own time and version.
  *
- * The page has one read and one state for how it last ended without an overview: refused by the quota (a 429), or
- * failed with a line. Either takes the other's place and the next overview clears it, so the page never shows the
- * line of a read before the last. Tiles already shown stay under the line, which then says they are from the answer
- * before; the next tick reads again.
+ * The page has one read and one state for how it last ended without an overview: refused for the moment, by the
+ * quota (a 429) or by a busy service (a 503 `ServiceBusy`), or failed with a line. Either takes the other's place
+ * and the next overview clears it, so the page never shows the line of a read before the last. Tiles already shown
+ * stay under the line, which then says they are from the answer before; the next tick reads again, and a tick that
+ * comes before a busy service's `Retry-After` has passed does not.
  */
 @Component({
   selector: 'app-overview',
   imports: [RouterLink, VerdictBadge, LastChecked],
   template: `
-    @if (throttled()) {
-      <p role="status" class="mb-4 text-sm text-amber-800">{{ throttledNotice }}</p>
+    @if (waitNotice(); as notice) {
+      <p role="status" class="mb-4 text-sm text-amber-800">{{ notice }}</p>
     }
     @if (overview(); as overview) {
       @if (failure(); as failure) {
@@ -84,7 +85,7 @@ import { VerdictBadge } from '../shared/verdict-badge';
       </ul>
     } @else if (failure(); as failure) {
       <p class="text-rose-700">{{ failure }}</p>
-    } @else if (!throttled()) {
+    } @else if (!waitNotice()) {
       <p class="text-slate-500">Loading…</p>
     }
   `,
@@ -92,22 +93,28 @@ import { VerdictBadge } from '../shared/verdict-badge';
 export class OverviewPage {
   private readonly api = inject(ReportsApi);
   protected readonly overview = signal<GetAtrOverviewResponse | undefined>(undefined);
-  /** How the last read ended when it brought no overview: `throttled` for a 429, and a failure's line otherwise. */
-  private readonly unanswered = signal<{ throttled: true } | { line: string } | undefined>(
+  /**
+   * How the last read ended when it brought no overview: the notice of a refusal the page waits out, and
+   * a failure's line otherwise.
+   */
+  private readonly unanswered = signal<{ waitNotice: string } | { line: string } | undefined>(
     undefined,
   );
-  protected readonly throttled = computed(() => {
+  protected readonly waitNotice = computed(() => {
     const unanswered = this.unanswered();
-    return unanswered !== undefined && 'throttled' in unanswered;
+    return unanswered !== undefined && 'waitNotice' in unanswered
+      ? unanswered.waitNotice
+      : undefined;
   });
   protected readonly failure = computed(() => {
     const unanswered = this.unanswered();
     return unanswered !== undefined && 'line' in unanswered ? unanswered.line : undefined;
   });
-  protected readonly throttledNotice = THROTTLED;
   protected readonly refreshFailed = REFRESH_FAILED;
   protected readonly isKnownKind = isKnownKind;
   protected readonly now = signal(Date.now());
+  /** The time from which a tick reads again: the end of a busy service's `Retry-After`. */
+  private retryTime = 0;
   private request?: Subscription;
 
   constructor() {
@@ -116,7 +123,9 @@ export class OverviewPage {
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
         this.now.set(Date.now());
-        this.load();
+        if (Date.now() >= this.retryTime) {
+          this.load();
+        }
       });
     inject(DestroyRef).onDestroy(() => this.request?.unsubscribe());
   }
@@ -132,7 +141,10 @@ export class OverviewPage {
         this.overview.set(overview);
         this.unanswered.set(undefined);
       },
-      error: (error: unknown) => this.unanswered.set(unansweredBy(error)),
+      error: (error: unknown) => {
+        this.retryTime = getRetryTime(error, Date.now());
+        this.unanswered.set(unansweredBy(error));
+      },
     });
   }
 }
@@ -141,9 +153,10 @@ export class OverviewPage {
  * What the page keeps of a read that failed. A 2xx that is no answer has the platform's line and not its own message:
  * "The request failed with status 200." names a status that is not what failed.
  */
-function unansweredBy(error: unknown): { throttled: true } | { line: string } {
-  if (isThrottled(error)) {
-    return { throttled: true };
+function unansweredBy(error: unknown): { waitNotice: string } | { line: string } {
+  const waitNotice = getWaitNotice(error);
+  if (waitNotice !== undefined) {
+    return { waitNotice };
   }
   if (isInvalidAnswer(error)) {
     return { line: INVALID_ANSWER };

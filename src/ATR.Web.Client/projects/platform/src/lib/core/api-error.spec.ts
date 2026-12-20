@@ -1,10 +1,26 @@
-import { HttpClient, provideHttpClient } from '@angular/common/http';
+import {
+  HttpClient,
+  HttpErrorResponse,
+  HttpHeaders,
+  provideHttpClient,
+} from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { createSession } from '../../api/functions';
 import { CreateSessionResponse } from '../../api/models';
-import { ApiError, isInvalidAnswer, isThrottled, unwrap } from './api-error';
+import {
+  ApiError,
+  SERVICE_BUSY,
+  THROTTLED,
+  getRetryTime,
+  getWaitNotice,
+  isInvalidAnswer,
+  isServiceBusy,
+  isServiceBusyResponse,
+  isThrottled,
+  unwrap,
+} from './api-error';
 
 describe('unwrap', () => {
   let http: HttpClient;
@@ -147,6 +163,38 @@ describe('unwrap', () => {
     expect(isInvalidAnswer(error)).toBe(true);
   });
 
+  it.each([
+    ['5', 5],
+    ['0', 0],
+    ['120', 120],
+    ['Wed, 21 Oct 2026 07:28:00 GMT', undefined],
+    ['5.5', undefined],
+    ['-5', undefined],
+    ['', undefined],
+  ])('keeps a Retry-After of %j as %j seconds', async (header, seconds) => {
+    const pending = call();
+    backend
+      .expectOne('/api/session')
+      .flush(
+        { responseStatus: { errorCode: 'ServiceBusy' } },
+        { status: 503, statusText: 'Service Unavailable', headers: { 'Retry-After': header } },
+      );
+    const error = (await pending.catch((thrown: unknown) => thrown)) as ApiError;
+    expect(error.retryAfterSeconds).toBe(seconds);
+  });
+
+  it('has no Retry-After for an answer without the header', async () => {
+    const pending = call();
+    backend
+      .expectOne('/api/session')
+      .flush(
+        { responseStatus: { errorCode: 'ServiceBusy' } },
+        { status: 503, statusText: 'Service Unavailable' },
+      );
+    const error = (await pending.catch((thrown: unknown) => thrown)) as ApiError;
+    expect(error.retryAfterSeconds).toBeUndefined();
+  });
+
   it('throws an ApiError for a 200 without a result', async () => {
     const pending = call();
     backend.expectOne('/api/session').flush({});
@@ -221,5 +269,67 @@ describe('isInvalidAnswer', () => {
   it('is false for an error that is not an ApiError', () => {
     expect(isInvalidAnswer(new Error('x'))).toBe(false);
     expect(isInvalidAnswer({ status: 200 })).toBe(false);
+  });
+});
+
+describe('isServiceBusy', () => {
+  const busy = { errorCode: 'ServiceBusy', message: 'busy' };
+
+  it('is true for a 503 with the code of a busy service', () => {
+    expect(isServiceBusy(new ApiError(503, busy))).toBe(true);
+  });
+
+  it.each([
+    [
+      'a 503 of a snapshot that cannot be read',
+      new ApiError(503, { errorCode: 'SnapshotUnavailable' }),
+    ],
+    ['a 503 without an envelope', new ApiError(503)],
+    ['a 503 whose code differs by its case', new ApiError(503, { errorCode: 'servicebusy' })],
+    ['the code under another status', new ApiError(500, busy)],
+    ['the code under a 429', new ApiError(429, busy)],
+    ['an error that is no ApiError', new Error('ServiceBusy')],
+  ])('is false for %s', (_, error) => {
+    expect(isServiceBusy(error)).toBe(false);
+  });
+
+  const response = (status: number, body: unknown) =>
+    new HttpErrorResponse({ status, error: body, headers: new HttpHeaders() });
+
+  it('reads the same answer as an interceptor sees it', () => {
+    expect(isServiceBusyResponse(response(503, { responseStatus: busy }))).toBe(true);
+  });
+
+  it.each([
+    ['another code', response(503, { responseStatus: { errorCode: 'SnapshotUnavailable' } })],
+    ['no envelope', response(503, 'Service Unavailable')],
+    ['no body', response(503, null)],
+    ['a code that is no string', response(503, { responseStatus: { errorCode: 5 } })],
+    ['another status', response(500, { responseStatus: busy })],
+  ])('is false for a response with %s', (_, error) => {
+    expect(isServiceBusyResponse(error)).toBe(false);
+  });
+});
+
+describe('a refusal a page waits out', () => {
+  const busy = (retryAfterSeconds?: number) =>
+    new ApiError(503, { errorCode: 'ServiceBusy' }, retryAfterSeconds);
+
+  it('has the notice of the busy service or of the quota, and none for another error', () => {
+    expect(getWaitNotice(busy(5))).toBe(SERVICE_BUSY);
+    expect(getWaitNotice(new ApiError(429))).toBe(THROTTLED);
+    expect(getWaitNotice(new ApiError(503, { errorCode: 'SnapshotUnavailable' }))).toBeUndefined();
+    expect(getWaitNotice(new ApiError(500))).toBeUndefined();
+    expect(getWaitNotice(new Error('x'))).toBeUndefined();
+  });
+
+  it("is read again from the end of a busy service's Retry-After, and at once otherwise", () => {
+    expect(getRetryTime(busy(5), 1_000)).toBe(6_000);
+    expect(getRetryTime(busy(), 1_000)).toBe(1_000);
+    // The quota's 429 is read again on the next refresh, as before: its Retry-After is not waited for.
+    expect(getRetryTime(new ApiError(429, undefined, 30), 1_000)).toBe(1_000);
+    expect(getRetryTime(new ApiError(503, { errorCode: 'SnapshotUnavailable' }, 30), 1_000)).toBe(
+      1_000,
+    );
   });
 });
