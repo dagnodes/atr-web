@@ -75,7 +75,7 @@ const SERVICE_BUSY_CODE = 'ServiceBusy';
  * What a page shows while the service is busy. The answer says nothing of what the page asked for, so the page
  * keeps what it shows and reads again on a refresh, as under `THROTTLED`.
  */
-export const SERVICE_BUSY = 'The service is busy. The page reads again on its next refresh.';
+export const SERVICE_BUSY = 'The service is busy. This page will retry automatically.';
 
 /**
  * True for the 503 of a busy service, by its code: a 503 with another code or without one is a failure of the
@@ -96,19 +96,58 @@ export function isServiceBusyResponse(error: HttpErrorResponse): boolean {
 }
 
 /**
- * The notice of a refusal that a page waits out with what it shows, the quota's or the busy service's, and undefined
- * for every other error.
+ * A read the service refused for the moment, with a 429 or as busy, which a page waits out with what it shows.
+ * A page keeps one for each of its reads that is refused, until that read is answered, fails otherwise or is no
+ * longer wanted: the refusals of two reads do not replace each other's wait or notice.
  */
-export function getWaitNotice(error: unknown): string | undefined {
-  return isServiceBusy(error) ? SERVICE_BUSY : isThrottled(error) ? THROTTLED : undefined;
+export interface Refusal {
+  /** What the page shows for it: `THROTTLED` or `SERVICE_BUSY`. */
+  readonly notice: string;
+  /** Its place in the order the refusals arrived, so a page with two shows the notice of the later. */
+  readonly arrival: number;
+  /**
+   * The time of the `ELAPSED` clock from which a refresh sends the read again: the end of a busy service's
+   * `Retry-After`. Undefined for a 429, whose read goes again on the next refresh.
+   */
+  readonly retryAt: number | undefined;
+}
+
+let arrivals = 0;
+
+/**
+ * The refusal `error` is, arrived at `elapsed`, a reading of the `ELAPSED` clock; undefined for every other
+ * error, which is a failure of the request and has a line of its own.
+ */
+export function toRefusal(error: unknown, elapsed: number): Refusal | undefined {
+  if (isServiceBusy(error)) {
+    return {
+      notice: SERVICE_BUSY,
+      arrival: ++arrivals,
+      retryAt: elapsed + (error.retryAfterSeconds ?? 0) * 1000,
+    };
+  }
+  return isThrottled(error)
+    ? { notice: THROTTLED, arrival: ++arrivals, retryAt: undefined }
+    : undefined;
+}
+
+/** The notice of the refusal that arrived last among those a page still holds; undefined without one. */
+export function getLatestNotice(...refusals: (Refusal | undefined)[]): string | undefined {
+  let latest: Refusal | undefined;
+  for (const refusal of refusals) {
+    if (refusal !== undefined && (latest === undefined || refusal.arrival > latest.arrival)) {
+      latest = refusal;
+    }
+  }
+  return latest?.notice;
 }
 
 /**
- * The time from which a page reads again after `error`, in the milliseconds of `Date.now()`: a busy service's
- * `Retry-After` from `now`, so a refresh that comes sooner does not ask again, and `now` for every other error.
+ * True while one of the refusals a page still holds has a wait that has not passed at `elapsed`: a refresh then
+ * sends no request, since the service is busy whichever read asks.
  */
-export function getRetryTime(error: unknown, now: number): number {
-  return isServiceBusy(error) ? now + (error.retryAfterSeconds ?? 0) * 1000 : now;
+export function hasUnexpiredWait(elapsed: number, ...refusals: (Refusal | undefined)[]): boolean {
+  return refusals.some((refusal) => refusal?.retryAt !== undefined && elapsed < refusal.retryAt);
 }
 
 /**

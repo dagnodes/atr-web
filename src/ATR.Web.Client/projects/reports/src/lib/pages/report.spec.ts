@@ -8,6 +8,7 @@ import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, RouterOutlet, provideRouter, withComponentInputBinding } from '@angular/router';
 import {
+  ELAPSED,
   INVALID_ANSWER,
   REFRESH,
   REFRESH_FAILED,
@@ -213,6 +214,9 @@ const BAD_REQUEST = { status: 400, statusText: 'Bad Request' };
 describe('ReportPage', () => {
   let backend: HttpTestingController;
   let ticks: Subject<void>;
+  /** The page's elapsed clock, in milliseconds, which `later` moves; the wall clock is the test bed's. */
+  let elapsed: number;
+  const later = (seconds: number) => (elapsed += seconds * 1000);
 
   /**
    * Opens the page on `layout` and answers its first read of the report with `first`; without one, that read is the
@@ -220,6 +224,7 @@ describe('ReportPage', () => {
    */
   async function open(first?: Report) {
     ticks = new Subject<void>();
+    elapsed = 0;
     // A test that fails can leave its module instantiated, and the tests after it would fail on configuring theirs.
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
@@ -229,6 +234,7 @@ describe('ReportPage', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: REFRESH, useValue: ticks },
+        { provide: ELAPSED, useValue: () => elapsed },
       ],
     });
     backend = TestBed.inject(HttpTestingController);
@@ -1566,10 +1572,13 @@ describe('ReportPage', () => {
   });
 
   describe('a busy service, by read', () => {
-    // The page reads the clock for the end of the answer's Retry-After; the timers are the test bed's own.
-    beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-05T12:20:00Z') }));
     afterEach(() => vi.useRealTimers());
-    const later = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
+    /** Sets the wall clock, which the page shows times by and does not measure a wait by. */
+    const setWallClock = (iso: string) =>
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(iso) });
+    const notice = (element: HTMLElement) => element.querySelector('[role=status]')?.textContent;
+    const HOUR = { ...UNAVAILABLE, headers: { 'Retry-After': '3600' } };
+    const GONE_STATUS = { status: 410, statusText: 'Gone' };
 
     it('keeps the page shown under a notice of its own when the next page is refused as busy, and reads that page again on a refresh after the Retry-After', async () => {
       const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
@@ -1756,6 +1765,301 @@ describe('ReportPage', () => {
       ticks.next();
       expectNoRecordsRequest();
       expectNoReportRequest();
+    });
+
+    describe('with two reads refused', () => {
+      it("keeps a page's wait when the report's read is refused by the quota after it", async () => {
+        const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        const report = expectReportRequest();
+        button(element, 'Next').click();
+        const records = expectRecordsRequest();
+        later(58);
+        records.flush(BUSY, UNAVAILABLE);
+        later(1);
+        report.flush(QUOTA, TOO_MANY);
+        await fixture.whenStable();
+
+        // Second 60 is two seconds after the busy answer, whose wait the 429 did not end.
+        later(1);
+        ticks.next();
+        expectNoReportRequest();
+        expectNoRecordsRequest();
+
+        later(3);
+        ticks.next();
+        expectNoReportRequest();
+        const again = expectRecordsRequest();
+        expect(cursorOf(again)).toBe('c1');
+        expect(snapshotOf(again)).toBe(FIRST);
+        again.flush(page(ATTENTION, 'r2'));
+        await fixture.whenStable();
+        expect(text(element)).toContain('page 2');
+      });
+
+      it("keeps the report's wait when a page is refused by the quota after it", async () => {
+        const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        expectReportRequest().flush(BUSY, UNAVAILABLE);
+        await fixture.whenStable();
+        later(1);
+        button(element, 'Next').click();
+        expectRecordsRequest().flush(QUOTA, TOO_MANY);
+        await fixture.whenStable();
+
+        later(1);
+        ticks.next();
+        expectNoReportRequest();
+        expectNoRecordsRequest();
+
+        // After the wait the page due again goes first, and alone, as on every tick.
+        later(3);
+        ticks.next();
+        expectNoReportRequest();
+        const again = expectRecordsRequest();
+        expect(cursorOf(again)).toBe('c1');
+        again.flush(page(ATTENTION, 'r2'));
+        await fixture.whenStable();
+        ticks.next();
+        expectReportRequest().flush(answer(ATTENTION));
+      });
+
+      it('keeps the longer of two waits when the shorter is answered later', async () => {
+        const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        const report = expectReportRequest();
+        button(element, 'Next').click();
+        expectRecordsRequest().flush(BUSY, HOUR);
+        later(1);
+        report.flush(BUSY, UNAVAILABLE);
+        await fixture.whenStable();
+
+        later(59);
+        ticks.next();
+        expectNoReportRequest();
+        expectNoRecordsRequest();
+
+        later(3540);
+        ticks.next();
+        expectNoReportRequest();
+        const again = expectRecordsRequest();
+        expect(cursorOf(again)).toBe('c1');
+        again.flush(page(ATTENTION, 'r2'));
+      });
+
+      it('shows the notice of the refusal that arrived last, and the other again once that one is answered', async () => {
+        const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        expectReportRequest().flush(QUOTA, TOO_MANY);
+        await fixture.whenStable();
+        expect(notice(element)).toBe(THROTTLED);
+
+        button(element, 'Next').click();
+        expectRecordsRequest().flush(BUSY, UNAVAILABLE);
+        await fixture.whenStable();
+        expect(notice(element)).toBe(SERVICE_BUSY);
+
+        later(5);
+        ticks.next();
+        expectRecordsRequest().flush(page(ATTENTION, 'r2'));
+        await fixture.whenStable();
+        expect(notice(element)).toBe(THROTTLED);
+        expect(text(element)).toContain('page 2');
+
+        ticks.next();
+        expectReportRequest().flush(answer(ATTENTION));
+        await fixture.whenStable();
+        expect(notice(element)).toBeUndefined();
+      });
+
+      it("shows the quota's notice when a page is refused by it after the report was refused as busy", async () => {
+        const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        expectReportRequest().flush(BUSY, UNAVAILABLE);
+        await fixture.whenStable();
+        expect(notice(element)).toBe(SERVICE_BUSY);
+
+        button(element, 'Next').click();
+        expectRecordsRequest().flush(QUOTA, TOO_MANY);
+        await fixture.whenStable();
+        expect(notice(element)).toBe(THROTTLED);
+
+        later(5);
+        ticks.next();
+        expectRecordsRequest().flush(page(ATTENTION, 'r2'));
+        await fixture.whenStable();
+        expect(notice(element)).toBe(SERVICE_BUSY);
+        ticks.next();
+        expectReportRequest().flush(answer(ATTENTION));
+      });
+    });
+
+    describe('a cursor refused while the report waits', () => {
+      it('ends the walk at once and reads the report on the tick after the wait, then its first page', async () => {
+        const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        expectReportRequest().flush(BUSY, UNAVAILABLE);
+        await fixture.whenStable();
+        later(1);
+        button(element, 'Next').click();
+        expectRecordsRequest().flush(GONE, GONE_STATUS);
+        await fixture.whenStable();
+        // The report is not read at once, as it is without a wait: the service has just said that it is busy.
+        expectNoReportRequest();
+        expect(text(element)).not.toContain('/opt/r1');
+        expect(notice(element)).toBe(SERVICE_BUSY);
+
+        later(3.999);
+        ticks.next();
+        expectNoReportRequest();
+        expectNoRecordsRequest();
+        later(0.001);
+        ticks.next();
+        expectNoRecordsRequest();
+        expectReportRequest().flush(answer(ATTENTION));
+        await fixture.whenStable();
+        const first = expectRecordsRequest();
+        expect(cursorOf(first)).toBeNull();
+        expect(snapshotOf(first)).toBe(FIRST);
+        first.flush(page(ATTENTION, 'r1'));
+        await fixture.whenStable();
+        expect(text(element)).toContain('page 1');
+        expect(notice(element)).toBeUndefined();
+      });
+
+      it('does so for a page that was on its way before the report was refused', async () => {
+        const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        button(element, 'Next').click();
+        const next = expectRecordsRequest();
+        ticks.next();
+        expectReportRequest().flush(BUSY, UNAVAILABLE);
+        await fixture.whenStable();
+        later(1);
+        next.flush(GONE, GONE_STATUS);
+        await fixture.whenStable();
+        expectNoReportRequest();
+
+        later(4);
+        ticks.next();
+        expectReportRequest().flush(answer(ATTENTION));
+        await fixture.whenStable();
+        const first = expectRecordsRequest();
+        expect(cursorOf(first)).toBeNull();
+        first.flush(page(ATTENTION, 'r1'));
+      });
+
+      it('lets the reader ask for another filter meanwhile, which goes at once', async () => {
+        const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        expectReportRequest().flush(BUSY, UNAVAILABLE);
+        await fixture.whenStable();
+        select(element, 'attention');
+        const asked = expectRecordsRequest();
+        expect(severityOf(asked)).toBe('attention');
+        asked.flush(filteredPage(ATTENTION, 'attention', 'r3'));
+        await fixture.whenStable();
+        expect(text(element)).toContain('/opt/r3');
+        later(5);
+        ticks.next();
+        expectReportRequest().flush(answer(ATTENTION));
+      });
+
+      it('reads the report at once for a cursor refused while the report is refused by the quota, as before', async () => {
+        const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+        const element = fixture.nativeElement as HTMLElement;
+        ticks.next();
+        expectReportRequest().flush(QUOTA, TOO_MANY);
+        await fixture.whenStable();
+        button(element, 'Next').click();
+        expectRecordsRequest().flush(GONE, GONE_STATUS);
+        expectReportRequest().flush(answer(ATTENTION));
+        await fixture.whenStable();
+        expectRecordsRequest().flush(page(ATTENTION, 'r1'));
+      });
+    });
+
+    it('reads a page asked for late in the interval on the second refresh, the first being inside its wait', async () => {
+      const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+      const element = fixture.nativeElement as HTMLElement;
+      // The reader asks at second 48, and the service refuses after the ten seconds a request waits for a place.
+      later(48);
+      button(element, 'Next').click();
+      const asked = expectRecordsRequest();
+      later(10);
+      asked.flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+
+      later(2);
+      ticks.next();
+      expectNoReportRequest();
+      expectNoRecordsRequest();
+      expect(notice(element)).toBe(SERVICE_BUSY);
+
+      later(60);
+      ticks.next();
+      const again = expectRecordsRequest();
+      expect(cursorOf(again)).toBe('c1');
+      again.flush(page(ATTENTION, 'r2'));
+      await fixture.whenStable();
+      expect(text(element)).toContain('page 2');
+    });
+
+    it('reads again on the first refresh after a Retry-After of an hour, and not before', async () => {
+      const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
+      ticks.next();
+      expectReportRequest().flush(BUSY, HOUR);
+      await fixture.whenStable();
+      later(3599.999);
+      ticks.next();
+      expectNoReportRequest();
+      later(0.001);
+      ticks.next();
+      expectReportRequest().flush(answer(ATTENTION));
+    });
+
+    it('reads on the next refresh after it recovered, whatever the wall clock was set to meanwhile', async () => {
+      setWallClock('2026-11-05T12:20:00Z');
+      const fixture = await openWithRecords(ATTENTION);
+      ticks.next();
+      expectReportRequest().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+      later(5);
+      ticks.next();
+      expectReportRequest().flush(answer(ATTENTION));
+      await fixture.whenStable();
+
+      // An hour back: a wait kept as a time of the wall clock would last until that clock caught up.
+      setWallClock('2026-11-05T11:20:05Z');
+      ticks.next();
+      expectReportRequest().flush(answer(ATTENTION));
+    });
+
+    it('waits out the Retry-After by the elapsed clock when the wall clock is set ahead, and reads after a 429 with it set back', async () => {
+      setWallClock('2026-11-05T12:20:00Z');
+      const fixture = await openWithRecords(ATTENTION);
+      ticks.next();
+      expectReportRequest().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+      setWallClock('2026-11-05T13:20:00Z');
+      later(4.999);
+      ticks.next();
+      expectNoReportRequest();
+      later(0.001);
+      ticks.next();
+      expectReportRequest().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+
+      setWallClock('2026-11-05T11:20:00Z');
+      ticks.next();
+      expectReportRequest().flush(answer(ATTENTION));
     });
 
     it('opens another report at once while the report before it waits out a busy service', async () => {

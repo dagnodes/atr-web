@@ -13,12 +13,13 @@ import {
   ApiError,
   SERVICE_BUSY,
   THROTTLED,
-  getRetryTime,
-  getWaitNotice,
+  getLatestNotice,
+  hasUnexpiredWait,
   isInvalidAnswer,
   isServiceBusy,
   isServiceBusyResponse,
   isThrottled,
+  toRefusal,
   unwrap,
 } from './api-error';
 
@@ -315,21 +316,54 @@ describe('a refusal a page waits out', () => {
   const busy = (retryAfterSeconds?: number) =>
     new ApiError(503, { errorCode: 'ServiceBusy' }, retryAfterSeconds);
 
-  it('has the notice of the busy service or of the quota, and none for another error', () => {
-    expect(getWaitNotice(busy(5))).toBe(SERVICE_BUSY);
-    expect(getWaitNotice(new ApiError(429))).toBe(THROTTLED);
-    expect(getWaitNotice(new ApiError(503, { errorCode: 'SnapshotUnavailable' }))).toBeUndefined();
-    expect(getWaitNotice(new ApiError(500))).toBeUndefined();
-    expect(getWaitNotice(new Error('x'))).toBeUndefined();
+  it("is the busy service's, with its notice and the end of its Retry-After on the elapsed clock", () => {
+    expect(toRefusal(busy(5), 1_000)).toMatchObject({ notice: SERVICE_BUSY, retryAt: 6_000 });
+    expect(toRefusal(busy(), 1_000)).toMatchObject({ notice: SERVICE_BUSY, retryAt: 1_000 });
   });
 
-  it("is read again from the end of a busy service's Retry-After, and at once otherwise", () => {
-    expect(getRetryTime(busy(5), 1_000)).toBe(6_000);
-    expect(getRetryTime(busy(), 1_000)).toBe(1_000);
-    // The quota's 429 is read again on the next refresh, as before: its Retry-After is not waited for.
-    expect(getRetryTime(new ApiError(429, undefined, 30), 1_000)).toBe(1_000);
-    expect(getRetryTime(new ApiError(503, { errorCode: 'SnapshotUnavailable' }, 30), 1_000)).toBe(
-      1_000,
-    );
+  it('says of a busy service that the page will retry, without naming a refresh it may skip', () => {
+    expect(SERVICE_BUSY).toBe('The service is busy. This page will retry automatically.');
+  });
+
+  it("is the quota's, with its notice and no wait, whatever its Retry-After", () => {
+    const refusal = toRefusal(new ApiError(429, undefined, 30), 1_000);
+    expect(refusal).toMatchObject({ notice: THROTTLED });
+    expect(refusal?.retryAt).toBeUndefined();
+  });
+
+  it('is none for an error that is a failure of the request', () => {
+    expect(
+      toRefusal(new ApiError(503, { errorCode: 'SnapshotUnavailable' }, 30), 0),
+    ).toBeUndefined();
+    expect(toRefusal(new ApiError(500), 0)).toBeUndefined();
+    expect(toRefusal(new Error('x'), 0)).toBeUndefined();
+  });
+
+  it('shows the notice of the refusal that arrived last, whatever the order they are named in', () => {
+    const quota = toRefusal(new ApiError(429), 0);
+    const service = toRefusal(busy(5), 0);
+    expect(getLatestNotice(quota, service)).toBe(SERVICE_BUSY);
+    expect(getLatestNotice(service, quota)).toBe(SERVICE_BUSY);
+    expect(getLatestNotice(quota, undefined)).toBe(THROTTLED);
+    expect(getLatestNotice(undefined, undefined)).toBeUndefined();
+    // Two refusals that arrive at one reading of the clock still have an order.
+    const later = toRefusal(new ApiError(429), 0);
+    expect(getLatestNotice(service, later)).toBe(THROTTLED);
+  });
+
+  it('has a wait until the last Retry-After of the refusals held has passed', () => {
+    const short = toRefusal(busy(5), 0);
+    const long = toRefusal(busy(3600), 0);
+    const quota = toRefusal(new ApiError(429), 0);
+    expect(hasUnexpiredWait(4_999, short)).toBe(true);
+    expect(hasUnexpiredWait(5_000, short)).toBe(false);
+    expect(hasUnexpiredWait(5_000, short, long)).toBe(true);
+    expect(hasUnexpiredWait(5_000, long, short)).toBe(true);
+    expect(hasUnexpiredWait(3_600_000, short, long)).toBe(false);
+    // A 429 has no wait of its own, and takes none from the refusal beside it.
+    expect(hasUnexpiredWait(0, quota)).toBe(false);
+    expect(hasUnexpiredWait(4_999, quota, short)).toBe(true);
+    expect(hasUnexpiredWait(0)).toBe(false);
+    expect(hasUnexpiredWait(0, undefined)).toBe(false);
   });
 });

@@ -3,12 +3,14 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import {
   ApiError,
+  ELAPSED,
   INVALID_ANSWER,
   REFRESH,
   REFRESH_FAILED,
-  getRetryTime,
-  getWaitNotice,
+  Refusal,
+  hasUnexpiredWait,
   isInvalidAnswer,
+  toRefusal,
 } from '@dagnodes/atr-web-platform';
 import { Subscription } from 'rxjs';
 import { GetAtrOverviewResponse } from '../../api/models';
@@ -25,7 +27,8 @@ import { VerdictBadge } from '../shared/verdict-badge';
  * quota (a 429) or by a busy service (a 503 `ServiceBusy`), or failed with a line. Either takes the other's place
  * and the next overview clears it, so the page never shows the line of a read before the last. Tiles already shown
  * stay under the line, which then says they are from the answer before; the next tick reads again, and a tick that
- * comes before a busy service's `Retry-After` has passed does not.
+ * comes before a busy service's `Retry-After` has passed does not. The wait is the refusal's and is measured by the
+ * `ELAPSED` clock, so it ends with the read's answer and a wall clock that is set does not change it.
  */
 @Component({
   selector: 'app-overview',
@@ -93,19 +96,19 @@ import { VerdictBadge } from '../shared/verdict-badge';
 export class OverviewPage {
   private readonly api = inject(ReportsApi);
   protected readonly overview = signal<GetAtrOverviewResponse | undefined>(undefined);
+  private readonly elapsed = inject(ELAPSED);
   /**
-   * How the last read ended when it brought no overview: the notice of a refusal the page waits out, and
-   * a failure's line otherwise.
+   * How the last read ended when it brought no overview: a refusal the page waits out, and a failure's line
+   * otherwise.
    */
-  private readonly unanswered = signal<{ waitNotice: string } | { line: string } | undefined>(
+  private readonly unanswered = signal<{ refusal: Refusal } | { line: string } | undefined>(
     undefined,
   );
-  protected readonly waitNotice = computed(() => {
+  private readonly refusal = computed(() => {
     const unanswered = this.unanswered();
-    return unanswered !== undefined && 'waitNotice' in unanswered
-      ? unanswered.waitNotice
-      : undefined;
+    return unanswered !== undefined && 'refusal' in unanswered ? unanswered.refusal : undefined;
   });
+  protected readonly waitNotice = computed(() => this.refusal()?.notice);
   protected readonly failure = computed(() => {
     const unanswered = this.unanswered();
     return unanswered !== undefined && 'line' in unanswered ? unanswered.line : undefined;
@@ -113,8 +116,6 @@ export class OverviewPage {
   protected readonly refreshFailed = REFRESH_FAILED;
   protected readonly isKnownKind = isKnownKind;
   protected readonly now = signal(Date.now());
-  /** The time from which a tick reads again: the end of a busy service's `Retry-After`. */
-  private retryTime = 0;
   private request?: Subscription;
 
   constructor() {
@@ -123,7 +124,7 @@ export class OverviewPage {
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
         this.now.set(Date.now());
-        if (Date.now() >= this.retryTime) {
+        if (!hasUnexpiredWait(this.elapsed(), this.refusal())) {
           this.load();
         }
       });
@@ -141,10 +142,7 @@ export class OverviewPage {
         this.overview.set(overview);
         this.unanswered.set(undefined);
       },
-      error: (error: unknown) => {
-        this.retryTime = getRetryTime(error, Date.now());
-        this.unanswered.set(unansweredBy(error));
-      },
+      error: (error: unknown) => this.unanswered.set(unansweredBy(error, this.elapsed())),
     });
   }
 }
@@ -153,10 +151,10 @@ export class OverviewPage {
  * What the page keeps of a read that failed. A 2xx that is no answer has the platform's line and not its own message:
  * "The request failed with status 200." names a status that is not what failed.
  */
-function unansweredBy(error: unknown): { waitNotice: string } | { line: string } {
-  const waitNotice = getWaitNotice(error);
-  if (waitNotice !== undefined) {
-    return { waitNotice };
+function unansweredBy(error: unknown, elapsed: number): { refusal: Refusal } | { line: string } {
+  const refusal = toRefusal(error, elapsed);
+  if (refusal !== undefined) {
+    return { refusal };
   }
   if (isInvalidAnswer(error)) {
     return { line: INVALID_ANSWER };

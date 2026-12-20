@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import {
+  ELAPSED,
   INVALID_ANSWER,
   REFRESH,
   REFRESH_FAILED,
@@ -45,9 +46,13 @@ function overview(verdict: string, kind = 'records') {
 describe('OverviewPage', () => {
   let backend: HttpTestingController;
   let ticks: Subject<void>;
+  /** The page's elapsed clock, in milliseconds, which `later` moves; the wall clock is the test bed's. */
+  let elapsed: number;
+  const later = (seconds: number) => (elapsed += seconds * 1000);
 
   async function open() {
     ticks = new Subject<void>();
+    elapsed = 0;
     TestBed.configureTestingModule({
       imports: [OverviewPage],
       providers: [
@@ -55,6 +60,7 @@ describe('OverviewPage', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: REFRESH, useValue: ticks },
+        { provide: ELAPSED, useValue: () => elapsed },
       ],
     });
     backend = TestBed.inject(HttpTestingController);
@@ -103,10 +109,10 @@ describe('OverviewPage', () => {
   });
 
   describe('under a busy service', () => {
-    // The page reads the clock for the end of the answer's Retry-After; the timers are the test bed's own.
-    beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-05T12:00:00Z') }));
     afterEach(() => vi.useRealTimers());
-    const later = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
+    /** Sets the wall clock, which the page shows times by and does not measure a wait by. */
+    const setWallClock = (iso: string) =>
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(iso) });
 
     it('keeps its tiles under a notice of its own, and reads again on a refresh after the Retry-After', async () => {
       const fixture = await open();
@@ -203,6 +209,53 @@ describe('OverviewPage', () => {
       expect(text(element)).toContain('no snapshot');
       expect(text(element)).not.toContain(SERVICE_BUSY);
       // No Retry-After is waited for: the next refresh reads again.
+      ticks.next();
+      read().flush(overview('clean'));
+    });
+
+    it('reads on the next refresh after it recovered, whatever the wall clock was set to meanwhile', async () => {
+      setWallClock('2026-11-05T12:00:00Z');
+      const fixture = await open();
+      read().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+      later(5);
+      ticks.next();
+      read().flush(overview('clean'));
+      await fixture.whenStable();
+
+      // An hour back: a wait kept as a time of the wall clock would last until that clock caught up.
+      setWallClock('2026-11-05T11:00:05Z');
+      ticks.next();
+      read().flush(overview('attention'));
+      await fixture.whenStable();
+      expect(text(fixture.nativeElement as HTMLElement)).toContain('Needs attention');
+    });
+
+    it('waits out the Retry-After by the elapsed clock when the wall clock is set ahead', async () => {
+      setWallClock('2026-11-05T12:00:00Z');
+      const fixture = await open();
+      read().flush(BUSY, UNAVAILABLE);
+      await fixture.whenStable();
+
+      setWallClock('2026-11-05T13:00:00Z');
+      later(0.001);
+      ticks.next();
+      backend.expectNone('/api/overview');
+      later(4.999);
+      ticks.next();
+      read().flush(overview('clean'));
+    });
+
+    it('reads on the next refresh after a failure or a 429, with the wall clock set back', async () => {
+      setWallClock('2026-11-05T12:00:00Z');
+      const fixture = await open();
+      read().flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
+      await fixture.whenStable();
+      setWallClock('2026-11-05T11:00:00Z');
+      ticks.next();
+      read().flush(QUOTA, TOO_MANY);
+      await fixture.whenStable();
+      setWallClock('2026-11-05T10:00:00Z');
       ticks.next();
       read().flush(overview('clean'));
     });
