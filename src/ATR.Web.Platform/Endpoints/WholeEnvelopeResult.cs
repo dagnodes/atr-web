@@ -31,16 +31,27 @@ internal sealed partial class WholeEnvelopeResult(WholeEnvelopeBody body) : IRes
         using var sendEnds = new CancellationTokenSource(allowed, services.GetRequiredService<TimeProvider>());
         await using var closing = sendEnds.Token
             .Register(static context => ((HttpContext)context!).Abort(), httpContext).ConfigureAwait(false);
+        // The server cancels the request's token some time after Abort and completes a write to the closed
+        // connection without an error, so the end of the answer's time is read from its own token.
+        var written = 0;
         try
         {
             foreach (var segment in body.Segments)
             {
-                // A write to a connection that was closed can complete without an error, so the token is read.
-                httpContext.RequestAborted.ThrowIfCancellationRequested();
+                if (sendEnds.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 await response.Body.WriteAsync(segment, httpContext.RequestAborted).ConfigureAwait(false);
+                written++;
             }
         }
         catch (OperationCanceledException) when (sendEnds.IsCancellationRequested)
+        {
+        }
+
+        if (written < body.Segments.Count && sendEnds.IsCancellationRequested)
         {
             var logger = services.GetRequiredService<ILogger<WholeEnvelopeResult>>();
             if (logger.IsEnabled(LogLevel.Information))
