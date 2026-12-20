@@ -50,19 +50,20 @@ captures of an ordinary host an answer takes milliseconds, and a request that wa
 is the service's and not a key's: a client that takes its answers slowly keeps its places for the time those
 answers have, and the requests of the other clients wait meanwhile.
 
-The measure behind the default, on a host of 20 processors with .NET 10.0.16: every stream of every report at the
-collector's bound of 1 MiB, which makes the largest answer about 12 MiB; 100 requests sent at once, three times
-over to one process; and the runtime's heap held to 384 MiB, which is what it takes for itself under
-`MemoryMax=512M`.
+The measure behind the default, on a host of 20 processors with .NET 10.0.16, in a cgroup with `MemoryMax=512M`
+and no swap: every stream of every report at the collector's bound of 1 MiB, which makes the largest answer about
+12 MiB, and 100 requests sent at once, three times over to one process.
 
-| `Concurrency:MaxRequests` | Answers | Peak resident memory |
-|---|---|---|
-| 4 | every request answered, a 503 `ServiceBusy` among them where a batch took longer than the wait | 431 MiB |
-| 8 | as at 4 | 499 MiB |
-| 100, a place for each connection | 500s for lack of memory in four of the measure's six cases, and the process ended in a fifth | 503 MiB |
+| `Concurrency:MaxRequests` | Answers | Peak the kernel counted | Peak resident memory |
+|---|---|---|---|
+| 4 | every request answered | 371 MiB | 419 MiB |
+| 8 | every request answered | 472 MiB | 500 MiB |
+| 100, a place for each connection; without the cgroup, the runtime's heap held to the 384 MiB it has under one | 500s for lack of memory in four of the measure's six cases, and the process ended in a fifth | not measured | 503 MiB |
 
-An idle backend holds about 85 MiB, so a place comes to about 90 MiB of the peak at the default. The measure did
-not run under a cgroup, where the kernel counts the memory and ends a process at the limit.
+The kernel ended no process at 4 or at 8, and at 8 the peak is within 40 MiB of the limit. An idle backend holds
+about 85 MiB, so a place comes to about 85 MiB of the peak at the default. In a run of the same measure outside
+the cgroup, 12 of the 1,800 requests at a count of 4 waited longer than 10 seconds and were a 503 `ServiceBusy`.
+With streams of 42 KiB, the largest capture of that host, the same requests peak at 142 MiB resident.
 
 A host with more readers raises the count and the memory together, in one drop-in, with 100 MiB of `MemoryMax` for
 each place added:
