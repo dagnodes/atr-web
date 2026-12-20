@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using ATR.Web.Platform.Endpoints;
@@ -106,6 +107,13 @@ public sealed class WholeEnvelopeBodyTests
     [TestCaseSource(nameof(Strings))]
     public void APageOfRecordsBytesAreTheSerializersOwn(string text)
     {
+        var envelope = Page(text);
+        Assert.That(Joined(WholeEnvelopeBody.Serialize(envelope, _options)),
+            Is.EqualTo(JsonSerializer.SerializeToUtf8Bytes(envelope, _options)));
+    }
+
+    private static QueryAtrReportRecordsResponseDTO Page(string text)
+    {
         AtrRecord Record(int index) => new()
         {
             ObservedAt = At,
@@ -121,7 +129,7 @@ public sealed class WholeEnvelopeBodyTests
             Subject = new AtrRawText { Text = "/opt/ai-tools/share/item-" + index },
             Detail = text,
         };
-        var envelope = new QueryAtrReportRecordsResponseDTO
+        return new QueryAtrReportRecordsResponseDTO
         {
             Result = new QueryAtrReportRecordsResponse
             {
@@ -139,8 +147,6 @@ public sealed class WholeEnvelopeBodyTests
                 NextCursor = "cursor",
             },
         };
-        Assert.That(Joined(WholeEnvelopeBody.Serialize(envelope, _options)),
-            Is.EqualTo(JsonSerializer.SerializeToUtf8Bytes(envelope, _options)));
     }
 
     /// <summary>An envelope's type holds a dictionary, whose keys the string converter writes too.</summary>
@@ -161,20 +167,85 @@ public sealed class WholeEnvelopeBodyTests
             Is.EqualTo(JsonSerializer.SerializeToUtf8Bytes(envelope, _options)));
     }
 
-    /// <summary>The largest detail the reader gives: no array of its body is longer than a segment, which is
-    /// under the size the runtime keeps apart as a large object, and the arrays are full but for the room the
-    /// writer asks for ahead of a string segment.</summary>
+    /// <summary>The length of the array a segment lies in, which is what the body allocated for it: a segment
+    /// can be a short part of a long array.</summary>
+    private static int ArrayLength(ReadOnlyMemory<byte> segment) =>
+        MemoryMarshal.TryGetArray(segment, out var array) ? array.Array!.Length : throw new InvalidOperationException();
+
+    /// <summary>The largest detail the reader gives and a page of records with long values: no array the body
+    /// allocated is longer than a segment, which is under the size the runtime keeps apart as a large object,
+    /// and the arrays are full but for the room the writer asks for ahead of a string segment.</summary>
     [Test]
     public void NoArrayOfALongBodyIsLongerThanASegment()
     {
-        var body = WholeEnvelopeBody.Serialize(Detail(new string('\u0001', 1024 * 1024)), _options);
+        var text = new string('\u0001', 1024 * 1024);
+        var detail = WholeEnvelopeBody.Serialize(Detail(text), _options);
+        var page = WholeEnvelopeBody.Serialize(Page(text), _options);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(body.Length, Is.GreaterThan(12 * 1024 * 1024));
-            Assert.That(body.Segments.Max(segment => segment.Length), Is.LessThanOrEqualTo(WholeEnvelopeBody.SegmentBytes));
+            Assert.That(detail.Length, Is.GreaterThan(12 * 1024 * 1024));
+            Assert.That(detail.Segments.Max(ArrayLength), Is.EqualTo(WholeEnvelopeBody.SegmentBytes));
+            Assert.That(page.Segments.Max(ArrayLength), Is.EqualTo(WholeEnvelopeBody.SegmentBytes));
             Assert.That(WholeEnvelopeBody.SegmentBytes, Is.LessThan(85_000), "the runtime's threshold of a large object");
-            Assert.That(body.Segments, Has.Count.LessThan(2 * body.Length / WholeEnvelopeBody.SegmentBytes),
+            Assert.That(detail.Segments, Has.Count.LessThan(2 * detail.Length / WholeEnvelopeBody.SegmentBytes),
                 "the arrays are more than half full");
+        }
+    }
+
+    /// <summary>A dictionary's key is one write of the serializer, whatever its length, so the body gives it an
+    /// array of the size the writer asks for. No value of a report is written so.</summary>
+    [Test]
+    public void AWriteInOnePieceHasAnArrayOfItsOwnSize()
+    {
+        var envelope = new ErrorResponse
+        {
+            ResponseStatus = new ResponseStatus
+            {
+                ErrorCode = "Probe",
+                Meta = new Dictionary<string, string> { [new string('k', 200_000)] = "value" },
+            },
+        };
+        var body = WholeEnvelopeBody.Serialize(envelope, _options);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Joined(body), Is.EqualTo(JsonSerializer.SerializeToUtf8Bytes(envelope, _options)));
+            Assert.That(body.Segments.Max(ArrayLength), Is.GreaterThan(200_000));
+        }
+    }
+
+    /// <summary>The options' policy for a dictionary's keys names them here as in the serializer. The
+    /// application's options do not set one; the body does not depend on that.</summary>
+    [Test]
+    public void ADictionarysKeysTakeTheOptionsPolicy()
+    {
+        var options = new JsonSerializerOptions(_options) { DictionaryKeyPolicy = JsonNamingPolicy.CamelCase };
+        var envelope = new ErrorResponse
+        {
+            ResponseStatus = new ResponseStatus
+            {
+                ErrorCode = "Probe",
+                Meta = new Dictionary<string, string> { ["KeyName"] = "Value" },
+            },
+        };
+        var bytes = Joined(WholeEnvelopeBody.Serialize(envelope, options));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(bytes, Is.EqualTo(JsonSerializer.SerializeToUtf8Bytes(envelope, options)));
+            Assert.That(Encoding.UTF8.GetString(bytes), Does.Contain("\"keyName\":\"Value\""));
+        }
+    }
+
+    /// <summary>The body serializes with a copy of the options it was first given, so it makes those options
+    /// read-only: a later change is refused where it is made, and does not go unseen by the copy.</summary>
+    [Test]
+    public void TheOptionsAreReadOnlyOnceABodyWasSerializedWithThem()
+    {
+        var options = new JsonSerializerOptions(_options);
+        WholeEnvelopeBody.Serialize(Detail("text"), options);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(options.IsReadOnly, Is.True);
+            Assert.That(() => options.PropertyNamingPolicy = null, Throws.InvalidOperationException);
         }
     }
 
