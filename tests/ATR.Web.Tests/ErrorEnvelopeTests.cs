@@ -60,8 +60,8 @@ public sealed class ErrorEnvelopeTests(string environment)
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(body.EnumerateObject().Select(p => p.Name), Is.EqualTo(new[] { "result" }));
             var summary = body.GetProperty("result").GetProperty("summary");
-            Assert.That(summary.GetProperty("verdict").GetString(), Is.EqualTo("notCollected"), "enums are camelCase strings");
-            Assert.That(summary.GetProperty("kind").GetString(), Is.EqualTo("records"));
+            Assert.That(summary.GetProperty("verdict").GetString(), Is.EqualTo("NotCollected"), "an enum is its member's name");
+            Assert.That(summary.GetProperty("kind").GetString(), Is.EqualTo("Records"));
             Assert.That(summary.GetProperty("name").GetString(), Is.EqualTo("post-upgrade"));
             Assert.That(summary.TryGetProperty("counts", out var _), Is.False, "a null is omitted");
             Assert.That(summary.GetProperty("stale").GetBoolean(), Is.False, "a false is written");

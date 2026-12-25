@@ -41,7 +41,7 @@ public sealed class RecordCursorTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(codec.Encode(Cursor), Is.EqualTo(
-                Sign("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":50,\"f\":\"attention\"}")));
+                Sign("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":50,\"f\":\"Attention\"}")));
             Assert.That(codec.Encode(Cursor with { Severity = null }), Is.EqualTo(
                 Sign("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":50}")), "no filter, no member");
         }
@@ -107,7 +107,8 @@ public sealed class RecordCursorTests
     [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"../20261105T120000Z\",\"p\":0}", false)]
     [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":-1}", false)]
     [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":\"5\"}", false)]
-    [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":0,\"f\":\"Attention\"}", false)]
+    [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":0,\"f\":\"Attention\"}", true)]
+    [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":0,\"f\":\"advisory\"}", false)]
     [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":0,\"x\":1}", false)]
     [TestCase("{\"v\":1,\"s\":\"20261105T120000Z\",\"p\":0}", false)]
     [TestCase("[1]", false)]

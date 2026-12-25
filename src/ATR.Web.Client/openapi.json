@@ -761,10 +761,10 @@
       },
       "AtrRecordSeverity": {
         "enum": [
-          "ok",
-          "info",
-          "attention",
-          "unreadable"
+          "Ok",
+          "Info",
+          "Attention",
+          "Unreadable"
         ]
       },
       "AtrRecordSeverityCounts": {
@@ -879,8 +879,8 @@
       },
       "AtrReportKind": {
         "enum": [
-          "records",
-          "text"
+          "Records",
+          "Text"
         ]
       },
       "AtrReportSummary": {
@@ -950,13 +950,13 @@
       },
       "AtrReportVerdict": {
         "enum": [
-          "clean",
-          "attention",
-          "unreadable",
-          "usageError",
-          "failed",
-          "notCollected",
-          "malformed"
+          "Clean",
+          "Attention",
+          "Unreadable",
+          "UsageError",
+          "Failed",
+          "NotCollected",
+          "Malformed"
         ]
       },
       "CreateSession": {

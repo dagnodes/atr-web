@@ -24,16 +24,16 @@ public sealed class OpenApiConfigTests
     private JsonElement Schema(string name) => _document.GetProperty("components").GetProperty("schemas").GetProperty(name);
 
     [Test]
-    public void EnumsAreCamelCaseStrings()
+    public void AnEnumIsTheNamesOfItsMembers()
     {
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Enum("AtrReportVerdict"), Is.EqualTo(new[]
             {
-                "clean", "attention", "unreadable", "usageError", "failed", "notCollected", "malformed",
+                "Clean", "Attention", "Unreadable", "UsageError", "Failed", "NotCollected", "Malformed",
             }));
-            Assert.That(Enum("AtrRecordSeverity"), Is.EqualTo(new[] { "ok", "info", "attention", "unreadable" }));
-            Assert.That(Enum("AtrReportKind"), Is.EqualTo(new[] { "records", "text" }));
+            Assert.That(Enum("AtrRecordSeverity"), Is.EqualTo(new[] { "Ok", "Info", "Attention", "Unreadable" }));
+            Assert.That(Enum("AtrReportKind"), Is.EqualTo(new[] { "Records", "Text" }));
         }
 
         IEnumerable<string?> Enum(string name) => Schema(name).GetProperty("enum").EnumerateArray().Select(v => v.GetString());

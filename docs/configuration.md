@@ -101,7 +101,7 @@ next connection.
 `atr-web-collector.service` runs the reports one at a time, each in a process group of its own and under a timeout
 of its own. A report still running at its timeout is ended: its command gets SIGTERM, what the command leaves in its
 process group gets SIGTERM once the command is gone, and what is left of the group the kill-after time later gets
-SIGKILL. It is published as `failed` with the `snapshotErrorCode` `timed-out`, and the next report runs. What a command
+SIGKILL. It is published as `Failed` with the `snapshotErrorCode` `timed-out`, and the next report runs. What a command
 leaves running in its group when it exits by itself is ended the same way. The command writes into pipes that the
 collector reads into the capture, and a capture is published only once the command's group is gone and both of its
 streams have ended, so no process writes to a published capture, whatever its group or session. A report keeps its
@@ -109,7 +109,7 @@ previous capture where one of its streams has not ended a second after the group
 group that holds it is one cause), where a stream passes 1 MiB, or where the time since boot cannot be read, and the
 journal says which. The deadlines are measured on that time, which a change of the wall clock does not move.
 
-The service does not read a stream past 1 MiB either. A capture that holds a longer one is shown as `malformed`
+The service does not read a stream past 1 MiB either. A capture that holds a longer one is shown as `Malformed`
 with the `snapshotErrorCode` `stream-too-large`, and the service's log names the report and the stream.
 
 A drop-in of the unit sets a timeout as an `Environment=` line, in whole seconds from 1 to 99999. A value outside

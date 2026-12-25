@@ -82,7 +82,7 @@ curl -sf --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
 ```
 
 The line prints five verdicts: the service read the snapshot tree that moved, with the key that moved. Each is
-`"verdict":"notCollected"`, since the service reads one capture per report and the moved tree holds the earlier
+`"verdict":"NotCollected"`, since the service reads one capture per report and the moved tree holds the earlier
 runs alone. It prints nothing, and fails, where the service refused the key or answered with an error, since `-f`
 makes `curl` fail on such an answer. The name, the port and the root in the line are those of an install without
 drop-ins; a host with another name or port, or with an operator's certificate, uses its own. After a line that
@@ -194,7 +194,7 @@ curl -sf --cacert /etc/atr-webui/ws-certs.d/0-self-signed-ca.pem \
 sudo systemctl enable --now atr-webui.socket atr-webui-snapshot.timer
 ```
 
-The `curl` line prints the reports' verdicts, `notCollected` until the earlier collector's first run: the earlier
+The `curl` line prints the reports' verdicts, `NotCollected` until the earlier collector's first run: the earlier
 service answered with the key that moved back. It prints nothing, and fails, where the service refused the key.
 
 ## Remove the earlier install

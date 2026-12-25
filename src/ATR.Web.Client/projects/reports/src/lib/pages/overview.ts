@@ -60,9 +60,9 @@ import { VerdictBadge } from '../shared/verdict-badge';
                 } @else if (report.counts; as counts) {
                   {{ counts.attention }} attention · {{ counts.unreadable }} unreadable ·
                   {{ counts.info }} info · {{ counts.ok }} ok
-                } @else if (report.kind === 'text') {
+                } @else if (report.kind === 'Text') {
                   text report
-                } @else if (report.verdict === 'notCollected') {
+                } @else if (report.verdict === 'NotCollected') {
                   not collected
                 } @else {
                   no counts

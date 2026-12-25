@@ -52,17 +52,25 @@ const SNAPSHOT_ID = /^[0-9]{8}T[0-9]{6}Z$/;
  * record.
  */
 const SEVERITIES: Record<AtrRecordSeverity, string> = {
-  attention: 'attention',
-  unreadable: 'unreadable',
-  info: 'info',
-  ok: 'ok',
-} satisfies Record<keyof AtrRecordSeverityCounts, string>;
+  Attention: 'attention',
+  Unreadable: 'unreadable',
+  Info: 'info',
+  Ok: 'ok',
+};
 /**
- * The severities, which are also the members of a report's counts: the record above is checked against both, so
- * a count the contract adds does not compile until it is a severity here, and is then compared with the others.
+ * The members of a report's counts, one for each severity under its name in camelCase. The record is checked against
+ * the severities and against the counts, so one the contract adds to either does not compile until it is here, and
+ * is then compared with the others.
  */
-const SEVERITY_TOKENS = Object.keys(SEVERITIES) as (keyof AtrRecordSeverityCounts &
-  AtrRecordSeverity)[];
+const COUNT_NAMES = Object.keys({
+  attention: true,
+  unreadable: true,
+  info: true,
+  ok: true,
+} satisfies Record<Uncapitalize<AtrRecordSeverity>, true> satisfies Record<
+  keyof AtrRecordSeverityCounts,
+  true
+>) as (keyof AtrRecordSeverityCounts)[];
 
 /**
  * Whether a property of a report's summary states what was captured, and so is compared between a report and its
@@ -84,13 +92,13 @@ const COMPARED_SUMMARY_FIELDS: Record<keyof AtrReportSummary, boolean> = {
 
 /** Whether a verdict states what a report's records say, so that the records are there to load. */
 const VERDICTS_WITH_RECORDS: Record<AtrReportVerdict, boolean> = {
-  clean: true,
-  attention: true,
-  unreadable: true,
-  usageError: false,
-  failed: false,
-  notCollected: false,
-  malformed: false,
+  Clean: true,
+  Attention: true,
+  Unreadable: true,
+  UsageError: false,
+  Failed: false,
+  NotCollected: false,
+  Malformed: false,
 };
 
 const NEWER_CAPTURE = 'A newer capture is available. Showing its first page.';
@@ -227,7 +235,7 @@ interface DisplayedRecordsPage {
         <p class="mt-4 text-slate-500">
           This client does not recognize report kind “{{ report.kind }}”.
         </p>
-      } @else if (report.kind === 'text') {
+      } @else if (report.kind === 'Text') {
         @if (streamTooLarge()) {
           <p class="mt-4 text-slate-500">{{ streamTooLargeLine }}</p>
         }
@@ -291,7 +299,7 @@ interface DisplayedRecordsPage {
                   @for (record of displayed.page.items; track record.recordId) {
                     <tr class="border-b border-slate-100 align-top">
                       <td class="p-2" [title]="record.code">
-                        {{ record.severity }}
+                        {{ severityLabel(record.severity) }}
                         @if (record.severityRaw) {
                           <span class="text-xs text-slate-500">({{ record.severityRaw }})</span>
                         }
@@ -482,6 +490,11 @@ export class ReportPage {
       this.reportSubscription?.unsubscribe();
       this.recordsSubscription?.unsubscribe();
     });
+  }
+
+  /** A severity as the filter's option names it; a token this client does not know is shown as it came. */
+  protected severityLabel(severity: string): string {
+    return ownValue(SEVERITIES, severity) ?? severity;
   }
 
   protected applySeverityFilter(event: Event): void {
@@ -772,7 +785,7 @@ function areSeverityCountsValid(counts: unknown): boolean {
   return (
     typeof counts === 'object' &&
     counts !== null &&
-    SEVERITY_TOKENS.every((token) => {
+    COUNT_NAMES.every((token) => {
       const count = (counts as Record<string, unknown>)[token];
       return typeof count === 'number' && Number.isInteger(count) && count >= 0;
     })
@@ -780,13 +793,13 @@ function areSeverityCountsValid(counts: unknown): boolean {
 }
 
 /**
- * True for a report whose records the page can load: of kind `records`, with a snapshot to pin a page to, a verdict
+ * True for a report whose records the page can load: of kind `Records`, with a snapshot to pin a page to, a verdict
  * that states what the records say, and counts, which the service sets exactly where it has records. A text report
  * shares the three verdicts and has no counts.
  */
 function isQueryableRecordsReport(report: AtrReportDetail): report is QueryableRecordsReport {
   return (
-    report.kind === 'records' &&
+    report.kind === 'Records' &&
     !!report.snapshotId &&
     ownValue(VERDICTS_WITH_RECORDS, report.verdict) === true &&
     !!report.counts
@@ -813,13 +826,13 @@ function severityCountsMatch(
   right: AtrRecordSeverityCounts | null | undefined,
 ): boolean {
   return left && right
-    ? SEVERITY_TOKENS.every((token) => left[token] === right[token])
+    ? COUNT_NAMES.every((token) => left[token] === right[token])
     : !left && !right;
 }
 
 /** True for a capture with a stream longer than the service reads. The answer does not say which stream. */
 function isStreamTooLarge(report: AtrReportSummary): boolean {
-  return report.verdict === 'malformed' && report.snapshotErrorCode === 'stream-too-large';
+  return report.verdict === 'Malformed' && report.snapshotErrorCode === 'stream-too-large';
 }
 
 /**
@@ -830,16 +843,16 @@ function isStreamTooLarge(report: AtrReportSummary): boolean {
 function getRecordsUnavailableMessage(report: AtrReportSummary): string | undefined {
   const lines: Record<AtrReportVerdict, string> = {
     // A verdict that has records, without the snapshot or the counts that come with them: the service sends none.
-    clean: RECORDS_UNAVAILABLE,
-    attention: RECORDS_UNAVAILABLE,
-    unreadable: RECORDS_UNAVAILABLE,
-    usageError: `The command reported a usage error. ${RECORDS_UNAVAILABLE}`,
-    failed:
+    Clean: RECORDS_UNAVAILABLE,
+    Attention: RECORDS_UNAVAILABLE,
+    Unreadable: RECORDS_UNAVAILABLE,
+    UsageError: `The command reported a usage error. ${RECORDS_UNAVAILABLE}`,
+    Failed:
       report.snapshotErrorCode === 'timed-out'
         ? `Collection timed out. ${RECORDS_UNAVAILABLE}`
         : `Collection failed. ${RECORDS_UNAVAILABLE}`,
-    notCollected: NOT_COLLECTED,
-    malformed: isStreamTooLarge(report)
+    NotCollected: NOT_COLLECTED,
+    Malformed: isStreamTooLarge(report)
       ? `${STREAM_TOO_LARGE} ${RECORDS_UNAVAILABLE}`
       : `The capture is malformed. ${RECORDS_UNAVAILABLE}`,
   };
@@ -857,11 +870,7 @@ function getEmptyRecordsMessage(
   hasFilterMismatch: boolean,
 ): string {
   const counts = displayed.page.report.counts;
-  if (
-    displayed.severity === undefined ||
-    !counts ||
-    !SEVERITY_TOKENS.some((token) => counts[token])
-  ) {
+  if (displayed.severity === undefined || !counts || !COUNT_NAMES.some((token) => counts[token])) {
     return NO_RECORDS;
   }
   return hasFilterMismatch

@@ -69,7 +69,7 @@ public sealed class EndpointTests
             {
                 "name", "kind", "snapshotId", "collectedAt", "atrVersion", "exitCode", "verdict", "stale",
             }));
-            Assert.That(Text(audit, "verdict"), Is.EqualTo("failed"));
+            Assert.That(Text(audit, "verdict"), Is.EqualTo("Failed"));
             Assert.That(result.GetRawText(), Does.Not.Contain("stderr").And.Not.Contain("audit trail could not be read"));
             Assert.That(result.GetRawText(), Does.Not.Contain("\"command\":").And.Not.Contain("\"text\":"));
         }
@@ -104,7 +104,7 @@ public sealed class EndpointTests
             Assert.That(Summary(reports, "assets").TryGetProperty("atrVersion", out _), Is.False, "no version line");
             Assert.That(Names(status), Is.EqualTo(new[] { "name", "kind", "verdict", "stale" }),
                 "a report never collected has no capture, time, version, exit or counts of another report");
-            Assert.That((Text(status, "verdict"), status.GetProperty("stale").GetBoolean()), Is.EqualTo(("notCollected", false)));
+            Assert.That((Text(status, "verdict"), status.GetProperty("stale").GetBoolean()), Is.EqualTo(("NotCollected", false)));
             Assert.That(Summary(reports, "audit").GetProperty("collectedAt").GetDateTimeOffset(),
                 Is.EqualTo(RunStart.AddMinutes(15).AddSeconds(16)));
         }
@@ -117,7 +117,7 @@ public sealed class EndpointTests
         var result = await ResultAsync(host, "/api/overview").ConfigureAwait(false);
         Assert.That(result.GetProperty("reports").EnumerateArray().Select(report =>
                 (Text(report, "verdict"), string.Join(',', Names(report)))),
-            Is.All.EqualTo(((string?)"notCollected", "name,kind,verdict,stale")));
+            Is.All.EqualTo(((string?)"NotCollected", "name,kind,verdict,stale")));
     }
 
     // The clock is 44, 45 or 46 minutes after audit's capture started, which is 16 seconds after layout's.
@@ -150,7 +150,7 @@ public sealed class EndpointTests
             Assert.That(Text(layout, "snapshotId"), Is.EqualTo(LayoutId), "each report its own capture");
             Assert.That(Text(status, "text"), Does.StartWith("Agent Tools Restricted — host status\n"));
             Assert.That(status.TryGetProperty("counts", out _), Is.False);
-            Assert.That(Text(layout, "verdict"), Is.EqualTo("unreadable"));
+            Assert.That(Text(layout, "verdict"), Is.EqualTo("Unreadable"));
             Assert.That(layout.GetProperty("counts").GetProperty("unreadable").GetInt32(), Is.EqualTo(1));
             Assert.That(layout.TryGetProperty("text", out _), Is.False, "a records report has no text");
         }
@@ -182,14 +182,14 @@ public sealed class EndpointTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That((Text(status, "verdict"), Text(status, "snapshotErrorCode"), status.GetProperty("exitCode").GetInt32()),
-                Is.EqualTo(((string?)"malformed", (string?)"stream-too-large", 0)));
+                Is.EqualTo(((string?)"Malformed", (string?)"stream-too-large", 0)));
             Assert.That(status.TryGetProperty("text", out _), Is.False);
             Assert.That((Text(page.GetProperty("report"), "verdict"), Text(page.GetProperty("report"), "snapshotErrorCode"),
                     page.GetProperty("items").GetArrayLength()),
-                Is.EqualTo(((string?)"malformed", (string?)"stream-too-large", 0)));
+                Is.EqualTo(((string?)"Malformed", (string?)"stream-too-large", 0)));
             Assert.That(page.GetProperty("report").TryGetProperty("counts", out _), Is.False);
             Assert.That(Text(Summary(reports, "layout"), "snapshotErrorCode"), Is.EqualTo("stream-too-large"));
-            Assert.That(Text(Summary(reports, "assets"), "verdict"), Is.EqualTo("clean"), "the other reports are read");
+            Assert.That(Text(Summary(reports, "assets"), "verdict"), Is.EqualTo("Clean"), "the other reports are read");
         }
     }
 
@@ -204,13 +204,13 @@ public sealed class EndpointTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That((Text(layout, "verdict"), Text(layout, "snapshotErrorCode"), layout.GetProperty("exitCode").GetInt32()),
-                Is.EqualTo(((string?)"failed", (string?)"timed-out", 137)));
+                Is.EqualTo(((string?)"Failed", (string?)"timed-out", 137)));
             Assert.That(layout.TryGetProperty("counts", out _), Is.False);
             Assert.That((Text(status, "snapshotErrorCode"), Text(status, "text")),
                 Is.EqualTo(((string?)"timed-out", (string?)"Agent Tools Restricted — host status\n")));
             Assert.That((page.GetProperty("items").GetArrayLength(), page.GetProperty("hasMore").GetBoolean()), Is.EqualTo((0, false)));
             Assert.That(Text(Summary(reports, "status"), "snapshotErrorCode"), Is.EqualTo("timed-out"));
-            Assert.That(Text(Summary(reports, "post-upgrade"), "verdict"), Is.EqualTo("clean"));
+            Assert.That(Text(Summary(reports, "post-upgrade"), "verdict"), Is.EqualTo("Clean"));
         }
     }
 
@@ -225,8 +225,8 @@ public sealed class EndpointTests
         var (list, _) = await GetAsync(host, "/api/reports").ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Text(status, "verdict"), Is.EqualTo("clean"), "status beside a layout whose capture is gone");
-            Assert.That(Text(assets.GetProperty("report"), "verdict"), Is.EqualTo("notCollected"));
+            Assert.That(Text(status, "verdict"), Is.EqualTo("Clean"), "status beside a layout whose capture is gone");
+            Assert.That(Text(assets.GetProperty("report"), "verdict"), Is.EqualTo("NotCollected"));
             Assert.That((layout, ErrorCode(layoutBody)), Is.EqualTo((HttpStatusCode.ServiceUnavailable, (string?)"SnapshotUnavailable")));
             Assert.That((overview, list), Is.EqualTo((HttpStatusCode.ServiceUnavailable, HttpStatusCode.ServiceUnavailable)));
         }
@@ -309,7 +309,7 @@ public sealed class EndpointTests
             Assert.That(pages.SelectMany(Ids).Distinct().Count(), Is.EqualTo(101), "every record has an identity of its own");
             Assert.That(Ids(again), Is.EqualTo(Ids(pages[1])));
             Assert.That((counts.GetProperty("attention").GetInt32(), counts.GetProperty("ok").GetInt32()), Is.EqualTo((34, 67)));
-            Assert.That(Text(pages[0].GetProperty("report"), "verdict"), Is.EqualTo("attention"));
+            Assert.That(Text(pages[0].GetProperty("report"), "verdict"), Is.EqualTo("Attention"));
         }
     }
 
@@ -317,14 +317,14 @@ public sealed class EndpointTests
     public async Task TheSeverityFilterHoldsAcrossTheWalkAndMatchesTheCounts()
     {
         await using var host = await StartAsync(RepositoryPaths.Fixture("findings")).ConfigureAwait(false);
-        var first = await ResultAsync(host, "/api/reports/layout/records?severity=attention&limit=1").ConfigureAwait(false);
+        var first = await ResultAsync(host, "/api/reports/layout/records?severity=Attention&limit=1").ConfigureAwait(false);
         var rest = await ResultAsync(host, "/api/reports/layout/records?limit=50&cursor="
             + Uri.EscapeDataString(Text(first, "nextCursor")!)).ConfigureAwait(false);
         var severities = first.GetProperty("items").EnumerateArray().Concat(rest.GetProperty("items").EnumerateArray())
             .Select(record => Text(record, "severity")).ToList();
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(severities, Is.All.EqualTo("attention"));
+            Assert.That(severities, Is.All.EqualTo("Attention"));
             Assert.That(severities, Has.Count.EqualTo(first.GetProperty("report").GetProperty("counts").GetProperty("attention").GetInt32()));
             Assert.That(severities, Has.Count.GreaterThan(1), "the walk crosses a page");
         }
@@ -348,7 +348,7 @@ public sealed class EndpointTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Text(second.GetProperty("report"), "snapshotId"), Is.EqualTo(LayoutId));
-            Assert.That(Text(second.GetProperty("report"), "verdict"), Is.EqualTo("attention"));
+            Assert.That(Text(second.GetProperty("report"), "verdict"), Is.EqualTo("Attention"));
             Assert.That(Text(fresh.GetProperty("report"), "snapshotId"), Is.EqualTo(LaterId), "control: a first page follows current");
         }
     }
@@ -370,7 +370,7 @@ public sealed class EndpointTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Text(pinned.GetProperty("report"), "snapshotId"), Is.EqualTo(LayoutId));
-            Assert.That(Text(pinned.GetProperty("report"), "verdict"), Is.EqualTo("attention"));
+            Assert.That(Text(pinned.GetProperty("report"), "verdict"), Is.EqualTo("Attention"));
             Assert.That(Text(next.GetProperty("report"), "snapshotId"), Is.EqualTo(LayoutId), "the cursor with its own snapshot");
             Assert.That(Text(fresh.GetProperty("report"), "snapshotId"), Is.EqualTo(LaterId), "control: without snapshot, current");
         }
@@ -468,7 +468,7 @@ public sealed class EndpointTests
     [TestCase("limit=", "limit", "NotAnInteger")]
     [TestCase("limit=1&limit=2", "limit", "NotAnInteger")]
     [TestCase("severity=bad", "severity", "UnknownValue")]
-    [TestCase("severity=Attention", "severity", "UnknownValue")]
+    [TestCase("severity=Attention,Ok", "severity", "UnknownValue")]
     [TestCase("severity=", "severity", "UnknownValue")]
     [TestCase("cursor=garbage", "cursor", "InvalidCursor")]
     [TestCase("cursor=", "cursor", "InvalidCursor")]
@@ -508,16 +508,16 @@ public sealed class EndpointTests
     }
 
     [TestCase("/api/reports/post-upgrade/records?cursor={0}", "another report")]
-    [TestCase("/api/reports/layout/records?severity=ok&cursor={0}", "another severity")]
-    [TestCase("/api/reports/layout/records?severity=attention&snapshot=20261105T121500Z&cursor={0}", "another snapshot")]
+    [TestCase("/api/reports/layout/records?severity=Ok&cursor={0}", "another severity")]
+    [TestCase("/api/reports/layout/records?severity=Attention&snapshot=20261105T121500Z&cursor={0}", "another snapshot")]
     public async Task ACursorUsedOutsideItsWalkIsRejected(string template, string reason)
     {
         await using var host = await StartAsync(RepositoryPaths.Fixture("findings")).ConfigureAwait(false);
-        var first = await ResultAsync(host, "/api/reports/layout/records?severity=attention&limit=1").ConfigureAwait(false);
+        var first = await ResultAsync(host, "/api/reports/layout/records?severity=Attention&limit=1").ConfigureAwait(false);
         var cursor = Uri.EscapeDataString(Text(first, "nextCursor")!);
         var (status, body) = await GetAsync(host, string.Format(System.Globalization.CultureInfo.InvariantCulture,
             template, cursor)).ConfigureAwait(false);
-        var (control, _) = await GetAsync(host, "/api/reports/layout/records?severity=attention&cursor=" + cursor)
+        var (control, _) = await GetAsync(host, "/api/reports/layout/records?severity=Attention&cursor=" + cursor)
             .ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
@@ -527,8 +527,8 @@ public sealed class EndpointTests
         }
     }
 
-    [TestCase("malformed", "malformed")]
-    [TestCase("never-collected", "notCollected")]
+    [TestCase("malformed", "Malformed")]
+    [TestCase("never-collected", "NotCollected")]
     public async Task AReportWithoutRecordsReturnsAnEmptyPage(string fixture, string verdict)
     {
         await using var host = await StartAsync(RepositoryPaths.Fixture(fixture)).ConfigureAwait(false);

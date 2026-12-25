@@ -43,7 +43,7 @@ const RELOAD = 'Records will reload on the next refresh.';
 const STREAM_TOO_LARGE = "A captured stream exceeds the service's size limit.";
 
 type Report = Record<string, unknown>;
-type RecordsVerdict = 'attention' | 'clean' | 'unreadable';
+type RecordsVerdict = 'Attention' | 'Clean' | 'Unreadable';
 
 /**
  * What the service states of a reading by its verdict: the exit that verdict comes from and counts that fold to it.
@@ -52,26 +52,26 @@ type RecordsVerdict = 'attention' | 'clean' | 'unreadable';
  */
 const VERDICT_FACTS: Record<RecordsVerdict, { exitCode: number; counts: Record<string, number> }> =
   {
-    attention: { exitCode: 4, counts: { attention: 60, unreadable: 0, info: 0, ok: 20 } },
-    clean: { exitCode: 0, counts: { attention: 0, unreadable: 0, info: 20, ok: 60 } },
-    unreadable: { exitCode: 5, counts: { attention: 30, unreadable: 60, info: 0, ok: 0 } },
+    Attention: { exitCode: 4, counts: { attention: 60, unreadable: 0, info: 0, ok: 20 } },
+    Clean: { exitCode: 0, counts: { attention: 0, unreadable: 0, info: 20, ok: 60 } },
+    Unreadable: { exitCode: 5, counts: { attention: 30, unreadable: 60, info: 0, ok: 0 } },
   };
 /** The severity a row of an unfiltered page has, so a page's rows agree with its summary's verdict. */
 const ROW_SEVERITY: Record<RecordsVerdict, string> = {
-  attention: 'attention',
-  clean: 'ok',
-  unreadable: 'unreadable',
+  Attention: 'Attention',
+  Clean: 'Ok',
+  Unreadable: 'Unreadable',
 };
 
 /** A records report with records to read: a snapshot, a verdict of a reading, its exit and its counts. */
 function createRecordsReport(
-  verdict: RecordsVerdict = 'attention',
+  verdict: RecordsVerdict = 'Attention',
   snapshotId = FIRST,
   changes: Report = {},
 ): Report {
   return {
     name: 'layout',
-    kind: 'records',
+    kind: 'Records',
     verdict,
     stale: false,
     snapshotId,
@@ -83,14 +83,14 @@ function createRecordsReport(
 }
 
 const ATTENTION = createRecordsReport();
-const ATTENTION_COUNTS = VERDICT_FACTS.attention.counts;
-const CLEAN = createRecordsReport('clean');
-const NONE: Report = { name: 'layout', kind: 'records', verdict: 'notCollected', stale: false };
+const ATTENTION_COUNTS = VERDICT_FACTS.Attention.counts;
+const CLEAN = createRecordsReport('Clean');
+const NONE: Report = { name: 'layout', kind: 'Records', verdict: 'NotCollected', stale: false };
 /** A records report of a capture without records: the properties of a capture, and no counts. */
 function createUnavailableReport(verdict: string, changes: Report = {}): Report {
   return {
     name: 'layout',
-    kind: 'records',
+    kind: 'Records',
     verdict,
     stale: false,
     snapshotId: FIRST,
@@ -100,18 +100,18 @@ function createUnavailableReport(verdict: string, changes: Report = {}): Report 
     ...changes,
   };
 }
-const TIMED_OUT = createUnavailableReport('failed', {
+const TIMED_OUT = createUnavailableReport('Failed', {
   exitCode: 143,
   snapshotErrorCode: 'timed-out',
 });
-const MALFORMED = createUnavailableReport('malformed', {
+const MALFORMED = createUnavailableReport('Malformed', {
   exitCode: 0,
   snapshotErrorCode: 'stream-malformed',
 });
 const TEXT: Report = {
   name: 'layout',
-  kind: 'text',
-  verdict: 'clean',
+  kind: 'Text',
+  verdict: 'Clean',
   stale: false,
   snapshotId: FIRST,
   collectedAt: '2026-11-05T12:00:04Z',
@@ -147,7 +147,7 @@ function page(
   changes: Report = {},
   filter?: string,
 ) {
-  const severity = filter ?? ROW_SEVERITY[report['verdict'] as RecordsVerdict] ?? 'attention';
+  const severity = filter ?? ROW_SEVERITY[report['verdict'] as RecordsVerdict] ?? 'Attention';
   const rows =
     typeof ids !== 'string'
       ? ids
@@ -156,7 +156,7 @@ function page(
         : [ids];
   const counts = report['counts'] as Record<string, number> | null | undefined;
   if (counts && Object.keys(changes).length === 0) {
-    const ofSeverity = counts[severity] ?? 0;
+    const ofSeverity = counts[severity.toLowerCase()] ?? 0;
     const matching = filter
       ? ofSeverity
       : Object.values(counts).reduce((sum, count) => sum + count, 0);
@@ -316,11 +316,11 @@ describe('ReportPage', () => {
       const fixture = await openWithRecords(ATTENTION);
       const element = fixture.nativeElement as HTMLElement;
 
-      select(element, 'attention');
+      select(element, 'Attention');
       const filtered = expectRecordsRequest();
-      expect(severityOf(filtered)).toBe('attention');
+      expect(severityOf(filtered)).toBe('Attention');
       expect(snapshotOf(filtered)).toBe(FIRST);
-      filtered.flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
+      filtered.flush(filteredPage(ATTENTION, 'Attention', 'r5', 'c5'));
       await fixture.whenStable();
       const shownSeverities = Array.from(element.querySelectorAll('tbody tr td:first-child')).map(
         (cell) => cell.textContent?.trim(),
@@ -333,18 +333,18 @@ describe('ReportPage', () => {
       expect(next.request.params.keys().sort()).toEqual(['cursor', 'limit', 'snapshot']);
       expect(cursorOf(next)).toBe('c5');
       expect(snapshotOf(next)).toBe(FIRST);
-      next.flush(filteredPage(ATTENTION, 'attention', 'r6'));
+      next.flush(filteredPage(ATTENTION, 'Attention', 'r6'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r6');
       expect(text(element)).toContain('page 2');
     });
 
-    // The other filter tests select `attention`, and those of a filter that matches nothing answer without looking
+    // The other filter tests select `Attention`, and those of a filter that matches nothing answer without looking
     // at the request: a page that sent one severity for every selection would pass them all.
-    it.each(['attention', 'unreadable', 'info', 'ok'])(
+    it.each(['Attention', 'Unreadable', 'Info', 'Ok'])(
       'sends the severity %s with the pin on the first page of its filter, and again when the tick sends a refused one',
       async (severity) => {
-        const mixed = createRecordsReport('unreadable', FIRST, {
+        const mixed = createRecordsReport('Unreadable', FIRST, {
           counts: { attention: 2, unreadable: 2, info: 2, ok: 2 },
         });
         const fixture = await openWithRecords(mixed);
@@ -367,7 +367,8 @@ describe('ReportPage', () => {
         const shownSeverities = Array.from(element.querySelectorAll('tbody tr td:first-child')).map(
           (cell) => cell.textContent?.trim(),
         );
-        expect(shownSeverities).toEqual([severity, severity]);
+        const label = severity.toLowerCase();
+        expect(shownSeverities).toEqual([label, label]);
         expect(element.querySelector('select')!.value).toBe(severity);
       },
     );
@@ -422,7 +423,7 @@ describe('ReportPage', () => {
     it('leaves what it held of one report when the route opens another', async () => {
       const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
-      select(element, 'attention');
+      select(element, 'Attention');
       expectRecordsRequest().flush(FORBIDDEN, { status: 403, statusText: 'Forbidden' });
       await fixture.whenStable();
       expect(text(element)).toContain('refused by the service');
@@ -436,12 +437,12 @@ describe('ReportPage', () => {
       expect(text(element)).toContain('Loading…');
       backend
         .expectOne('/api/reports/assets')
-        .flush(answer({ ...createRecordsReport('clean', NEWER), name: 'assets' }));
+        .flush(answer({ ...createRecordsReport('Clean', NEWER), name: 'assets' }));
       // The first page of the other report is its own: unfiltered, and with no notice of rows it took the place of.
       const first = backend.expectOne((request) => request.url === '/api/reports/assets/records');
       expect(severityOf(first)).toBeNull();
       expect(snapshotOf(first)).toBe(NEWER);
-      first.flush(page({ ...createRecordsReport('clean', NEWER), name: 'assets' }, 'a1'));
+      first.flush(page({ ...createRecordsReport('Clean', NEWER), name: 'assets' }, 'a1'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/a1');
       expect(text(element)).not.toContain(NEWER_CAPTURE);
@@ -455,10 +456,10 @@ describe('ReportPage', () => {
       ) as HTMLOptionElement[];
       expect(options.map((option) => option.value)).toEqual([
         '',
-        'attention',
-        'unreadable',
-        'info',
-        'ok',
+        'Attention',
+        'Unreadable',
+        'Info',
+        'Ok',
       ]);
       expect(options.map((option) => option.textContent?.trim())).toEqual([
         'all',
@@ -477,8 +478,8 @@ describe('ReportPage', () => {
         const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
         const element = fixture.nativeElement as HTMLElement;
         const control = element.querySelector('select')!;
-        select(element, 'attention');
-        expectRecordsRequest().flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
+        select(element, 'Attention');
+        expectRecordsRequest().flush(filteredPage(ATTENTION, 'Attention', 'r5', 'c5'));
         await fixture.whenStable();
 
         control.add(new Option(value, value));
@@ -487,7 +488,7 @@ describe('ReportPage', () => {
         control.dispatchEvent(new Event('change'));
         await fixture.whenStable();
         // backend.verify() in afterEach fails on a records request this change would send.
-        expect(control.value).toBe('attention');
+        expect(control.value).toBe('Attention');
         expect(text(element)).toContain('/opt/r5');
         expect(text(element)).not.toContain(OTHER_FILTER);
         expect(button(element, 'Next').disabled).toBe(false);
@@ -495,7 +496,7 @@ describe('ReportPage', () => {
         button(element, 'Next').click();
         const next = expectRecordsRequest();
         expect(cursorOf(next)).toBe('c5');
-        next.flush(filteredPage(ATTENTION, 'attention', 'r6'));
+        next.flush(filteredPage(ATTENTION, 'Attention', 'r6'));
       },
     );
 
@@ -505,8 +506,8 @@ describe('ReportPage', () => {
       const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
       const control = element.querySelector('select')!;
-      select(element, 'attention');
-      expectRecordsRequest().flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
+      select(element, 'Attention');
+      expectRecordsRequest().flush(filteredPage(ATTENTION, 'Attention', 'r5', 'c5'));
       await fixture.whenStable();
 
       control.value = 'critical';
@@ -515,7 +516,7 @@ describe('ReportPage', () => {
       control.dispatchEvent(new Event('change'));
       await fixture.whenStable();
       // backend.verify() in afterEach fails on the unfiltered request this change would send.
-      expect(control.value).toBe('attention');
+      expect(control.value).toBe('Attention');
       expect(text(element)).toContain('/opt/r5');
       expect(text(element)).not.toContain(OTHER_FILTER);
 
@@ -531,7 +532,7 @@ describe('ReportPage', () => {
       const element = fixture.nativeElement as HTMLElement;
       expect(button(element, 'Next').disabled).toBe(false);
 
-      select(element, 'attention');
+      select(element, 'Attention');
       await fixture.whenStable();
       // The page shown is still the unfiltered one, whose cursor would walk it under the new filter's name, and
       // a line says whose records they are for as long as the new filter's page is on its way.
@@ -539,7 +540,7 @@ describe('ReportPage', () => {
       expect(text(element)).toContain('/opt/r1');
       expect(text(element)).toContain(OTHER_FILTER);
 
-      expectRecordsRequest().flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
+      expectRecordsRequest().flush(filteredPage(ATTENTION, 'Attention', 'r5', 'c5'));
       await fixture.whenStable();
       expect(button(element, 'Next').disabled).toBe(false);
       expect(text(element)).not.toContain(OTHER_FILTER);
@@ -547,7 +548,7 @@ describe('ReportPage', () => {
 
     it('sends no page with the cursor of rows of another filter, forward or back', async () => {
       // A second page with a page after it: more than 100 records.
-      const long = createRecordsReport('attention', FIRST, {
+      const long = createRecordsReport('Attention', FIRST, {
         counts: { attention: 101, unreadable: 0, info: 0, ok: 0 },
       });
       const fixture = await openWithRecords(long, 'r1', 'c1');
@@ -556,7 +557,7 @@ describe('ReportPage', () => {
       expectRecordsRequest().flush(page(long, 'r2', 'c2'));
       await fixture.whenStable();
 
-      select(element, 'attention');
+      select(element, 'Attention');
       const filtered = expectRecordsRequest();
       await fixture.whenStable();
       expect(button(element, 'Previous').disabled).toBe(true);
@@ -566,14 +567,14 @@ describe('ReportPage', () => {
       button(element, 'Previous').dispatchEvent(new Event('click'));
       expectNoRecordsRequest();
       expect(filtered.cancelled).toBe(false);
-      filtered.flush(filteredPage(long, 'attention', 'r5'));
+      filtered.flush(filteredPage(long, 'Attention', 'r5'));
     });
   });
 
   describe('the report shown is the latest one answered', () => {
     it.each<[RecordsVerdict, RecordsVerdict]>([
-      ['attention', 'clean'],
-      ['clean', 'attention'],
+      ['Attention', 'Clean'],
+      ['Clean', 'Attention'],
     ])(
       'drops the rows of a capture read as %s when a refresh reads the same capture as %s, and asks for its first page',
       async (before, after) => {
@@ -586,7 +587,7 @@ describe('ReportPage', () => {
         ticks.next();
         expectReportRequest().flush(answer(createRecordsReport(after)));
         await fixture.whenStable();
-        expect(badge(element)).toBe(after === 'clean' ? 'Clean' : 'Needs attention');
+        expect(badge(element)).toBe(after === 'Clean' ? 'Clean' : 'Needs attention');
         expect(text(element)).not.toContain('/opt/');
         expect(text(element)).toContain('Loading records…');
 
@@ -666,7 +667,7 @@ describe('ReportPage', () => {
       await fixture.whenStable();
 
       ticks.next();
-      expectReportRequest().flush(answer(createRecordsReport('clean', NEWER)));
+      expectReportRequest().flush(answer(createRecordsReport('Clean', NEWER)));
       await fixture.whenStable();
       expect(badge(element)).toBe('Clean');
       expect(text(element)).not.toContain('/opt/');
@@ -677,7 +678,7 @@ describe('ReportPage', () => {
       const first = expectRecordsRequest();
       expect(snapshotOf(first)).toBe(NEWER);
       expect(cursorOf(first)).toBeNull();
-      first.flush(page(createRecordsReport('clean', NEWER), 'r9', 'c9'));
+      first.flush(page(createRecordsReport('Clean', NEWER), 'r9', 'c9'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r9');
       expect(text(element)).toContain('page 1');
@@ -686,7 +687,7 @@ describe('ReportPage', () => {
 
       // The notice is of the first page: the next move ends it.
       button(element, 'Next').click();
-      expectRecordsRequest().flush(page(createRecordsReport('clean', NEWER), 'r10'));
+      expectRecordsRequest().flush(page(createRecordsReport('Clean', NEWER), 'r10'));
       await fixture.whenStable();
       expect(text(element)).toContain('page 2');
       expect(text(element)).not.toContain(NEWER_CAPTURE);
@@ -696,17 +697,17 @@ describe('ReportPage', () => {
       const fixture = await openWithRecords(CLEAN, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
       ticks.next();
-      expectReportRequest().flush(answer(createRecordsReport('attention', NEWER)));
+      expectReportRequest().flush(answer(createRecordsReport('Attention', NEWER)));
       await fixture.whenStable();
       const first = expectRecordsRequest();
 
-      select(element, 'attention');
+      select(element, 'Attention');
       expect(first.cancelled).toBe(true);
       const filtered = expectRecordsRequest();
       expect(snapshotOf(filtered)).toBe(NEWER);
-      expect(severityOf(filtered)).toBe('attention');
+      expect(severityOf(filtered)).toBe('Attention');
       expect(cursorOf(filtered)).toBeNull();
-      filtered.flush(page(createRecordsReport('attention', NEWER), 'r9'));
+      filtered.flush(page(createRecordsReport('Attention', NEWER), 'r9'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r9');
       // The first page is the one the reader asked for, and says nothing of rows it took the place of.
@@ -716,18 +717,18 @@ describe('ReportPage', () => {
     it('keeps the filter selected across captures', async () => {
       const fixture = await openWithRecords(ATTENTION);
       const element = fixture.nativeElement as HTMLElement;
-      select(element, 'attention');
-      expectRecordsRequest().flush(filteredPage(ATTENTION, 'attention', 'r5'));
+      select(element, 'Attention');
+      expectRecordsRequest().flush(filteredPage(ATTENTION, 'Attention', 'r5'));
       await fixture.whenStable();
 
       ticks.next();
-      expectReportRequest().flush(answer(createRecordsReport('attention', NEWER)));
+      expectReportRequest().flush(answer(createRecordsReport('Attention', NEWER)));
       const first = expectRecordsRequest();
       expect(snapshotOf(first)).toBe(NEWER);
-      expect(severityOf(first)).toBe('attention');
-      first.flush(page(createRecordsReport('attention', NEWER), 'r9'));
+      expect(severityOf(first)).toBe('Attention');
+      first.flush(page(createRecordsReport('Attention', NEWER), 'r9'));
       await fixture.whenStable();
-      expect(element.querySelector('select')!.value).toBe('attention');
+      expect(element.querySelector('select')!.value).toBe('Attention');
       expect(text(element)).toContain(NEWER_CAPTURE);
     });
 
@@ -736,7 +737,7 @@ describe('ReportPage', () => {
       const element = fixture.nativeElement as HTMLElement;
 
       ticks.next();
-      expectReportRequest().flush(answer(createRecordsReport('attention', NEWER)));
+      expectReportRequest().flush(answer(createRecordsReport('Attention', NEWER)));
       expectRecordsRequest().flush(QUOTA, TOO_MANY);
       await fixture.whenStable();
       expect(badge(element)).toBe('Needs attention');
@@ -749,7 +750,7 @@ describe('ReportPage', () => {
       const again = expectRecordsRequest();
       expect(snapshotOf(again)).toBe(NEWER);
       expect(cursorOf(again)).toBeNull();
-      again.flush(page(createRecordsReport('attention', NEWER), 'r9'));
+      again.flush(page(createRecordsReport('Attention', NEWER), 'r9'));
       await fixture.whenStable();
       expect(text(element)).not.toContain(THROTTLED);
       expect(text(element)).toContain('/opt/r9');
@@ -886,7 +887,7 @@ describe('ReportPage', () => {
         expect(control.disabled).toBe(true);
         expect(element.querySelector('button')).toBeNull();
 
-        select(element, 'attention');
+        select(element, 'Attention');
         await fixture.whenStable();
         expectNoRecordsRequest();
       },
@@ -894,10 +895,10 @@ describe('ReportPage', () => {
 
     // The service sends counts with the three verdicts of a reading alone. A report that carries them under
     // another verdict is still no reading: its verdict says that the records are not there to read.
-    it.each(['usageError', 'failed', 'notCollected', 'malformed'])(
+    it.each(['UsageError', 'Failed', 'NotCollected', 'Malformed'])(
       'reads no records of a report whose verdict is %s, whatever counts it carries',
       async (verdict) => {
-        const fixture = await open(createRecordsReport('clean', FIRST, { verdict }));
+        const fixture = await open(createRecordsReport('Clean', FIRST, { verdict }));
         const element = fixture.nativeElement as HTMLElement;
         // backend.verify() in afterEach fails on a records request.
         expect(element.querySelector('select')!.disabled).toBe(true);
@@ -913,7 +914,7 @@ describe('ReportPage', () => {
       expect(text(element)).toContain(NOT_COLLECTED);
 
       // A change the disabled control would not send, as a script could: it selects the filter of the next reading.
-      select(element, 'attention');
+      select(element, 'Attention');
       await fixture.whenStable();
       expectNoRecordsRequest();
 
@@ -922,7 +923,7 @@ describe('ReportPage', () => {
       expectReportRequest().flush(answer(ATTENTION));
       const first = expectRecordsRequest();
       expect(snapshotOf(first)).toBe(FIRST);
-      expect(severityOf(first)).toBe('attention');
+      expect(severityOf(first)).toBe('Attention');
       first.flush(page(ATTENTION, 'r1'));
       await fixture.whenStable();
       expect(control.disabled).toBe(false);
@@ -935,7 +936,7 @@ describe('ReportPage', () => {
       const element = fixture.nativeElement as HTMLElement;
       ticks.next();
       expectReportRequest().flush(
-        answer({ ...createRecordsReport('clean', NEWER), name: 'assets' }),
+        answer({ ...createRecordsReport('Clean', NEWER), name: 'assets' }),
       );
       await fixture.whenStable();
       // backend.verify() in afterEach fails on a first page of the other report.
@@ -953,7 +954,7 @@ describe('ReportPage', () => {
       ['a kind that is no string', { ...ATTENTION, kind: 7 }],
       ['no verdict', { ...ATTENTION, verdict: undefined }],
       ['an empty verdict', { ...ATTENTION, verdict: '' }],
-      ['a verdict that is no string', { ...ATTENTION, verdict: ['clean'] }],
+      ['a verdict that is no string', { ...ATTENTION, verdict: ['Clean'] }],
       ['no stale', { ...ATTENTION, stale: undefined }],
       ['a stale that is no boolean', { ...ATTENTION, stale: 'false' }],
       ['a snapshot that is a list', { ...ATTENTION, snapshotId: [] }],
@@ -999,7 +1000,7 @@ describe('ReportPage', () => {
         const fixture = await openWithRecords(ATTENTION);
         const element = fixture.nativeElement as HTMLElement;
         ticks.next();
-        expectReportRequest().flush(answer(createRecordsReport('clean', snapshotId)));
+        expectReportRequest().flush(answer(createRecordsReport('Clean', snapshotId)));
         await fixture.whenStable();
         expectNoRecordsRequest();
         expect(text(element)).toContain(`${REFRESH_FAILED} ${INVALID_ANSWER}`);
@@ -1008,10 +1009,10 @@ describe('ReportPage', () => {
         expect(text(element)).not.toContain('Loading');
 
         ticks.next();
-        expectReportRequest().flush(answer(createRecordsReport('clean', NEWER)));
+        expectReportRequest().flush(answer(createRecordsReport('Clean', NEWER)));
         const first = expectRecordsRequest();
         expect(snapshotOf(first)).toBe(NEWER);
-        first.flush(page(createRecordsReport('clean', NEWER), 'r9'));
+        first.flush(page(createRecordsReport('Clean', NEWER), 'r9'));
         await fixture.whenStable();
         expect(badge(element)).toBe('Clean');
         expect(text(element)).toContain('/opt/r9');
@@ -1043,7 +1044,7 @@ describe('ReportPage', () => {
     // Each change is one property of the page's summary, the report's being as `ATTENTION` has it.
     it.each<[string, Report]>([
       ['name', { name: 'assets' }],
-      ['kind', { kind: 'text' }],
+      ['kind', { kind: 'Text' }],
       ['snapshotId', { snapshotId: NEWER }],
       ['collectedAt', { collectedAt: '2026-11-05T12:00:05Z' }],
       ['collectedAt, omitted', { collectedAt: undefined }],
@@ -1051,7 +1052,7 @@ describe('ReportPage', () => {
       ['atrVersion, null', { atrVersion: null }],
       ['exitCode', { exitCode: 5 }],
       ['exitCode, null', { exitCode: null }],
-      ['verdict', { verdict: 'unreadable' }],
+      ['verdict', { verdict: 'Unreadable' }],
       ['snapshotErrorCode', { snapshotErrorCode: 'exit-fold-mismatch' }],
       ['counts, omitted', { counts: undefined }],
       ['counts.attention', { counts: { ...ATTENTION_COUNTS, attention: 61 } }],
@@ -1099,7 +1100,7 @@ describe('ReportPage', () => {
       const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
       button(element, 'Next').click();
-      expectRecordsRequest().flush(page(ATTENTION, 'r2', undefined, { verdict: 'clean' }));
+      expectRecordsRequest().flush(page(ATTENTION, 'r2', undefined, { verdict: 'Clean' }));
       await fixture.whenStable();
       expect(text(element)).toContain(DISAGREEMENT);
       expect(text(element)).not.toContain('/opt/');
@@ -1131,7 +1132,7 @@ describe('ReportPage', () => {
       const first = expectRecordsRequest();
       ticks.next();
       const refresh = expectReportRequest();
-      first.flush(page(ATTENTION, 'r1', undefined, { verdict: 'clean' }));
+      first.flush(page(ATTENTION, 'r1', undefined, { verdict: 'Clean' }));
       await fixture.whenStable();
       expect(text(element)).toContain(DISAGREEMENT);
 
@@ -1261,7 +1262,7 @@ describe('ReportPage', () => {
       expectRecordsRequest().flush(QUOTA, TOO_MANY);
       await fixture.whenStable();
 
-      select(element, 'attention');
+      select(element, 'Attention');
       const filtered = expectRecordsRequest();
       expect(cursorOf(filtered)).toBeNull();
       await fixture.whenStable();
@@ -1273,7 +1274,7 @@ describe('ReportPage', () => {
       expectReportRequest().flush(answer(ATTENTION));
       await fixture.whenStable();
       expect(filtered.cancelled).toBe(false);
-      filtered.flush(filteredPage(ATTENTION, 'attention', 'r5'));
+      filtered.flush(filteredPage(ATTENTION, 'Attention', 'r5'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r5');
     });
@@ -1282,7 +1283,7 @@ describe('ReportPage', () => {
       const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
 
-      select(element, 'attention');
+      select(element, 'Attention');
       expectRecordsRequest().flush(QUOTA, TOO_MANY);
       await fixture.whenStable();
       expect(text(element)).toContain(THROTTLED);
@@ -1296,9 +1297,9 @@ describe('ReportPage', () => {
 
       ticks.next();
       const again = expectRecordsRequest();
-      expect(severityOf(again)).toBe('attention');
+      expect(severityOf(again)).toBe('Attention');
       expect(cursorOf(again)).toBeNull();
-      again.flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
+      again.flush(filteredPage(ATTENTION, 'Attention', 'r5', 'c5'));
       await fixture.whenStable();
       expect(text(element)).not.toContain(THROTTLED);
       expect(text(element)).not.toContain(OTHER_FILTER);
@@ -1308,7 +1309,7 @@ describe('ReportPage', () => {
       button(element, 'Next').click();
       const next = expectRecordsRequest();
       expect(cursorOf(next)).toBe('c5');
-      next.flush(filteredPage(ATTENTION, 'attention', 'r6'));
+      next.flush(filteredPage(ATTENTION, 'Attention', 'r6'));
     });
 
     it('says that the service limits the key when its first read of the report is refused with a 429, and recovers', async () => {
@@ -1496,19 +1497,19 @@ describe('ReportPage', () => {
       button(element, 'Next').click();
       expectRecordsRequest().flush(QUOTA, TOO_MANY);
       await fixture.whenStable();
-      refresh.flush(answer(createRecordsReport('clean', NEWER)));
+      refresh.flush(answer(createRecordsReport('Clean', NEWER)));
       await fixture.whenStable();
       expect(text(element)).not.toContain(THROTTLED);
       const first = expectRecordsRequest();
       expect(snapshotOf(first)).toBe(NEWER);
       expect(cursorOf(first)).toBeNull();
-      first.flush(page(createRecordsReport('clean', NEWER), 'r9'));
+      first.flush(page(createRecordsReport('Clean', NEWER), 'r9'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r9');
 
       ticks.next();
       expectNoRecordsRequest();
-      expectReportRequest().flush(answer(createRecordsReport('clean', NEWER)));
+      expectReportRequest().flush(answer(createRecordsReport('Clean', NEWER)));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r9');
     });
@@ -1662,11 +1663,11 @@ describe('ReportPage', () => {
       const element = fixture.nativeElement as HTMLElement;
       expectRecordsRequest().flush(page(ATTENTION, 'r1'));
       await fixture.whenStable();
-      select(element, 'attention');
-      expectRecordsRequest().flush(filteredPage(ATTENTION, 'attention', 'r1', 'c1'));
+      select(element, 'Attention');
+      expectRecordsRequest().flush(filteredPage(ATTENTION, 'Attention', 'r1', 'c1'));
       await fixture.whenStable();
       button(element, 'Next').click();
-      expectRecordsRequest().flush(filteredPage(ATTENTION, 'attention', 'r2'));
+      expectRecordsRequest().flush(filteredPage(ATTENTION, 'Attention', 'r2'));
       await fixture.whenStable();
 
       ticks.next();
@@ -1676,7 +1677,7 @@ describe('ReportPage', () => {
       expect(text(element)).not.toContain(REFRESH_FAILED);
       expect(text(element)).toContain('page 2');
       expect(text(element)).toContain('/opt/r2');
-      expect(element.querySelector('select')!.value).toBe('attention');
+      expect(element.querySelector('select')!.value).toBe('Attention');
       expect(button(element, 'Previous').disabled).toBe(false);
 
       // A refresh inside the Retry-After sends nothing; the one after it reads the report.
@@ -1725,11 +1726,11 @@ describe('ReportPage', () => {
       expectRecordsRequest().flush(BUSY, UNAVAILABLE);
       await fixture.whenStable();
 
-      select(element, 'attention');
+      select(element, 'Attention');
       const asked = expectRecordsRequest();
       expect(cursorOf(asked)).toBeNull();
-      expect(severityOf(asked)).toBe('attention');
-      asked.flush(filteredPage(ATTENTION, 'attention', 'r3'));
+      expect(severityOf(asked)).toBe('Attention');
+      asked.flush(filteredPage(ATTENTION, 'Attention', 'r3'));
       await fixture.whenStable();
       expect(text(element)).not.toContain(SERVICE_BUSY);
       expect(text(element)).toContain('/opt/r3');
@@ -1961,10 +1962,10 @@ describe('ReportPage', () => {
         ticks.next();
         expectReportRequest().flush(BUSY, UNAVAILABLE);
         await fixture.whenStable();
-        select(element, 'attention');
+        select(element, 'Attention');
         const asked = expectRecordsRequest();
-        expect(severityOf(asked)).toBe('attention');
-        asked.flush(filteredPage(ATTENTION, 'attention', 'r3'));
+        expect(severityOf(asked)).toBe('Attention');
+        asked.flush(filteredPage(ATTENTION, 'Attention', 'r3'));
         await fixture.whenStable();
         expect(text(element)).toContain('/opt/r3');
         later(5);
@@ -2123,11 +2124,11 @@ describe('ReportPage', () => {
 
       // Another state of the report ends the walk, and the failure of a page of it with the walk.
       ticks.next();
-      expectReportRequest().flush(answer(createRecordsReport('attention', NEWER)));
+      expectReportRequest().flush(answer(createRecordsReport('Attention', NEWER)));
       await fixture.whenStable();
       expect(text(element)).not.toContain('refused by the service');
       expect(text(element)).toContain('Loading records…');
-      expectRecordsRequest().flush(page(createRecordsReport('attention', NEWER), 'r9'));
+      expectRecordsRequest().flush(page(createRecordsReport('Attention', NEWER), 'r9'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r9');
     });
@@ -2157,26 +2158,26 @@ describe('ReportPage', () => {
       async (_name, body, init, line) => {
         const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
         const element = fixture.nativeElement as HTMLElement;
-        select(element, 'attention');
+        select(element, 'Attention');
         expectRecordsRequest().flush(body, init);
         await fixture.whenStable();
         expect(text(element)).toContain(line);
         expect(text(element)).toContain('/opt/r1');
         expect(text(element)).toContain(OTHER_FILTER);
         expect(button(element, 'Next').disabled).toBe(true);
-        expect(element.querySelector('select')!.value).toBe('attention');
+        expect(element.querySelector('select')!.value).toBe('Attention');
 
         ticks.next();
         expectNoRecordsRequest();
         expectReportRequest().flush(answer(ATTENTION));
         const again = expectRecordsRequest();
-        expect(severityOf(again)).toBe('attention');
+        expect(severityOf(again)).toBe('Attention');
         expect(cursorOf(again)).toBeNull();
         expect(snapshotOf(again)).toBe(FIRST);
         await fixture.whenStable();
         // The rows of the filter before stay until those of the filter selected arrive.
         expect(text(element)).toContain('/opt/r1');
-        again.flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
+        again.flush(filteredPage(ATTENTION, 'Attention', 'r5', 'c5'));
         await fixture.whenStable();
         expect(text(element)).toContain('/opt/r5');
         expect(text(element)).not.toContain(line);
@@ -2390,13 +2391,13 @@ describe('ReportPage', () => {
       button(element, 'Next').click();
       expectRecordsRequest().flush(GONE, { status: 410, statusText: 'Gone' });
       await fixture.whenStable();
-      expectReportRequest().flush(answer(createRecordsReport('attention', NEWER)));
+      expectReportRequest().flush(answer(createRecordsReport('Attention', NEWER)));
       await fixture.whenStable();
 
       const restart = expectRecordsRequest();
       expect(cursorOf(restart)).toBeNull();
       expect(snapshotOf(restart)).toBe(NEWER);
-      restart.flush(page(createRecordsReport('attention', NEWER), 'r9', 'c9'));
+      restart.flush(page(createRecordsReport('Attention', NEWER), 'r9', 'c9'));
       await fixture.whenStable();
       expect(text(element)).toContain(NEWER_CAPTURE);
       expect(text(element)).not.toContain(SAME_CAPTURE);
@@ -2404,9 +2405,9 @@ describe('ReportPage', () => {
       expect(text(element)).toContain('/opt/r9');
 
       // A filter change ends the notice as a move does.
-      select(element, 'attention');
+      select(element, 'Attention');
       expectRecordsRequest().flush(
-        filteredPage(createRecordsReport('attention', NEWER), 'attention', 'r5'),
+        filteredPage(createRecordsReport('Attention', NEWER), 'Attention', 'r5'),
       );
       await fixture.whenStable();
       expect(text(element)).not.toContain(NEWER_CAPTURE);
@@ -2478,7 +2479,7 @@ describe('ReportPage', () => {
       expect(refresh.cancelled).toBe(true);
       backend
         .expectOne('/api/reports/assets')
-        .flush(answer({ ...createRecordsReport('clean', NEWER), name: 'assets' }));
+        .flush(answer({ ...createRecordsReport('Clean', NEWER), name: 'assets' }));
       const first = backend.expectOne((request) => request.url === '/api/reports/assets/records');
       first.flush(QUOTA, TOO_MANY);
       await fixture.whenStable();
@@ -2598,7 +2599,7 @@ describe('ReportPage', () => {
         const element = fixture.nativeElement as HTMLElement;
         ticks.next();
         const refresh = expectReportRequest();
-        select(element, 'attention');
+        select(element, 'Attention');
         expectRecordsRequest().flush(body, init);
         await fixture.whenStable();
 
@@ -2612,9 +2613,9 @@ describe('ReportPage', () => {
         expectReportRequest().flush(answer({ ...ATTENTION, stale: true }));
         const again = expectRecordsRequest();
         expect(snapshotOf(again)).toBe(FIRST);
-        expect(severityOf(again)).toBe('attention');
+        expect(severityOf(again)).toBe('Attention');
         expect(cursorOf(again)).toBeNull();
-        again.flush(filteredPage(ATTENTION, 'attention', 'r5'));
+        again.flush(filteredPage(ATTENTION, 'Attention', 'r5'));
         await fixture.whenStable();
         expect(text(element)).toContain('/opt/r5');
       },
@@ -2623,8 +2624,8 @@ describe('ReportPage', () => {
     // What a failed first page waits for is the tick on the same report. Another state of the report, and a page
     // the reader asks for, are read at once.
     it.each<[string, Report]>([
-      ['a newer capture', createRecordsReport('attention', NEWER)],
-      ['another verdict of the same capture', createRecordsReport('unreadable')],
+      ['a newer capture', createRecordsReport('Attention', NEWER)],
+      ['another verdict of the same capture', createRecordsReport('Unreadable')],
     ])(
       'reads the first page at once when a refresh answers %s after a refused pin',
       async (_name, changed) => {
@@ -2653,10 +2654,10 @@ describe('ReportPage', () => {
       expectRecordsRequest().flush(refusedField('snapshot', 'no such snapshot'), BAD_REQUEST);
       await fixture.whenStable();
 
-      select(element, 'attention');
+      select(element, 'Attention');
       const filtered = expectRecordsRequest();
-      expect(severityOf(filtered)).toBe('attention');
-      filtered.flush(filteredPage(ATTENTION, 'attention', 'r5'));
+      expect(severityOf(filtered)).toBe('Attention');
+      filtered.flush(filteredPage(ATTENTION, 'Attention', 'r5'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r5');
       expect(text(element)).not.toContain('no such snapshot');
@@ -2665,7 +2666,7 @@ describe('ReportPage', () => {
     it('drops the rows of the filter before when the pin of a new filter is refused, and reads that filter on the tick', async () => {
       const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
-      select(element, 'attention');
+      select(element, 'Attention');
       expectRecordsRequest().flush(refusedField('snapshot', 'no such snapshot'), BAD_REQUEST);
       await fixture.whenStable();
       expectNoReportRequest();
@@ -2674,11 +2675,11 @@ describe('ReportPage', () => {
       expect(text(element)).not.toContain(OTHER_FILTER);
 
       ticks.next();
-      expectReportRequest().flush(answer(createRecordsReport('attention', NEWER)));
+      expectReportRequest().flush(answer(createRecordsReport('Attention', NEWER)));
       const first = expectRecordsRequest();
-      expect(severityOf(first)).toBe('attention');
+      expect(severityOf(first)).toBe('Attention');
       expect(snapshotOf(first)).toBe(NEWER);
-      first.flush(filteredPage(createRecordsReport('attention', NEWER), 'attention', 'r5'));
+      first.flush(filteredPage(createRecordsReport('Attention', NEWER), 'Attention', 'r5'));
       await fixture.whenStable();
       expect(text(element)).not.toContain('no such snapshot');
       expect(text(element)).toContain('/opt/r5');
@@ -2691,10 +2692,10 @@ describe('ReportPage', () => {
 
     // Exits 4 and 5 can come without a row, and the counts are of the capture, not of the filter.
     it.each<[RecordsVerdict, string | undefined]>([
-      ['clean', undefined],
-      ['attention', undefined],
-      ['unreadable', undefined],
-      ['attention', 'attention'],
+      ['Clean', undefined],
+      ['Attention', undefined],
+      ['Unreadable', undefined],
+      ['Attention', 'Attention'],
     ])(
       'says "No records." under a reading read as %s whose counts are all zero, under the filter %s',
       async (verdict, severity) => {
@@ -2715,11 +2716,11 @@ describe('ReportPage', () => {
     it('says that no records match the filter shown under a reading that has records', async () => {
       const fixture = await openWithRecords(ATTENTION);
       const element = fixture.nativeElement as HTMLElement;
-      select(element, 'unreadable');
+      select(element, 'Unreadable');
       await fixture.whenStable();
       // The rows shown are still the unfiltered ones.
       expect(text(element)).not.toContain('No records');
-      expectRecordsRequest().flush(filteredPage(ATTENTION, 'unreadable', []));
+      expectRecordsRequest().flush(filteredPage(ATTENTION, 'Unreadable', []));
       await fixture.whenStable();
       expect(text(element)).toContain('No records match this filter.');
       expect(text(element)).not.toContain('No records.');
@@ -2743,13 +2744,13 @@ describe('ReportPage', () => {
     it('names the filter of an empty page while another filter is selected', async () => {
       const fixture = await openWithRecords(ATTENTION);
       const element = fixture.nativeElement as HTMLElement;
-      select(element, 'unreadable');
-      expectRecordsRequest().flush(filteredPage(ATTENTION, 'unreadable', []));
+      select(element, 'Unreadable');
+      expectRecordsRequest().flush(filteredPage(ATTENTION, 'Unreadable', []));
       await fixture.whenStable();
       expect(text(element)).toContain('No records match this filter.');
 
       // The selector shows the filter the service refused, and "this filter" would read as that one.
-      select(element, 'attention');
+      select(element, 'Attention');
       expectRecordsRequest().flush(QUOTA, TOO_MANY);
       await fixture.whenStable();
       expect(text(element)).toContain('No records match the unreadable filter.');
@@ -2757,7 +2758,7 @@ describe('ReportPage', () => {
       expect(text(element)).toContain(OTHER_FILTER);
 
       ticks.next();
-      expectRecordsRequest().flush(filteredPage(ATTENTION, 'attention', 'r5'));
+      expectRecordsRequest().flush(filteredPage(ATTENTION, 'Attention', 'r5'));
       await fixture.whenStable();
       expect(text(element)).toContain('/opt/r5');
       expect(text(element)).not.toContain('No records match');
@@ -2772,25 +2773,25 @@ describe('ReportPage', () => {
       ],
       [
         'a collection that failed',
-        createUnavailableReport('failed'),
+        createUnavailableReport('Failed'),
         'Collection failed. Records are unavailable.',
         undefined,
       ],
       [
         'a usage error',
-        createUnavailableReport('usageError', { exitCode: 2 }),
+        createUnavailableReport('UsageError', { exitCode: 2 }),
         'The command reported a usage error. Records are unavailable.',
         undefined,
       ],
       [
         'a stream past the bound',
-        createUnavailableReport('malformed', { snapshotErrorCode: 'stream-too-large' }),
+        createUnavailableReport('Malformed', { snapshotErrorCode: 'stream-too-large' }),
         `${STREAM_TOO_LARGE} Records are unavailable.`,
         'stream-too-large',
       ],
       [
         'a capture without its meta',
-        createUnavailableReport('malformed', { snapshotErrorCode: 'meta-missing' }),
+        createUnavailableReport('Malformed', { snapshotErrorCode: 'meta-missing' }),
         'The capture is malformed. Records are unavailable.',
         'meta-missing',
       ],
@@ -2836,7 +2837,7 @@ describe('ReportPage', () => {
 
     it('says of a failure that did not time out that collection failed, whatever its code', async () => {
       const fixture = await open(
-        createUnavailableReport('failed', { snapshotErrorCode: 'stream-too-large' }),
+        createUnavailableReport('Failed', { snapshotErrorCode: 'stream-too-large' }),
       );
       expect(text(fixture.nativeElement as HTMLElement)).toContain(
         'Collection failed. Records are unavailable.',
@@ -2862,7 +2863,7 @@ describe('ReportPage', () => {
     it.each(['degraded', 'constructor', '__proto__'])(
       'shows the verdict %s as an unknown verdict with the token, and says nothing of its records',
       async (verdict) => {
-        const fixture = await open(createRecordsReport('clean', FIRST, { verdict }));
+        const fixture = await open(createRecordsReport('Clean', FIRST, { verdict }));
         const element = fixture.nativeElement as HTMLElement;
         // backend.verify() in afterEach fails on a records request: a verdict the client does not know is no reading.
         const label = element.querySelector('app-verdict-badge span');
@@ -2884,7 +2885,7 @@ describe('ReportPage', () => {
         const { text: _text, ...report } = TEXT;
         const fixture = await open({
           ...report,
-          verdict: 'malformed',
+          verdict: 'Malformed',
           snapshotErrorCode: 'stream-too-large',
           ...changes,
         });
@@ -2899,7 +2900,7 @@ describe('ReportPage', () => {
     );
 
     it('says that a text report was not collected, that a collected one wrote nothing, and that a damaged one has no output', async () => {
-      const fixture = await open({ ...NONE, kind: 'text' });
+      const fixture = await open({ ...NONE, kind: 'Text' });
       const element = fixture.nativeElement as HTMLElement;
       expect(text(element)).toContain(NOT_COLLECTED);
       expect(text(element)).not.toContain('wrote nothing');
@@ -2918,7 +2919,7 @@ describe('ReportPage', () => {
       expectReportRequest().flush(
         answer({
           ...lost,
-          verdict: 'malformed',
+          verdict: 'Malformed',
           snapshotErrorCode: 'meta-missing',
           snapshotId: NEWER,
         }),
@@ -2992,7 +2993,7 @@ describe('ReportPage, when a sign-out ends its reads', () => {
 
   it('sends the first page of a filter again on the tick after a sign-out the service refused, and nothing while it waits', async () => {
     const control = element.querySelector('select')!;
-    control.value = 'attention';
+    control.value = 'Attention';
     control.dispatchEvent(new Event('change'));
     const filtered = expectRecordsRequest();
 
@@ -3012,9 +3013,9 @@ describe('ReportPage, when a sign-out ends its reads', () => {
     ticks.next();
     backend.expectNone('/api/reports/layout');
     const again = expectRecordsRequest();
-    expect(again.request.params.get('severity')).toBe('attention');
+    expect(again.request.params.get('severity')).toBe('Attention');
     expect(again.request.params.get('cursor')).toBeNull();
-    again.flush(filteredPage(ATTENTION, 'attention', 'r5', 'c5'));
+    again.flush(filteredPage(ATTENTION, 'Attention', 'r5', 'c5'));
     await fixture.whenStable();
     expect(element.textContent).toContain('/opt/r5');
     expect(element.textContent).not.toContain(OTHER_FILTER);
@@ -3094,7 +3095,7 @@ describe('ReportPage, when a sign-out ends its reads', () => {
 
   it('says that records reload on the next refresh after a sign-out ended a first page, and that they are loading once the tick sends it', async () => {
     ticks.next();
-    backend.expectOne('/api/reports/layout').flush(answer(createRecordsReport('attention', NEWER)));
+    backend.expectOne('/api/reports/layout').flush(answer(createRecordsReport('Attention', NEWER)));
     const first = expectRecordsRequest();
     await fixture.whenStable();
     expect(element.textContent).toContain('Loading records…');
@@ -3116,16 +3117,16 @@ describe('ReportPage, when a sign-out ends its reads', () => {
     // The page is on its way as any first page is: the tick after it reads the report and leaves it to finish.
     ticks.next();
     backend.expectNone(isRecords);
-    backend.expectOne('/api/reports/layout').flush(answer(createRecordsReport('attention', NEWER)));
+    backend.expectOne('/api/reports/layout').flush(answer(createRecordsReport('Attention', NEWER)));
     expect(again.cancelled).toBe(false);
-    again.flush(page(createRecordsReport('attention', NEWER), 'r9'));
+    again.flush(page(createRecordsReport('Attention', NEWER), 'r9'));
     await fixture.whenStable();
     expect(element.textContent).toContain('/opt/r9');
   });
 
   it('sends no read once the key page is open', async () => {
     const control = element.querySelector('select')!;
-    control.value = 'attention';
+    control.value = 'Attention';
     control.dispatchEvent(new Event('change'));
     const filtered = expectRecordsRequest();
 

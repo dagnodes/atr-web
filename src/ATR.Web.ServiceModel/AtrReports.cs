@@ -40,7 +40,7 @@ public sealed class GetAtrReportResponse : IHasResponseStatus
     public ResponseStatus? ResponseStatus { get; set; }
 }
 
-/// <summary><c>GET /api/reports/{report}/records</c>, for a report of kind <c>records</c>.</summary>
+/// <summary><c>GET /api/reports/{report}/records</c>, for a report of kind <c>Records</c>.</summary>
 public sealed class QueryAtrReportRecords
 {
     public required string Report { get; set; }

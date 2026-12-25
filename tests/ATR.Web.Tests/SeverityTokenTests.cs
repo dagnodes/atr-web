@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.Json;
 using ATR.Web.Platform.Paging;
@@ -9,9 +10,10 @@ using DagNodes.ATR.Contracts.Records;
 
 namespace ATR.Web.Tests;
 
-/// <summary>One severity has one token wherever it is spelled: in the record stream the library decodes, in the JSON
-/// of a response, in the cursor and in the <c>severity</c> parameter. <see cref="AtrRecordSeverities"/> holds the
-/// token; each of these readers is walked with every severity.</summary>
+/// <summary>One severity has one token wherever the API spells it: in the JSON of a response, in the cursor and in
+/// the <c>severity</c> parameter. The token is the member's name, and <see cref="AtrRecordSeverities"/> holds it; the
+/// record stream the library decodes has the same names in lower case. Each of these readers is walked with every
+/// severity.</summary>
 [TestFixture]
 [Category("Contract")]
 public sealed class SeverityTokenTests
@@ -26,7 +28,7 @@ public sealed class SeverityTokenTests
     public async Task ReadOptionsAsync() => _options = await TestHost.SerializerOptionsAsync().ConfigureAwait(false);
 
     [TestCaseSource(nameof(Severities))]
-    public void ASeverityHasOneTokenInTheStreamTheResponseTheCursorAndTheParameter(AtrRecordSeverity severity)
+    public void ASeverityHasOneTokenInTheResponseTheCursorAndTheParameter(AtrRecordSeverity severity)
     {
         var token = AtrRecordSeverities.Token(severity);
         var codec = new RecordCursorCodec(new CursorCodec(new byte[32]));
@@ -36,7 +38,7 @@ public sealed class SeverityTokenTests
         var (resumed, _) = QueryValidation.Validate("layout", null, null, cursor, null, codec);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(RecordSeverities.TryParse(Encoding.ASCII.GetBytes(token)) is { } decoded
+            Assert.That(RecordSeverities.TryParse(Encoding.ASCII.GetBytes(StreamToken(severity))) is { } decoded
                 ? AtrRecordSeverities.From(decoded)
                 : (AtrRecordSeverity?)null, Is.EqualTo(severity), "the stream's decoder");
             Assert.That(JsonSerializer.Serialize(severity, _options), Is.EqualTo($"\"{token}\""), "the response");
@@ -47,6 +49,21 @@ public sealed class SeverityTokenTests
             Assert.That(errors, Is.Empty);
             Assert.That(query?.Severity, Is.EqualTo(severity), "the parameter");
             Assert.That(resumed?.Severity, Is.EqualTo(severity), "a page read with the cursor alone");
+        }
+    }
+
+    /// <summary>The parameter is written by a person too, who may copy the token of the command's own output.</summary>
+    [TestCaseSource(nameof(Severities))]
+    public void TheParameterReadsATokenInAnyCase(AtrRecordSeverity severity)
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var token in new[] { StreamToken(severity), severity.ToString().ToUpperInvariant() })
+            {
+                var (query, errors) = QueryValidation.Validate("layout", null, token, null, null, new RecordCursorCodec());
+                Assert.That(errors, Is.Empty, token);
+                Assert.That(query?.Severity, Is.EqualTo(severity), token);
+            }
         }
     }
 
@@ -78,13 +95,12 @@ public sealed class SeverityTokenTests
         }
     }
 
-    [TestCase("OK")]
-    [TestCase("Attention")]
     [TestCase("0")]
     [TestCase("1")]
     [TestCase("")]
     [TestCase("advisory")]
-    [TestCase("ok,info")]
+    [TestCase("Ok,Info")]
+    [TestCase(" Ok")]
     public void ATokenOutsideTheFourNamesNoSeverityOfTheParameter(string token)
     {
         var (query, errors) = QueryValidation.Validate("layout", null, token, null, null, new RecordCursorCodec());
@@ -94,8 +110,12 @@ public sealed class SeverityTokenTests
             Assert.That(query, Is.Null);
             Assert.That(errors.Select(error => (error.ErrorCode, error.FieldName, error.Message)), Is.EqualTo(new[]
             {
-                ("UnknownValue", "severity", "severity is one of ok, info, attention, unreadable."),
+                ("UnknownValue", "severity", "severity is one of Ok, Info, Attention, Unreadable."),
             }));
         }
     }
+
+    /// <summary>The token of <c>ai-tools-records(5)</c>, which spells a severity in lower case.</summary>
+    [SuppressMessage("Globalization", "CA1308", Justification = "The stream's tokens are lower-case.")]
+    private static string StreamToken(AtrRecordSeverity severity) => severity.ToString().ToLowerInvariant();
 }
