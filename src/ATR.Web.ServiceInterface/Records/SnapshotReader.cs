@@ -11,8 +11,8 @@ namespace ATR.Web.ServiceInterface.Records;
 
 /// <summary>
 /// Reads the captures under <c>Snapshots:Root</c>: for each report, <c>reports/&lt;report&gt;/current</c> links to its
-/// latest capture, <c>reports/&lt;report&gt;/&lt;id&gt;/</c>. The directory is root-written and is the one input the
-/// backend trusts, so every file in it is parsed strictly and a file that breaks its form yields a
+/// latest capture, <c>reports/&lt;report&gt;/&lt;id&gt;/</c>. The directory is the one place reports come from, and
+/// root writes it. Its files are not trusted for that: each is parsed strictly, and one that breaks its form yields a
 /// <see cref="AtrReportVerdict.Malformed"/> report, never an exception.
 /// </summary>
 /// <remarks>
