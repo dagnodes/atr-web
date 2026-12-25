@@ -42,8 +42,11 @@ import { isKnownKind } from '../shared/report-kind';
 import { VerdictBadge } from '../shared/verdict-badge';
 
 const PAGE_SIZE = 50;
-/** The pin's name in the errors of a refused request: the parameter, which the compiler checks against the API. */
-const SNAPSHOT_FIELD: keyof QueryAtrReportRecords$Params = 'snapshot';
+/**
+ * The pin's name in the errors of a refused request: the parameter as the request's class has it. The compiler checks
+ * it against the API.
+ */
+const SNAPSHOT_FIELD: Capitalize<keyof QueryAtrReportRecords$Params> = 'Snapshot';
 /** The form of a snapshot's id, as the contract states it for the `snapshot` parameter of a records request. */
 const SNAPSHOT_ID = /^[0-9]{8}T[0-9]{6}Z$/;
 /**
@@ -163,7 +166,7 @@ interface DisplayedRecordsPage {
  *
  * Every records request names the `snapshot` of the report shown, and the platform's pager keeps the cursor of every
  * page shown, so "previous" reads a page of the same snapshot again. A refused cursor or pin (a 410; a 400 that names
- * `cursor` or `snapshot`) ends the walk. After a read that carried a cursor the report is read again at once and its
+ * `Cursor` or `Snapshot`) ends the walk. After a read that carried a cursor the report is read again at once and its
  * first page follows; a first page whose pin is refused shows its failure and waits for the tick, since reading again
  * at once would repeat for as long as the service refuses.
  *

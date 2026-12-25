@@ -8,7 +8,4 @@ internal static class ReportErrorCodes
 {
     /// <summary>A report's capture could not be read.</summary>
     public const string SnapshotUnavailable = "SnapshotUnavailable";
-
-    /// <summary>A field is not a snapshot id this service returned.</summary>
-    public const string InvalidSnapshot = "InvalidSnapshot";
 }

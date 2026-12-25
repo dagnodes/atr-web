@@ -202,7 +202,7 @@ function filteredPage(
 function refusedField(fieldName: string, message = 'x') {
   return {
     responseStatus: {
-      errorCode: 'ValidationException',
+      errorCode: 'Invalid',
       message,
       errors: [{ errorCode: 'Invalid', fieldName, message }],
     },
@@ -2320,7 +2320,7 @@ describe('ReportPage', () => {
       it('shows its line and reads no report when its error envelope names the cursor, on a first page', async () => {
         const fixture = await open(ATTENTION);
         const element = fixture.nativeElement as HTMLElement;
-        expectRecordsRequest().flush(refusedField('cursor'));
+        expectRecordsRequest().flush(refusedField('Cursor'));
         await fixture.whenStable();
         expectNoReportRequest();
         expect(text(element)).toContain(INVALID_ANSWER);
@@ -2331,7 +2331,7 @@ describe('ReportPage', () => {
         const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
         const element = fixture.nativeElement as HTMLElement;
         button(element, 'Next').click();
-        expectRecordsRequest().flush(refusedField('cursor'));
+        expectRecordsRequest().flush(refusedField('Cursor'));
         await fixture.whenStable();
         expectNoReportRequest();
         expect(text(element)).toContain(INVALID_ANSWER);
@@ -2345,9 +2345,9 @@ describe('ReportPage', () => {
   describe('a refused cursor or pin ends the walk', () => {
     const REFUSALS: [string, object, object][] = [
       ['a 410', GONE, { status: 410, statusText: 'Gone' }],
-      ['a 400 that names the cursor', refusedField('cursor'), BAD_REQUEST],
-      ['a 400 that names the snapshot', refusedField('snapshot'), BAD_REQUEST],
-      ['a 400 that names the cursor without a message', refusedField('cursor', ''), BAD_REQUEST],
+      ['a 400 that names the cursor', refusedField('Cursor'), BAD_REQUEST],
+      ['a 400 that names the snapshot', refusedField('Snapshot'), BAD_REQUEST],
+      ['a 400 that names the cursor without a message', refusedField('Cursor', ''), BAD_REQUEST],
     ];
 
     it.each(REFUSALS)(
@@ -2546,13 +2546,13 @@ describe('ReportPage', () => {
       ['a 410', GONE, { status: 410, statusText: 'Gone' }, 'expired'],
       [
         'a 400 with a message',
-        refusedField('snapshot', 'no such snapshot'),
+        refusedField('Snapshot', 'no such snapshot'),
         BAD_REQUEST,
         'no such snapshot',
       ],
       [
         'a 400 with an empty message',
-        refusedField('snapshot', ''),
+        refusedField('Snapshot', ''),
         BAD_REQUEST,
         'The request failed with status 400.',
       ],
@@ -2591,7 +2591,7 @@ describe('ReportPage', () => {
     // answer is shown, and the page is not asked for again before the next tick.
     it.each<[string, object, object]>([
       ['a 410', GONE, { status: 410, statusText: 'Gone' }],
-      ['a 400 without a message', refusedField('snapshot', ''), BAD_REQUEST],
+      ['a 400 without a message', refusedField('Snapshot', ''), BAD_REQUEST],
     ])(
       'does not ask again for a first page whose pin was refused with %s when a refresh answers before the tick',
       async (_name, body, init) => {
@@ -2633,7 +2633,7 @@ describe('ReportPage', () => {
         const element = fixture.nativeElement as HTMLElement;
         ticks.next();
         const refresh = expectReportRequest();
-        expectRecordsRequest().flush(refusedField('snapshot', 'no such snapshot'), BAD_REQUEST);
+        expectRecordsRequest().flush(refusedField('Snapshot', 'no such snapshot'), BAD_REQUEST);
         await fixture.whenStable();
         expect(text(element)).toContain('no such snapshot');
 
@@ -2651,7 +2651,7 @@ describe('ReportPage', () => {
     it('reads a filter the reader selects at once after a refused pin', async () => {
       const fixture = await open(ATTENTION);
       const element = fixture.nativeElement as HTMLElement;
-      expectRecordsRequest().flush(refusedField('snapshot', 'no such snapshot'), BAD_REQUEST);
+      expectRecordsRequest().flush(refusedField('Snapshot', 'no such snapshot'), BAD_REQUEST);
       await fixture.whenStable();
 
       select(element, 'Attention');
@@ -2667,7 +2667,7 @@ describe('ReportPage', () => {
       const fixture = await openWithRecords(ATTENTION, 'r1', 'c1');
       const element = fixture.nativeElement as HTMLElement;
       select(element, 'Attention');
-      expectRecordsRequest().flush(refusedField('snapshot', 'no such snapshot'), BAD_REQUEST);
+      expectRecordsRequest().flush(refusedField('Snapshot', 'no such snapshot'), BAD_REQUEST);
       await fixture.whenStable();
       expectNoReportRequest();
       expect(text(element)).toContain('no such snapshot');

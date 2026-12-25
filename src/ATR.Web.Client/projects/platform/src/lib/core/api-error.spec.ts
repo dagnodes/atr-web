@@ -56,12 +56,12 @@ describe('unwrap', () => {
     backend.expectOne('/api/session').flush(
       {
         responseStatus: {
-          errorCode: 'ValidationException',
+          errorCode: 'Invalid',
           message: 'One or more request parameters are invalid.',
           errors: [
             {
               errorCode: 'NotEmpty',
-              fieldName: 'apiKey',
+              fieldName: 'ApiKey',
               message: 'the key is missing',
             },
           ],
@@ -73,11 +73,11 @@ describe('unwrap', () => {
     expect(error).toBeInstanceOf(ApiError);
     const apiError = error as ApiError;
     expect(apiError.status).toBe(400);
-    expect(apiError.responseStatus?.errorCode).toBe('ValidationException');
-    expect(apiError.fieldError('apiKey')).toBe('the key is missing');
-    expect(apiError.fieldError('cursor')).toBeUndefined();
-    expect(apiError.namesField('apiKey')).toBe(true);
-    expect(apiError.namesField('cursor')).toBe(false);
+    expect(apiError.responseStatus?.errorCode).toBe('Invalid');
+    expect(apiError.fieldError('ApiKey')).toBe('the key is missing');
+    expect(apiError.fieldError('Cursor')).toBeUndefined();
+    expect(apiError.namesField('ApiKey')).toBe(true);
+    expect(apiError.namesField('Cursor')).toBe(false);
   });
 
   it('throws an ApiError with status 0 and no responseStatus when no response arrives', async () => {
@@ -213,27 +213,27 @@ describe('ApiError', () => {
   });
 
   // Errors that are no list of objects name no field: a list is searched, and `find` of another value would throw.
-  it.each([['cursor'], [5], [{ fieldName: 'cursor' }], [[null, 'cursor', 5]], [null], [undefined]])(
+  it.each([['Cursor'], [5], [{ fieldName: 'Cursor' }], [[null, 'Cursor', 5]], [null], [undefined]])(
     'names no field where the errors are %j',
     (errors) => {
-      const error = new ApiError(400, { errorCode: 'ValidationException', errors } as never);
-      expect(error.namesField('cursor')).toBe(false);
-      expect(error.fieldError('cursor')).toBeUndefined();
+      const error = new ApiError(400, { errorCode: 'Invalid', errors } as never);
+      expect(error.namesField('Cursor')).toBe(false);
+      expect(error.fieldError('Cursor')).toBeUndefined();
     },
   );
 
   it('names the field of an error that stands beside values that are no error', () => {
-    const errors = [null, 5, { errorCode: 'Invalid', fieldName: 'cursor', message: 'refused' }];
-    const error = new ApiError(400, { errorCode: 'ValidationException', errors } as never);
-    expect(error.namesField('cursor')).toBe(true);
-    expect(error.fieldError('cursor')).toBe('refused');
+    const errors = [null, 5, { errorCode: 'Invalid', fieldName: 'Cursor', message: 'refused' }];
+    const error = new ApiError(400, { errorCode: 'Invalid', errors } as never);
+    expect(error.namesField('Cursor')).toBe(true);
+    expect(error.fieldError('Cursor')).toBe('refused');
   });
 
   it('gives no message for a field whose message is no string', () => {
-    const errors = [{ errorCode: 'Invalid', fieldName: 'cursor', message: 5 }];
-    const error = new ApiError(400, { errorCode: 'ValidationException', errors } as never);
-    expect(error.namesField('cursor')).toBe(true);
-    expect(error.fieldError('cursor')).toBeUndefined();
+    const errors = [{ errorCode: 'Invalid', fieldName: 'Cursor', message: 5 }];
+    const error = new ApiError(400, { errorCode: 'Invalid', errors } as never);
+    expect(error.namesField('Cursor')).toBe(true);
+    expect(error.fieldError('Cursor')).toBeUndefined();
   });
 
   // A page shows the message as its line, and a line that is empty is no line.

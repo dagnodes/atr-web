@@ -3,9 +3,12 @@ namespace ATR.Web.PlatformModel.Types;
 /// <summary>The error half of every envelope; omitted on success.</summary>
 public sealed class ResponseStatus
 {
-    /// <summary>Stable machine code: <c>ValidationException</c>, <c>NotFound</c>, <c>SnapshotUnavailable</c>, ….</summary>
+    /// <summary>The identifier a client branches on, such as <c>NotFound</c> or <c>SnapshotUnavailable</c>; for
+    /// a rejected request the code of the first of <see cref="Errors"/>. A published code is not renamed.</summary>
     public required string ErrorCode { get; set; }
 
+    /// <summary>The reason, for a person. Outside the Development environment the message of an unexpected failure
+    /// is generic, and <c>traceId</c> in <see cref="Meta"/> finds its log line.</summary>
     public string? Message { get; set; }
 
     /// <summary>Set only in the Development environment.</summary>

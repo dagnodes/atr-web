@@ -20,7 +20,7 @@ public static class PageParameters
     public const int MaxLimit = 100;
 
     // The field's name in an error. The platform does not reference the request classes, so it has no nameof.
-    private const string LimitField = "limit";
+    private const string LimitField = "Limit";
 
     /// <summary>Returns the page size <paramref name="limit"/> asks for, <see cref="DefaultLimit"/> without one.
     /// A value outside the form adds its error to <paramref name="errors"/>, and the caller answers a 400.</summary>
@@ -41,7 +41,7 @@ public static class PageParameters
         var pageSize = int.Parse(limit, CultureInfo.InvariantCulture);
         if (pageSize is < 1 or > MaxLimit)
         {
-            errors.Add(Error(ErrorCodes.OutOfRange));
+            errors.Add(Error(ErrorCodes.InclusiveBetween));
         }
 
         return pageSize;

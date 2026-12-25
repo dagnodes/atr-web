@@ -29,14 +29,24 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
 
     int? IStatusCodeHttpResult.StatusCode => StatusCode;
 
-    /// <summary>400 <c>ValidationException</c>, one <see cref="ResponseError"/> per rejected parameter.</summary>
-    public static EnvelopeErrorResult Validation(List<ResponseError> errors) => new(StatusCodes.Status400BadRequest,
-        new ResponseStatus
+    /// <summary>400 with one <see cref="ResponseError"/> per rejected field. The status repeats the code and the
+    /// message of the first, so a client that reads the status alone states a reason. Throws
+    /// <see cref="ArgumentException"/> for an empty list, which rejects no field.</summary>
+    public static EnvelopeErrorResult Validation(List<ResponseError> errors)
+    {
+        ArgumentNullException.ThrowIfNull(errors);
+        if (errors.Count == 0)
         {
-            ErrorCode = ErrorCodes.ValidationException,
-            Message = "One or more request parameters are invalid.",
+            throw new ArgumentException("A validation failure names a field.", nameof(errors));
+        }
+
+        return new EnvelopeErrorResult(StatusCodes.Status400BadRequest, new ResponseStatus
+        {
+            ErrorCode = errors[0].ErrorCode,
+            Message = errors[0].Message,
             Errors = errors,
         });
+    }
 
     /// <summary>400 <c>InvalidHost</c>: a request whose <c>Host</c> is not a name the service answers under. The
     /// body does not list those names. The writer writes no line for it, at any level: the host check, which

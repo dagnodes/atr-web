@@ -57,7 +57,7 @@ internal static class Probe
                 throw new SnapshotUnavailableException(new DirectoryNotFoundException(LeakedPath)))
             .ProducesEnvelope<GetProbeResponse>().WithName("GetProbeUnavailable");
         probe.MapGet("/validation", () => EnvelopeErrorResult.Validation(
-            [new ResponseError { ErrorCode = "OutOfRange", FieldName = "take", Message = "take is 1 to 100." }]))
+            [new ResponseError { ErrorCode = "InclusiveBetween", FieldName = "Take", Message = "take is 1 to 100." }]))
             .ProducesEnvelope<GetProbeResponse>().WithName("GetProbeValidation");
         probe.MapGet("/missing", () => EnvelopeErrorResult.NotFound("No report is named that."))
             .ProducesEnvelope<GetProbeResponse>().WithName("GetProbeMissing");

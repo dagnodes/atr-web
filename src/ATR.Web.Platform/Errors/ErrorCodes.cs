@@ -20,17 +20,17 @@ public static class ErrorCodes
     /// <summary>The list a cursor walks is no longer kept.</summary>
     public const string CursorExpired = "CursorExpired";
 
-    /// <summary>One or more fields of the request are rejected.</summary>
-    public const string ValidationException = "ValidationException";
-
     /// <summary>A field is not a whole number.</summary>
     public const string NotAnInteger = "NotAnInteger";
 
     /// <summary>A field is outside its two limits.</summary>
-    public const string OutOfRange = "OutOfRange";
+    public const string InclusiveBetween = "InclusiveBetween";
 
     /// <summary>A field is not one of its allowed values.</summary>
-    public const string UnknownValue = "UnknownValue";
+    public const string Enum = "Enum";
+
+    /// <summary>A field does not have its form.</summary>
+    public const string RegularExpression = "RegularExpression";
 
     /// <summary>A cursor was not issued for this request.</summary>
     public const string InvalidCursor = "InvalidCursor";

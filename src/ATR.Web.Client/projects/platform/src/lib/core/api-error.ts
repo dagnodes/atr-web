@@ -29,7 +29,7 @@ export class ApiError extends Error {
     this.serviceMessage = serviceMessage;
   }
 
-  /** The message the server gave for one request field, such as `cursor`. */
+  /** The message the server gave for one field of the request, by its name in the contract, such as `Cursor`. */
   fieldError(fieldName: string): string | undefined {
     return textOf(this.errorsNaming(fieldName)[0]?.message);
   }

@@ -2,6 +2,7 @@ using ATR.Web.Platform.Errors;
 using ATR.Web.Platform.Paging;
 using ATR.Web.PlatformModel.Types;
 using ATR.Web.ServiceInterface.Records;
+using ATR.Web.ServiceModel;
 using ATR.Web.ServiceModel.Types;
 
 namespace ATR.Web.ServiceInterface.Endpoints;
@@ -31,13 +32,15 @@ internal static class QueryValidation
             filter = AtrRecordSeverities.TryParse(severity);
             if (filter is null)
             {
-                errors.Add(Error(ErrorCodes.UnknownValue, "severity", $"severity is one of {AtrRecordSeverities.TokenList}."));
+                errors.Add(Error(ErrorCodes.Enum, nameof(QueryAtrReportRecords.Severity),
+                    $"severity is one of {AtrRecordSeverities.TokenList}."));
             }
         }
 
         if (snapshot is not null && !SnapshotIds.IsValid(snapshot))
         {
-            errors.Add(Error(ReportErrorCodes.InvalidSnapshot, "snapshot", "snapshot is a snapshotId this service returned."));
+            errors.Add(Error(ErrorCodes.RegularExpression, nameof(QueryAtrReportRecords.Snapshot),
+                "snapshot is a snapshotId this service returned."));
         }
 
         RecordCursor? position = null;
@@ -48,7 +51,7 @@ internal static class QueryValidation
                 || (severity is not null && filter is not null && position.Severity != filter)
                 || (snapshot is not null && position.SnapshotId != snapshot))
             {
-                errors.Add(Error(ErrorCodes.InvalidCursor, "cursor",
+                errors.Add(Error(ErrorCodes.InvalidCursor, nameof(QueryAtrReportRecords.Cursor),
                     "cursor is not a nextCursor this service issued for this report, filter and snapshot; start from the first page."));
                 position = null;
             }

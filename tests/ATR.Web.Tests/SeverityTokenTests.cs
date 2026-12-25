@@ -110,7 +110,7 @@ public sealed class SeverityTokenTests
             Assert.That(query, Is.Null);
             Assert.That(errors.Select(error => (error.ErrorCode, error.FieldName, error.Message)), Is.EqualTo(new[]
             {
-                ("UnknownValue", "severity", "severity is one of Ok, Info, Attention, Unreadable."),
+                ("Enum", "Severity", "severity is one of Ok, Info, Attention, Unreadable."),
             }));
         }
     }

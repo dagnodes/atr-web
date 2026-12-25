@@ -1,11 +1,11 @@
 using System.Diagnostics;
+using System.Net;
 using ATR.Web.Platform.Access;
 using ATR.Web.Platform.Endpoints;
 using ATR.Web.PlatformModel.Types;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Json;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -62,12 +62,10 @@ public static partial class EnvelopeErrorWriter
             .ConfigureAwait(false);
     }
 
-    /// <summary>The status's reason phrase without spaces: 404 is <c>NotFound</c>, 503 <c>ServiceUnavailable</c>.</summary>
-    public static string ErrorCodeFor(int statusCode)
-    {
-        var reason = ReasonPhrases.GetReasonPhrase(statusCode).Replace(" ", "", StringComparison.Ordinal);
-        return reason.Length > 0 ? reason : ErrorCodes.Unnamed;
-    }
+    /// <summary>The code of a failure that has no code of its own: the name of its <see cref="HttpStatusCode"/> member,
+    /// such as <c>NotFound</c> for 404 and <c>RequestEntityTooLarge</c> for 413, and <c>Error</c> for a status without
+    /// one.</summary>
+    public static string ErrorCodeFor(int statusCode) => Enum.GetName((HttpStatusCode)statusCode) ?? ErrorCodes.Unnamed;
 
     private static partial class Log
     {

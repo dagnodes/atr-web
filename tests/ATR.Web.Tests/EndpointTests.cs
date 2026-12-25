@@ -431,7 +431,7 @@ public sealed class EndpointTests
             Assert.That(layout.GetProperty("report").GetProperty("counts").GetProperty("attention").GetInt32(), Is.EqualTo(3));
             Assert.That(postUpgrade.GetProperty("report").GetProperty("counts").GetProperty("attention").GetInt32(), Is.EqualTo(1));
             Assert.That((foreign, Text(body.GetProperty("responseStatus").GetProperty("errors")[0], "fieldName")),
-                Is.EqualTo((HttpStatusCode.BadRequest, (string?)"cursor")), "a cursor of the same id in another report");
+                Is.EqualTo((HttpStatusCode.BadRequest, (string?)"Cursor")), "a cursor of the same id in another report");
         }
     }
 
@@ -457,28 +457,28 @@ public sealed class EndpointTests
         }
     }
 
-    [TestCase("limit=0", "limit", "OutOfRange")]
-    [TestCase("limit=101", "limit", "OutOfRange")]
-    [TestCase("limit=abc", "limit", "NotAnInteger")]
-    [TestCase("limit=-1", "limit", "NotAnInteger")]
-    [TestCase("limit=%2B5", "limit", "NotAnInteger")]
-    [TestCase("limit=%205", "limit", "NotAnInteger")]
-    [TestCase("limit=1.5", "limit", "NotAnInteger")]
-    [TestCase("limit=99999999999", "limit", "NotAnInteger")]
-    [TestCase("limit=", "limit", "NotAnInteger")]
-    [TestCase("limit=1&limit=2", "limit", "NotAnInteger")]
-    [TestCase("severity=bad", "severity", "UnknownValue")]
-    [TestCase("severity=Attention,Ok", "severity", "UnknownValue")]
-    [TestCase("severity=", "severity", "UnknownValue")]
-    [TestCase("cursor=garbage", "cursor", "InvalidCursor")]
-    [TestCase("cursor=", "cursor", "InvalidCursor")]
-    [TestCase("snapshot=latest", "snapshot", "InvalidSnapshot")]
-    [TestCase("snapshot=", "snapshot", "InvalidSnapshot")]
-    [TestCase("snapshot=current", "snapshot", "InvalidSnapshot")]
-    [TestCase("snapshot=.partial-20261105T120000Z", "snapshot", "InvalidSnapshot")]
-    [TestCase("snapshot=..%2F20261105T120000Z", "snapshot", "InvalidSnapshot")]
-    [TestCase("snapshot=20261105T120000Z%0A", "snapshot", "InvalidSnapshot")]
-    [TestCase("snapshot=20261105T120000Z&snapshot=20261105T120000Z", "snapshot", "InvalidSnapshot")]
+    [TestCase("limit=0", "Limit", "InclusiveBetween")]
+    [TestCase("limit=101", "Limit", "InclusiveBetween")]
+    [TestCase("limit=abc", "Limit", "NotAnInteger")]
+    [TestCase("limit=-1", "Limit", "NotAnInteger")]
+    [TestCase("limit=%2B5", "Limit", "NotAnInteger")]
+    [TestCase("limit=%205", "Limit", "NotAnInteger")]
+    [TestCase("limit=1.5", "Limit", "NotAnInteger")]
+    [TestCase("limit=99999999999", "Limit", "NotAnInteger")]
+    [TestCase("limit=", "Limit", "NotAnInteger")]
+    [TestCase("limit=1&limit=2", "Limit", "NotAnInteger")]
+    [TestCase("severity=bad", "Severity", "Enum")]
+    [TestCase("severity=Attention,Ok", "Severity", "Enum")]
+    [TestCase("severity=", "Severity", "Enum")]
+    [TestCase("cursor=garbage", "Cursor", "InvalidCursor")]
+    [TestCase("cursor=", "Cursor", "InvalidCursor")]
+    [TestCase("snapshot=latest", "Snapshot", "RegularExpression")]
+    [TestCase("snapshot=", "Snapshot", "RegularExpression")]
+    [TestCase("snapshot=current", "Snapshot", "RegularExpression")]
+    [TestCase("snapshot=.partial-20261105T120000Z", "Snapshot", "RegularExpression")]
+    [TestCase("snapshot=..%2F20261105T120000Z", "Snapshot", "RegularExpression")]
+    [TestCase("snapshot=20261105T120000Z%0A", "Snapshot", "RegularExpression")]
+    [TestCase("snapshot=20261105T120000Z&snapshot=20261105T120000Z", "Snapshot", "RegularExpression")]
     public async Task AnInvalidParameterIsA400NamingIt(string query, string field, string errorCode)
     {
         await using var host = await StartAsync(RepositoryPaths.Fixture("findings")).ConfigureAwait(false);
@@ -487,8 +487,9 @@ public sealed class EndpointTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(status, Is.EqualTo(HttpStatusCode.BadRequest));
-            Assert.That(Text(responseStatus, "errorCode"), Is.EqualTo("ValidationException"));
             var error = responseStatus.GetProperty("errors").EnumerateArray().Single();
+            Assert.That((Text(responseStatus, "errorCode"), Text(responseStatus, "message")),
+                Is.EqualTo((Text(error, "errorCode"), Text(error, "message"))), "the status repeats the field's error");
             Assert.That((Text(error, "fieldName"), Text(error, "errorCode")), Is.EqualTo((field, errorCode)));
         }
     }
@@ -503,7 +504,9 @@ public sealed class EndpointTests
         {
             Assert.That(status, Is.EqualTo(HttpStatusCode.BadRequest));
             Assert.That(body.GetProperty("responseStatus").GetProperty("errors").EnumerateArray()
-                .Select(e => Text(e, "fieldName")), Is.EqualTo(new[] { "limit", "severity", "cursor" }));
+                .Select(e => Text(e, "fieldName")), Is.EqualTo(new[] { "Limit", "Severity", "Cursor" }));
+            Assert.That(Text(body.GetProperty("responseStatus"), "errorCode"), Is.EqualTo("InclusiveBetween"),
+                "the code of the first field");
         }
     }
 
@@ -523,7 +526,7 @@ public sealed class EndpointTests
         {
             Assert.That(control, Is.EqualTo(HttpStatusCode.OK), "control: the cursor with its own filter");
             Assert.That(status, Is.EqualTo(HttpStatusCode.BadRequest), reason);
-            Assert.That(Text(body.GetProperty("responseStatus").GetProperty("errors")[0], "fieldName"), Is.EqualTo("cursor"));
+            Assert.That(Text(body.GetProperty("responseStatus").GetProperty("errors")[0], "fieldName"), Is.EqualTo("Cursor"));
         }
     }
 
