@@ -8,6 +8,9 @@ export interface PagePosition {
   readonly before: readonly (string | undefined)[];
 }
 
+/** The cursor's name in the errors of a refused request. */
+const CURSOR_FIELD = 'cursor';
+
 const FIRST_PAGE: PagePosition = { cursor: undefined, before: [] };
 
 /**
@@ -74,7 +77,7 @@ export class Pager {
     return (
       error.status === 410 ||
       (error.status === 400 &&
-        ['cursor', ...this.restartFields].some((field) => error.namesField(field)))
+        [CURSOR_FIELD, ...this.restartFields].some((field) => error.namesField(field)))
     );
   }
 }

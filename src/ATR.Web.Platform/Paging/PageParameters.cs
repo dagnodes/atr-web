@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using ATR.Web.Platform.Errors;
 using ATR.Web.PlatformModel.Types;
 using Microsoft.OpenApi;
 
@@ -18,6 +19,9 @@ public static class PageParameters
     public const int DefaultLimit = 50;
     public const int MaxLimit = 100;
 
+    // The field's name in an error. The platform does not reference the request classes, so it has no nameof.
+    private const string LimitField = "limit";
+
     /// <summary>Returns the page size <paramref name="limit"/> asks for, <see cref="DefaultLimit"/> without one.
     /// A value outside the form adds its error to <paramref name="errors"/>, and the caller answers a 400.</summary>
     public static int ReadLimit(string? limit, List<ResponseError> errors)
@@ -30,14 +34,14 @@ public static class PageParameters
 
         if (limit.Length is 0 or > 9 || !limit.All(char.IsAsciiDigit))
         {
-            errors.Add(Error("NotAnInteger"));
+            errors.Add(Error(ErrorCodes.NotAnInteger));
             return DefaultLimit;
         }
 
         var pageSize = int.Parse(limit, CultureInfo.InvariantCulture);
         if (pageSize is < 1 or > MaxLimit)
         {
-            errors.Add(Error("OutOfRange"));
+            errors.Add(Error(ErrorCodes.OutOfRange));
         }
 
         return pageSize;
@@ -58,5 +62,5 @@ public static class PageParameters
     public static OpenApiSchema CursorSchema() => new() { Type = JsonSchemaType.String, MaxLength = CursorCodec.MaxLength };
 
     private static ResponseError Error(string errorCode) =>
-        new() { ErrorCode = errorCode, FieldName = "limit", Message = "limit is a whole number from 1 to 100." };
+        new() { ErrorCode = errorCode, FieldName = LimitField, Message = "limit is a whole number from 1 to 100." };
 }

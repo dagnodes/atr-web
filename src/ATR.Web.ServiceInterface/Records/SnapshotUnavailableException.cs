@@ -26,5 +26,5 @@ public sealed class SnapshotUnavailableException : Exception, IHasStatusCode, IH
 
     public int StatusCode => 503;
 
-    public string ErrorCode => "SnapshotUnavailable";
+    public string ErrorCode => ReportErrorCodes.SnapshotUnavailable;
 }

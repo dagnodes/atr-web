@@ -33,7 +33,7 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
     public static EnvelopeErrorResult Validation(List<ResponseError> errors) => new(StatusCodes.Status400BadRequest,
         new ResponseStatus
         {
-            ErrorCode = "ValidationException",
+            ErrorCode = ErrorCodes.ValidationException,
             Message = "One or more request parameters are invalid.",
             Errors = errors,
         });
@@ -42,40 +42,36 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
     /// body does not list those names. The writer writes no line for it, at any level: the host check, which
     /// refuses without a credential, writes its own lines and bounds their number.</summary>
     public static EnvelopeErrorResult InvalidHost() => new(StatusCodes.Status400BadRequest,
-        new ResponseStatus { ErrorCode = "InvalidHost", Message = "The Host header does not name this service." },
+        new ResponseStatus { ErrorCode = ErrorCodes.InvalidHost, Message = "The Host header does not name this service." },
         logLevel: LogLevel.None);
 
     /// <summary>404 <c>NotFound</c>.</summary>
-    public static EnvelopeErrorResult NotFound(string message) => new(StatusCodes.Status404NotFound,
-        new ResponseStatus { ErrorCode = "NotFound", Message = message });
+    public static EnvelopeErrorResult NotFound(string message) => FromStatus(StatusCodes.Status404NotFound, message);
 
     /// <summary>401 <c>Unauthorized</c>: no credential, or one that is not accepted. The challenge names the
     /// scheme a script answers with; a browser does not prompt for a scheme it does not know.</summary>
-    public static EnvelopeErrorResult Unauthorized(string message) => new(StatusCodes.Status401Unauthorized,
-        new ResponseStatus { ErrorCode = "Unauthorized", Message = message },
+    public static EnvelopeErrorResult Unauthorized(string message) => FromStatus(StatusCodes.Status401Unauthorized, message,
         ("WWW-Authenticate", "ApiKey realm=\"atr-webui\""));
 
     /// <summary>403 <c>Forbidden</c>: a request that is not a GET and did not come from the service's own
     /// pages.</summary>
-    public static EnvelopeErrorResult Forbidden(string message) => new(StatusCodes.Status403Forbidden,
-        new ResponseStatus { ErrorCode = "Forbidden", Message = message });
+    public static EnvelopeErrorResult Forbidden(string message) => FromStatus(StatusCodes.Status403Forbidden, message);
 
     /// <summary>403 <c>WrongSessionHost</c>: a sign-in under a host name other than the one sessions live under,
     /// which <c>meta.sessionHost</c> states for the client to show.</summary>
     public static EnvelopeErrorResult WrongSessionHost(string sessionHost) => new(StatusCodes.Status403Forbidden,
         new ResponseStatus
         {
-            ErrorCode = "WrongSessionHost",
+            ErrorCode = ErrorCodes.WrongSessionHost,
             Message = $"A browser signs in under the host name {sessionHost}; a cookie set under another name of "
                       + "this address would be sent to other services on it.",
-            Meta = new Dictionary<string, string> { ["sessionHost"] = sessionHost },
+            Meta = new Dictionary<string, string> { [ErrorMetaKeys.SessionHost] = sessionHost },
         });
 
     /// <summary>429 <c>TooManyRequests</c> with <c>Retry-After</c> in whole seconds, rounded up: refused API keys
     /// have stopped every key check.</summary>
-    public static EnvelopeErrorResult TooManyRequests(string message, TimeSpan retryAfter) => new(
-        StatusCodes.Status429TooManyRequests,
-        new ResponseStatus { ErrorCode = "TooManyRequests", Message = message }, RetryAfter(retryAfter));
+    public static EnvelopeErrorResult TooManyRequests(string message, TimeSpan retryAfter) =>
+        FromStatus(StatusCodes.Status429TooManyRequests, message, RetryAfter(retryAfter));
 
     /// <summary>429 <c>QuotaExceeded</c> with <c>Retry-After</c> in whole seconds, rounded up: the API key is
     /// accepted and its budget of requests holds none until then. The code tells a client this answer from
@@ -86,7 +82,7 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
         StatusCodes.Status429TooManyRequests,
         new ResponseStatus
         {
-            ErrorCode = "QuotaExceeded",
+            ErrorCode = ErrorCodes.QuotaExceeded,
             Message = "This API key's budget of requests holds none; the time in Retry-After is until its next one.",
         }, RetryAfter(retryAfter), LogLevel.None);
 
@@ -99,10 +95,15 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
         StatusCodes.Status503ServiceUnavailable,
         new ResponseStatus
         {
-            ErrorCode = "ServiceBusy",
+            ErrorCode = ErrorCodes.ServiceBusy,
             Message = "The service is answering as many requests as it answers at one time; ask again after the "
                       + "time in Retry-After.",
         }, RetryAfter(retryAfter), LogLevel.None);
+
+    /// <summary>An error whose code is the name of its status, so that the two agree.</summary>
+    private static EnvelopeErrorResult FromStatus(int statusCode, string message,
+        (string Name, string Value)? header = null) => new(statusCode,
+        new ResponseStatus { ErrorCode = EnvelopeErrorWriter.ErrorCodeFor(statusCode), Message = message }, header);
 
     private static (string Name, string Value) RetryAfter(TimeSpan wait) =>
         ("Retry-After", Math.Max(1, (long)Math.Ceiling(wait.TotalSeconds))

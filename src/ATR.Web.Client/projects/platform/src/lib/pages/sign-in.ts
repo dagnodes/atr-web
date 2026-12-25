@@ -3,6 +3,7 @@ import { Component, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { ApiError, INVALID_ANSWER, isInvalidAnswer } from '../core/api-error';
 import { PLATFORM_ROUTES, PLATFORM_TEXTS } from '../core/configuration';
+import { ERROR_CODES, ERROR_META_KEYS } from '../core/error-codes';
 import { SessionApi, SessionState, returnPath, signInAddress } from '../core/session-api';
 
 /**
@@ -99,11 +100,14 @@ export class SignInPage {
     if (isInvalidAnswer(error)) {
       return INVALID_ANSWER;
     }
-    if (error.responseStatus?.errorCode === 'QuotaExceeded') {
+    if (error.responseStatus?.errorCode === ERROR_CODES.quotaExceeded) {
       return 'The service accepts this key and is limiting its requests for the moment. Try again within a minute.';
     }
-    if (error.responseStatus?.errorCode === 'WrongSessionHost') {
-      const address = signInAddress(error.responseStatus.meta?.['sessionHost'], this.page);
+    if (error.responseStatus?.errorCode === ERROR_CODES.wrongSessionHost) {
+      const address = signInAddress(
+        error.responseStatus.meta?.[ERROR_META_KEYS.sessionHost],
+        this.page,
+      );
       return address
         ? `A browser signs in to this service at ${address}, not at this address. Open that address and enter the key there.`
         : (error.serviceMessage ?? this.messages[403]);

@@ -34,6 +34,7 @@ import {
   AtrReportVerdict,
   QueryAtrReportRecordsResult,
 } from '../../api/models';
+import { QueryAtrReportRecords$Params } from '../../api/fn/reports/query-atr-report-records';
 import { ReportsApi } from '../core/reports-api';
 import { LastChecked } from '../shared/last-checked';
 import { RawText } from '../shared/raw-text';
@@ -41,6 +42,8 @@ import { isKnownKind } from '../shared/report-kind';
 import { VerdictBadge } from '../shared/verdict-badge';
 
 const PAGE_SIZE = 50;
+/** The pin's name in the errors of a refused request: the parameter, which the compiler checks against the API. */
+const SNAPSHOT_FIELD: keyof QueryAtrReportRecords$Params = 'snapshot';
 /** The form of a snapshot's id, as the contract states it for the `snapshot` parameter of a records request. */
 const SNAPSHOT_ID = /^[0-9]{8}T[0-9]{6}Z$/;
 /**
@@ -395,7 +398,7 @@ export class ReportPage {
   protected readonly streamTooLargeLine = STREAM_TOO_LARGE;
   protected readonly refreshFailed = REFRESH_FAILED;
   /** The walk over the records of the snapshot shown; a refused `snapshot` pin ends it as a refused cursor does. */
-  protected readonly pager = new Pager(['snapshot']);
+  protected readonly pager = new Pager([SNAPSHOT_FIELD]);
   /** The line of the last read of the report that failed, until a report is answered. */
   protected readonly detailFailure = signal<string | undefined>(undefined);
   /** The line of the last page read that failed, until rows are shown or the walk ends. */

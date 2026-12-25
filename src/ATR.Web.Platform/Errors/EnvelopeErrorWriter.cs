@@ -16,9 +16,9 @@ namespace ATR.Web.Platform.Errors;
 /// <summary>
 /// The one writer of an error response. It instantiates the envelope the endpoint declared through
 /// <see cref="EndpointConventions.ProducesEnvelope{TEnvelope}"/>, or <see cref="ErrorResponse"/> for a request that
-/// matched no endpoint, sets <c>Meta.traceId</c>, logs at Warning for 4xx and Error for 5xx unless the caller
-/// names another level or <see cref="LogLevel.None"/> for no line, and writes JSON. The line names the endpoint's
-/// route pattern, not the request's path, which is the client's text (<see cref="LogText"/>). The
+/// matched no endpoint, sets <see cref="ErrorMetaKeys.TraceId"/>, logs at Warning for 4xx and Error for 5xx unless the
+/// caller names another level or <see cref="LogLevel.None"/> for no line, and writes JSON. The line names the
+/// endpoint's route pattern, not the request's path, which is the client's text (<see cref="LogText"/>). The
 /// security-header middleware (<c>Configure/Security.cs</c>) sets <c>Cache-Control: no-store</c> on it, as on
 /// every <c>/api</c> response.
 /// </summary>
@@ -38,7 +38,7 @@ public static partial class EnvelopeErrorWriter
 
         var traceId = Activity.Current?.Id ?? context.TraceIdentifier;
         status.Meta ??= [];
-        status.Meta["traceId"] = traceId;
+        status.Meta[ErrorMetaKeys.TraceId] = traceId;
         if (development && exception is not null)
         {
             status.StackTrace = exception.ToString();
@@ -66,7 +66,7 @@ public static partial class EnvelopeErrorWriter
     public static string ErrorCodeFor(int statusCode)
     {
         var reason = ReasonPhrases.GetReasonPhrase(statusCode).Replace(" ", "", StringComparison.Ordinal);
-        return reason.Length > 0 ? reason : "Error";
+        return reason.Length > 0 ? reason : ErrorCodes.Unnamed;
     }
 
     private static partial class Log

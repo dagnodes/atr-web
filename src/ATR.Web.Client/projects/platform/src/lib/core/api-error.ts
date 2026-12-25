@@ -2,6 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, catchError, map, throwError } from 'rxjs';
 import { ResponseError, ResponseStatus } from '../../api/models';
 import { StrictHttpResponse } from '../../api/strict-http-response';
+import { ERROR_CODES } from './error-codes';
 
 /**
  * A failed API call: the HTTP status (0 when no response arrived) and the envelope's responseStatus, if any. Its
@@ -68,9 +69,6 @@ export function isThrottled(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 429;
 }
 
-/** The code of the 503 of a service that answers as many requests as it answers at one time. */
-const SERVICE_BUSY_CODE = 'ServiceBusy';
-
 /**
  * What a page shows while the service is busy. The answer says nothing of what the page asked for, so the page
  * keeps what it shows and reads again on a refresh, as under `THROTTLED`.
@@ -85,14 +83,14 @@ export function isServiceBusy(error: unknown): error is ApiError {
   return (
     error instanceof ApiError &&
     error.status === 503 &&
-    error.responseStatus?.errorCode === SERVICE_BUSY_CODE
+    error.responseStatus?.errorCode === ERROR_CODES.serviceBusy
   );
 }
 
 /** `isServiceBusy` for a response as an interceptor sees it, before `unwrap` makes it an `ApiError`. */
 export function isServiceBusyResponse(error: HttpErrorResponse): boolean {
   const status = statusOf(error.error);
-  return error.status === 503 && status?.errorCode === SERVICE_BUSY_CODE;
+  return error.status === 503 && status?.errorCode === ERROR_CODES.serviceBusy;
 }
 
 /**
