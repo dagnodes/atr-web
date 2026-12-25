@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ATR.Web.Platform.Paging;
@@ -49,14 +50,15 @@ public sealed class RecordCursorCodec
         return _codec.Encode(payload);
     }
 
-    /// <summary>Returns the cursor <paramref name="text"/> encodes, or null for one that is too long, malformed,
-    /// signed by another key or holds a field outside its form.</summary>
-    public RecordCursor? TryDecode(string text)
+    /// <summary>Reads the cursor <paramref name="text"/> encodes. False for one that is too long, malformed, signed by
+    /// another key or holds a field outside its form.</summary>
+    public bool TryDecode(string text, [NotNullWhen(true)] out RecordCursor? cursor)
     {
         ArgumentNullException.ThrowIfNull(text);
-        if (_codec.TryDecode(text) is not { } bytes)
+        cursor = null;
+        if (!_codec.TryDecode(text, out var bytes))
         {
-            return null;
+            return false;
         }
 
         CursorPayload? payload;
@@ -66,28 +68,29 @@ public sealed class RecordCursorCodec
         }
         catch (JsonException)
         {
-            return null;
+            return false;
         }
 
         if (payload is not { Version: CurrentVersion, Report: { } report, SnapshotId: { } snapshotId, Position: >= 0 }
             || !ReportNames.TryFind(report, out _)
             || !SnapshotIds.IsValid(snapshotId))
         {
-            return null;
+            return false;
         }
 
         AtrRecordSeverity? severity = null;
         if (payload.Severity is not null)
         {
-            if (AtrRecordSeverities.TryParse(payload.Severity) is not { } parsed)
+            if (!AtrRecordSeverities.TryParse(payload.Severity, out var parsed))
             {
-                return null;
+                return false;
             }
 
             severity = parsed;
         }
 
-        return new RecordCursor(report, snapshotId, payload.Position, severity);
+        cursor = new RecordCursor(report, snapshotId, payload.Position, severity);
+        return true;
     }
 
     /// <summary>The JSON's member names are one letter each, which keeps a cursor well under

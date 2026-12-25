@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using ATR.Web.ServiceModel.Types;
 using DagNodes.ATR.Contracts.Records;
 
@@ -11,6 +12,9 @@ internal static class AtrRecordSeverities
 {
     /// <summary>The tokens as a validation message lists them.</summary>
     public const string TokenList = "Ok, Info, Attention, Unreadable";
+
+    // Kept, since Enum.GetValues returns a new array on each call.
+    private static readonly AtrRecordSeverity[] Severities = Enum.GetValues<AtrRecordSeverity>();
 
     /// <summary>The API's name for a severity of the record stream.</summary>
     public static AtrRecordSeverity From(RecordSeverity severity) => severity switch
@@ -33,18 +37,21 @@ internal static class AtrRecordSeverities
         _ => throw new ArgumentOutOfRangeException(nameof(severity), severity, "Not a severity of a record."),
     };
 
-    /// <summary>The severity a token names in any case, or null. <c>Enum.TryParse</c> is not used: it also reads
-    /// a number, and names joined by a comma as the OR of their numbers.</summary>
-    public static AtrRecordSeverity? TryParse(string token)
+    /// <summary>Reads the severity a token names, in any case. A number, and names joined by a comma, name none;
+    /// <paramref name="severity"/> is then zero, which is no member.</summary>
+    public static bool TryParse([NotNullWhen(true)] string? token, out AtrRecordSeverity severity)
     {
-        foreach (var severity in Enum.GetValues<AtrRecordSeverity>())
+        // Not Enum.TryParse, which reads a number, and joined names as the OR of their numbers.
+        foreach (var named in Severities)
         {
-            if (string.Equals(Token(severity), token, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(Token(named), token, StringComparison.OrdinalIgnoreCase))
             {
-                return severity;
+                severity = named;
+                return true;
             }
         }
 
-        return null;
+        severity = default;
+        return false;
     }
 }

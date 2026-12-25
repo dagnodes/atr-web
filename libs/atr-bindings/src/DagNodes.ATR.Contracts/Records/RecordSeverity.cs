@@ -15,29 +15,20 @@ public enum RecordSeverity
 /// <summary>Reads the <c>severity</c> field of a row <see cref="RecordStream.Read"/> returned.</summary>
 public static class RecordSeverities
 {
-    /// <summary>Returns the severity a token names, or null for a token outside the four. The comparison is exact:
-    /// <c>OK</c> names none.</summary>
-    public static RecordSeverity? TryParse(ReadOnlySpan<byte> token)
+    /// <summary>Reads the severity a token names. The comparison is exact: <c>OK</c> names none. For a token outside
+    /// the four <paramref name="severity"/> is zero, which is no member.</summary>
+    public static bool TryParse(ReadOnlySpan<byte> token, out RecordSeverity severity)
     {
-        if (token.SequenceEqual("ok"u8))
-        {
-            return RecordSeverity.Ok;
-        }
-
-        if (token.SequenceEqual("info"u8))
-        {
-            return RecordSeverity.Info;
-        }
-
-        if (token.SequenceEqual("attention"u8))
-        {
-            return RecordSeverity.Attention;
-        }
-
-        return token.SequenceEqual("unreadable"u8) ? RecordSeverity.Unreadable : null;
+        severity = token.SequenceEqual("ok"u8) ? RecordSeverity.Ok
+            : token.SequenceEqual("info"u8) ? RecordSeverity.Info
+            : token.SequenceEqual("attention"u8) ? RecordSeverity.Attention
+            : token.SequenceEqual("unreadable"u8) ? RecordSeverity.Unreadable
+            : default;
+        return severity != default;
     }
 
     /// <summary>Returns the severity a consumer reads from a row's field: the one its token names, and
     /// <see cref="RecordSeverity.Attention"/> for a token outside the four (SEVERITY AND EXIT STATUS).</summary>
-    public static RecordSeverity FromField(ReadOnlySpan<byte> field) => TryParse(field) ?? RecordSeverity.Attention;
+    public static RecordSeverity FromField(ReadOnlySpan<byte> field) =>
+        TryParse(field, out var severity) ? severity : RecordSeverity.Attention;
 }

@@ -237,6 +237,7 @@ clients. A rule's number is stable, and numbers may have gaps. Link a number whe
 | results | `TypedResults` | |
 | expected failures | typed results ([ERR-5](.claude/rules/errors.rule.md#err-5)) | |
 | bugs | exceptions | |
+| parsing | `TryParse…` returns `bool` and an `out` value; `Parse…` throws | `null` for bad input from a method named `Parse` or `Try` |
 | configuration | `IOptions<T>` with `ValidateDataAnnotations().ValidateOnStart()`, for every section | `IConfiguration` in a service |
 | time | an injected `TimeProvider`; `FakeTimeProvider` in tests | `DateTime.Now`, `DateTime.UtcNow`, `DateTimeOffset.UtcNow` |
 | async | async all the way | `.Result`, `.Wait()`, `async void` |

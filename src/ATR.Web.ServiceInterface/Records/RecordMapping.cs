@@ -20,17 +20,17 @@ internal static class RecordMapping
     public static (AtrRecord Record, RecordSeverity Severity) ToRecord(Dictionary<string, byte[]> row)
     {
         var severityField = row["severity"];
-        var named = RecordSeverities.TryParse(severityField);
-        var severity = named ?? RecordSeverities.FromField(severityField);
+        var isNamed = RecordSeverities.TryParse(severityField, out _);
+        var severity = RecordSeverities.FromField(severityField);
         var operatorBytes = row["operator"];
         var record = new AtrRecord
         {
-            ObservedAt = ParseTimestamp(row["observed-at"]) ?? throw new FormatException("empty observed-at"),
-            OccurredAt = ParseTimestamp(row["occurred-at"]),
+            ObservedAt = ParseOptionalTimestamp(row["observed-at"]) ?? throw new FormatException("empty observed-at"),
+            OccurredAt = ParseOptionalTimestamp(row["occurred-at"]),
             Code = Display(row["code"]),
             RecordId = Display(row["record-id"]),
             Severity = AtrRecordSeverities.From(severity),
-            SeverityRaw = named is null ? Display(severityField) : null,
+            SeverityRaw = isNamed ? null : Display(severityField),
             Finding = Display(row["finding"]),
             SubjectType = Display(row["subject-type"]),
             // An empty field means "not applicable" (ai-tools-records(5), DESCRIPTION).
@@ -53,7 +53,9 @@ internal static class RecordMapping
     /// <summary>Decodes UTF-8 for display, each invalid sequence replaced by U+FFFD.</summary>
     public static string Display(byte[] bytes) => Encoding.UTF8.GetString(bytes);
 
-    private static DateTimeOffset? ParseTimestamp(byte[] field)
+    /// <summary>The time a field states, or null for an empty field, which states none. Throws
+    /// <see cref="FormatException"/> for a field in another form.</summary>
+    private static DateTimeOffset? ParseOptionalTimestamp(byte[] field)
     {
         if (field.Length == 0)
         {

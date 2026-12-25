@@ -29,8 +29,11 @@ internal static class QueryValidation
         AtrRecordSeverity? filter = null;
         if (severity is not null)
         {
-            filter = AtrRecordSeverities.TryParse(severity);
-            if (filter is null)
+            if (AtrRecordSeverities.TryParse(severity, out var named))
+            {
+                filter = named;
+            }
+            else
             {
                 errors.Add(Error(ErrorCodes.Enum, nameof(QueryAtrReportRecords.Severity),
                     $"severity is one of {AtrRecordSeverities.TokenList}."));
@@ -46,8 +49,7 @@ internal static class QueryValidation
         RecordCursor? position = null;
         if (cursor is not null)
         {
-            position = cursors.TryDecode(cursor);
-            if (position is null || position.Report != report
+            if (!cursors.TryDecode(cursor, out position) || position.Report != report
                 || (severity is not null && filter is not null && position.Severity != filter)
                 || (snapshot is not null && position.SnapshotId != snapshot))
             {

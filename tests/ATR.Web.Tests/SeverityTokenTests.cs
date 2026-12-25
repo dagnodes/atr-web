@@ -38,14 +38,14 @@ public sealed class SeverityTokenTests
         var (resumed, _) = QueryValidation.Validate("layout", null, null, cursor, null, codec);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(RecordSeverities.TryParse(Encoding.ASCII.GetBytes(StreamToken(severity))) is { } decoded
+            Assert.That(RecordSeverities.TryParse(Encoding.ASCII.GetBytes(StreamToken(severity)), out var decoded)
                 ? AtrRecordSeverities.From(decoded)
                 : (AtrRecordSeverity?)null, Is.EqualTo(severity), "the stream's decoder");
             Assert.That(JsonSerializer.Serialize(severity, _options), Is.EqualTo($"\"{token}\""), "the response");
             Assert.That(JsonSerializer.Deserialize<AtrRecordSeverity>($"\"{token}\"", _options), Is.EqualTo(severity));
-            Assert.That(AtrRecordSeverities.TryParse(token), Is.EqualTo(severity));
+            Assert.That((AtrRecordSeverities.TryParse(token, out var named), named), Is.EqualTo((true, severity)));
             Assert.That(payload, Does.EndWith($",\"f\":\"{token}\"}}"), "the cursor's payload");
-            Assert.That(codec.TryDecode(cursor)?.Severity, Is.EqualTo(severity), "the cursor");
+            Assert.That((codec.TryDecode(cursor, out var read), read?.Severity), Is.EqualTo((true, (AtrRecordSeverity?)severity)), "the cursor");
             Assert.That(errors, Is.Empty);
             Assert.That(query?.Severity, Is.EqualTo(severity), "the parameter");
             Assert.That(resumed?.Severity, Is.EqualTo(severity), "a page read with the cursor alone");
@@ -106,7 +106,7 @@ public sealed class SeverityTokenTests
         var (query, errors) = QueryValidation.Validate("layout", null, token, null, null, new RecordCursorCodec());
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(AtrRecordSeverities.TryParse(token), Is.Null);
+            Assert.That((AtrRecordSeverities.TryParse(token, out var named), named), Is.EqualTo((false, default(AtrRecordSeverity))));
             Assert.That(query, Is.Null);
             Assert.That(errors.Select(error => (error.ErrorCode, error.FieldName, error.Message)), Is.EqualTo(new[]
             {

@@ -22,8 +22,9 @@ public sealed class ListenTests
     [TestCase("https://127.0.0.1:0", "127.0.0.1", 0)]
     public void ALoopbackUrlIsAccepted(string url, string? address, int port)
     {
-        var parsed = Listen.TryParse(new ListenOptions { Url = url });
-        Assert.That(parsed, Is.EqualTo(((address is null ? null : IPAddress.Parse(address)), port)));
+        var isParsed = Listen.TryParse(new ListenOptions { Url = url }, out var parsedAddress, out var parsedPort);
+        Assert.That((isParsed, parsedAddress, parsedPort),
+            Is.EqualTo((true, address is null ? null : IPAddress.Parse(address), port)));
     }
 
     [TestCase("https://192.0.2.1:8443")]
@@ -33,8 +34,9 @@ public sealed class ListenTests
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Listen.TryParse(new ListenOptions { Url = url }), Is.Null);
-            Assert.That(Listen.TryParse(new ListenOptions { Url = url, AllowNonLoopback = true }), Is.Not.Null);
+            Assert.That((Listen.TryParse(new ListenOptions { Url = url }, out var address, out var port), address, port),
+                Is.EqualTo((false, (IPAddress?)null, 0)), "a refused address is not handed out");
+            Assert.That(Listen.TryParse(new ListenOptions { Url = url, AllowNonLoopback = true }, out _, out _), Is.True);
         }
     }
 
@@ -50,7 +52,7 @@ public sealed class ListenTests
     [TestCase("127.0.0.1:8443")]
     [TestCase("")]
     public void AUrlOutsideTheFormIsRefused(string url) =>
-        Assert.That(Listen.TryParse(new ListenOptions { Url = url, AllowNonLoopback = true }), Is.Null);
+        Assert.That(Listen.TryParse(new ListenOptions { Url = url, AllowNonLoopback = true }, out _, out _), Is.False);
 
     /// <summary>systemd's sockets belong to the process LISTEN_PID names; another process, such as a child that
     /// inherited the variables, binds Listen:Url instead.</summary>

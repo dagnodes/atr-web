@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -65,20 +66,21 @@ public sealed class SessionTokens
         return Base64Url.EncodeToString(payload) + "." + Base64Url.EncodeToString(Sign(payload));
     }
 
-    /// <summary>Returns the ticket <paramref name="token"/> states, or null for one that is too long, malformed,
-    /// signed by another key or holds a field outside its form. Whether the ticket's key is still in the key file and
+    /// <summary>Reads the ticket <paramref name="token"/> states. False for a token that is too long, malformed, signed
+    /// by another key or holds a field outside its form, whose ticket is not handed out. Whether the ticket's key is still in the key file and
     /// whether the ticket is inside its lifetime are the caller's checks.</summary>
-    public SessionTicket? TryRead(string? token)
+    public bool TryRead([NotNullWhen(true)] string? token, [NotNullWhen(true)] out SessionTicket? ticket)
     {
+        ticket = null;
         if (token is null)
         {
-            return null;
+            return false;
         }
 
         var dot = token.IndexOf('.', StringComparison.Ordinal);
         if (token.Length > MaxLength || dot < 1 || dot == token.Length - 1)
         {
-            return null;
+            return false;
         }
 
         Payload? payload;
@@ -88,14 +90,14 @@ public sealed class SessionTokens
             var signature = Base64Url.DecodeFromChars(token.AsSpan(dot + 1));
             if (!CryptographicOperations.FixedTimeEquals(signature, Sign(bytes)))
             {
-                return null;
+                return false;
             }
 
             payload = JsonSerializer.Deserialize<Payload>(bytes, SerializerOptions);
         }
         catch (Exception exception) when (exception is FormatException or JsonException)
         {
-            return null;
+            return false;
         }
 
         // The bounds keep FromUnixTimeSeconds inside DateTimeOffset's range.
@@ -105,11 +107,12 @@ public sealed class SessionTokens
             }
             || payload.I > payload.T)
         {
-            return null;
+            return false;
         }
 
-        return new SessionTicket(prefix, keyId, DateTimeOffset.FromUnixTimeSeconds(payload.I),
+        ticket = new SessionTicket(prefix, keyId, DateTimeOffset.FromUnixTimeSeconds(payload.I),
             DateTimeOffset.FromUnixTimeSeconds(payload.T));
+        return true;
     }
 
     private byte[] Sign(byte[] payload)

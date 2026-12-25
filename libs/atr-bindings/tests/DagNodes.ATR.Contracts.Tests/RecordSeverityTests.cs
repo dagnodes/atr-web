@@ -22,7 +22,7 @@ public sealed class RecordSeverityTests
         var field = Encoding.ASCII.GetBytes(token);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(RecordSeverities.TryParse(field), Is.EqualTo(expected));
+            Assert.That((RecordSeverities.TryParse(field, out var severity), severity), Is.EqualTo((true, expected)));
             Assert.That(RecordSeverities.FromField(field), Is.EqualTo(expected));
         }
     }
@@ -43,7 +43,7 @@ public sealed class RecordSeverityTests
         var field = Encoding.Latin1.GetBytes(token);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(RecordSeverities.TryParse(field), Is.Null);
+            Assert.That((RecordSeverities.TryParse(field, out var severity), severity), Is.EqualTo((false, default(RecordSeverity))));
             Assert.That(RecordSeverities.FromField(field), Is.EqualTo(Attention));
         }
     }
@@ -80,7 +80,7 @@ public sealed class RecordSeverityTests
                 Is.EqualTo(new[] { ("Ok", 1), ("Info", 2), ("Attention", 3), ("Unreadable", 4) }));
             // After the status is already 5, so the refusal does not depend on what the fold has seen.
             Assert.Throws<ArgumentOutOfRangeException>(() => RecordExit.Fold([Unreadable, default]));
-            Assert.That(RecordSeverities.TryParse("0"u8), Is.Null);
+            Assert.That(RecordSeverities.TryParse("0"u8, out _), Is.False);
         }
     }
 
