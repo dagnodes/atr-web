@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using DagNodes.ATR.Contracts.Records;
 
@@ -46,6 +47,28 @@ public sealed class RecordStreamTests
             }
         }
     }
+
+    /// <summary>An input with two faults is refused for the same one, whichever of them comes first: a reader logs the
+    /// reason, so it does not depend on how the decoder walks the input.</summary>
+    [TestCase("\\q\n", TestName = "{m}(a field too few and an unknown escape)")]
+    [TestCase("\\q\t\t\t\t\t\t\t\t\t\t\t\n", TestName = "{m}(a field too many and an unknown escape)")]
+    public void ARowOfAnotherLengthIsRefusedForItsLength(string row) =>
+        Assert.That(() => RecordStream.Read(Encoding.ASCII.GetBytes(string.Join('\t', RecordStream.CanonicalColumns) + "\n" + row)),
+            Throws.TypeOf<FormatException>().With.Message.EqualTo("field count differs from the header"));
+
+    [TestCase("\t\\q")]
+    [TestCase("\\q\t")]
+    public void AnItemWithAnEmptyComponentAndAnUnknownEscapeIsRefusedForTheEscape(string item) =>
+        Assert.That(() => RecordStream.SplitItem(Encoding.ASCII.GetBytes(item)),
+            Throws.TypeOf<FormatException>().With.Message.EqualTo("unknown escape"));
+
+    [TestCase("\\q\u0001")]
+    [TestCase("\u0001\\q")]
+    [TestCase("\u0001\\")]
+    [TestCase("\\x1\u0001")]
+    public void AFieldWithARawByteAndABadEscapeIsRefusedForTheByte(string field) =>
+        Assert.That(() => RecordStream.DecodeField(Encoding.ASCII.GetBytes(field)),
+            Throws.TypeOf<FormatException>().With.Message.EqualTo("raw byte outside 0x20-0x7e"));
 
     [TestCaseSource(nameof(FieldCases))]
     public void DecodeFieldAgreesWithThePageDecoder(JsonElement vector)
