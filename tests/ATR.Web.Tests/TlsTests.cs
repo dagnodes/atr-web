@@ -350,8 +350,8 @@ public sealed class TlsTests
             {
                 using var reader = new StreamReader(request.Body);
                 await reader.ReadToEndAsync().ConfigureAwait(false);
-                return TypedResults.Ok(new GetProbeResponseDTO());
-            }).ProducesEnvelope<GetProbeResponseDTO>().WithName("PostProbeBody")).ConfigureAwait(false);
+                return TypedResults.Ok(new GetProbeResponse());
+            }).ProducesEnvelope<GetProbeResponse>().WithName("PostProbeBody")).ConfigureAwait(false);
         var port = listener.Ports[0];
         using var client = ClientFor(port);
         async Task<HttpStatusCode> PostAsync(int length)

@@ -8,7 +8,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { createSession } from '../../api/functions';
-import { CreateSessionResponse } from '../../api/models';
+import { CreateSessionResult } from '../../api/models';
 import {
   ApiError,
   SERVICE_BUSY,
@@ -40,7 +40,7 @@ describe('unwrap', () => {
   const call = () =>
     firstValueFrom(
       createSession(http, '', { body: { apiKey: 'atr.0a1b2c3d.k' } }).pipe(
-        unwrap<CreateSessionResponse>(),
+        unwrap<CreateSessionResult>(),
       ),
     );
 

@@ -15,16 +15,16 @@ public sealed class GetProbe
     public int Take { get; set; }
 }
 
-public sealed class GetProbeResponse
+public sealed class GetProbeResult
 {
     public required AtrReportSummary Summary { get; set; }
 
     public AtrRecord? Record { get; set; }
 }
 
-public sealed class GetProbeResponseDTO : IHasResponseStatus
+public sealed class GetProbeResponse : IHasResponseStatus
 {
-    public GetProbeResponse? Result { get; set; }
+    public GetProbeResult? Result { get; set; }
 
     public ResponseStatus? ResponseStatus { get; set; }
 }
@@ -38,9 +38,9 @@ internal static class Probe
     public static void Map(WebApplication app)
     {
         var probe = app.MapGroup("/api/probe");
-        probe.MapGet("/ok", Ok<GetProbeResponseDTO> () => TypedResults.Ok(new GetProbeResponseDTO
+        probe.MapGet("/ok", Ok<GetProbeResponse> () => TypedResults.Ok(new GetProbeResponse
         {
-            Result = new GetProbeResponse
+            Result = new GetProbeResult
             {
                 Summary = new AtrReportSummary
                 {
@@ -50,18 +50,18 @@ internal static class Probe
                     Stale = false,
                 },
             },
-        })).ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbe");
+        })).ProducesEnvelope<GetProbeResponse>().WithName("GetProbe");
         probe.MapGet("/throw", IResult () => throw new InvalidOperationException("bug at " + LeakedPath))
-            .ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbeThrow");
+            .ProducesEnvelope<GetProbeResponse>().WithName("GetProbeThrow");
         probe.MapGet("/unavailable", IResult () =>
                 throw new SnapshotUnavailableException(new DirectoryNotFoundException(LeakedPath)))
-            .ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbeUnavailable");
+            .ProducesEnvelope<GetProbeResponse>().WithName("GetProbeUnavailable");
         probe.MapGet("/validation", () => EnvelopeErrorResult.Validation(
             [new ResponseError { ErrorCode = "OutOfRange", FieldName = "take", Message = "take is 1 to 100." }]))
-            .ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbeValidation");
+            .ProducesEnvelope<GetProbeResponse>().WithName("GetProbeValidation");
         probe.MapGet("/missing", () => EnvelopeErrorResult.NotFound("No report is named that."))
-            .ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbeMissing");
-        probe.MapGet("/bind", (int take) => TypedResults.Ok(new GetProbeResponseDTO()))
-            .ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbeBind");
+            .ProducesEnvelope<GetProbeResponse>().WithName("GetProbeMissing");
+        probe.MapGet("/bind", (int take) => TypedResults.Ok(new GetProbeResponse()))
+            .ProducesEnvelope<GetProbeResponse>().WithName("GetProbeBind");
     }
 }

@@ -7,13 +7,13 @@ import { filter, map } from 'rxjs/operators';
 import { StrictHttpResponse } from '../../strict-http-response';
 import { RequestBuilder } from '../../request-builder';
 
-import { GetAtrReportResponseDTO } from '../../models/get-atr-report-response-dto';
+import { GetAtrReportResponse } from '../../models/get-atr-report-response';
 
 export interface GetAtrReport$Params {
   report: string;
 }
 
-export function getAtrReport(http: HttpClient, rootUrl: string, params: GetAtrReport$Params, context?: HttpContext): Observable<StrictHttpResponse<GetAtrReportResponseDTO>> {
+export function getAtrReport(http: HttpClient, rootUrl: string, params: GetAtrReport$Params, context?: HttpContext): Observable<StrictHttpResponse<GetAtrReportResponse>> {
   const rb = new RequestBuilder(rootUrl, getAtrReport.PATH, 'get');
   if (params) {
     rb.path('report', params.report, {});
@@ -24,7 +24,7 @@ export function getAtrReport(http: HttpClient, rootUrl: string, params: GetAtrRe
   ).pipe(
     filter((r: any): r is HttpResponse<any> => r instanceof HttpResponse),
     map((r: HttpResponse<any>) => {
-      return r as StrictHttpResponse<GetAtrReportResponseDTO>;
+      return r as StrictHttpResponse<GetAtrReportResponse>;
     })
   );
 }

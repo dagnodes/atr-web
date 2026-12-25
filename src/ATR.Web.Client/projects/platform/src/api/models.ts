@@ -3,8 +3,8 @@
 
 export type { CreateSession } from './models/create-session';
 export type { CreateSessionResponse } from './models/create-session-response';
-export type { CreateSessionResponseDTO } from './models/create-session-response-dto';
+export type { CreateSessionResult } from './models/create-session-result';
 export type { DeleteSessionResponse } from './models/delete-session-response';
-export type { DeleteSessionResponseDTO } from './models/delete-session-response-dto';
+export type { DeleteSessionResult } from './models/delete-session-result';
 export type { ResponseError } from './models/response-error';
 export type { ResponseStatus } from './models/response-status';

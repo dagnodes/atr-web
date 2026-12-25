@@ -176,8 +176,8 @@ public sealed class EnvelopeStartupCheckTests
     public void AnApiEndpointWithoutANameStopsTheBuild()
     {
         var thrown = Assert.Throws<InvalidOperationException>(() =>
-            TestHost.Build("Production", app => app.MapGet("/api/anonymous", () => TypedResults.Ok(new GetProbeResponseDTO()))
-                .ProducesEnvelope<GetProbeResponseDTO>()));
+            TestHost.Build("Production", app => app.MapGet("/api/anonymous", () => TypedResults.Ok(new GetProbeResponse()))
+                .ProducesEnvelope<GetProbeResponse>()));
         Assert.That(thrown!.Message, Does.Contain("/api/anonymous"));
     }
 
@@ -189,8 +189,8 @@ public sealed class EnvelopeStartupCheckTests
     {
         var thrown = Assert.Throws<InvalidOperationException>(() =>
             TestHost.Build("Production", app => app.MapGet("/api/marked", () => "x")
-                .WithMetadata(new EnvelopeMetadata(typeof(GetProbeResponseDTO)))
-                .Produces<GetProbeResponseDTO>(StatusCodes.Status200OK, "application/json")
+                .WithMetadata(new EnvelopeMetadata(typeof(GetProbeResponse)))
+                .Produces<GetProbeResponse>(StatusCodes.Status200OK, "application/json")
                 .WithName("GetMarked")));
         Assert.That(thrown!.Message, Does.Contain("/api/marked"));
     }
@@ -201,8 +201,8 @@ public sealed class EnvelopeStartupCheckTests
     public void AnApiEndpointWhoseEnvelopeMetadataIsNotTheConventionsStopsTheBuild()
     {
         var thrown = Assert.Throws<InvalidOperationException>(() =>
-            TestHost.Build("Production", app => app.MapGet("/api/remarked", () => TypedResults.Ok(new GetProbeResponseDTO()))
-                .ProducesEnvelope<GetProbeResponseDTO>()
+            TestHost.Build("Production", app => app.MapGet("/api/remarked", () => TypedResults.Ok(new GetProbeResponse()))
+                .ProducesEnvelope<GetProbeResponse>()
                 .WithMetadata(new EnvelopeMetadata(typeof(ErrorResponse)))
                 .WithName("GetRemarked")));
         Assert.That(thrown!.Message, Does.Contain("/api/remarked"));
@@ -214,8 +214,8 @@ public sealed class EnvelopeStartupCheckTests
     public void AFilterPlacedAheadOfTheConventionsStopsTheBuild()
     {
         var thrown = Assert.Throws<InvalidOperationException>(() =>
-            TestHost.Build("Production", app => app.MapGet("/api/ahead", () => TypedResults.Ok(new GetProbeResponseDTO()))
-                .ProducesEnvelope<GetProbeResponseDTO>()
+            TestHost.Build("Production", app => app.MapGet("/api/ahead", () => TypedResults.Ok(new GetProbeResponse()))
+                .ProducesEnvelope<GetProbeResponse>()
                 .WithName("GetAhead")
                 .Add(endpoint => endpoint.FilterFactories.Insert(0,
                     (_, _) => _ => ValueTask.FromResult<object?>(TypedResults.Text("bypassed"))))));
@@ -228,13 +228,13 @@ public sealed class EnvelopeStartupCheckTests
     public void AnEndpointThatDeclaresAnEnvelopeTwiceStopsTheBuild()
     {
         var same = Assert.Throws<InvalidOperationException>(() =>
-            TestHost.Build("Production", app => app.MapGet("/api/twice", () => TypedResults.Ok(new GetProbeResponseDTO()))
-                .ProducesEnvelope<GetProbeResponseDTO>()
-                .ProducesEnvelope<GetProbeResponseDTO>()
+            TestHost.Build("Production", app => app.MapGet("/api/twice", () => TypedResults.Ok(new GetProbeResponse()))
+                .ProducesEnvelope<GetProbeResponse>()
+                .ProducesEnvelope<GetProbeResponse>()
                 .WithName("GetTwice")));
         var other = Assert.Throws<InvalidOperationException>(() =>
-            TestHost.Build("Production", app => app.MapGet("/api/two", () => TypedResults.Ok(new GetProbeResponseDTO()))
-                .ProducesEnvelope<GetProbeResponseDTO>()
+            TestHost.Build("Production", app => app.MapGet("/api/two", () => TypedResults.Ok(new GetProbeResponse()))
+                .ProducesEnvelope<GetProbeResponse>()
                 .ProducesEnvelope<ErrorResponse>()
                 .WithName("GetTwo")));
         using (Assert.EnterMultipleScope())

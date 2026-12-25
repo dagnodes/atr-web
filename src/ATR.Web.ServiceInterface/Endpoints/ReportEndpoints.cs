@@ -25,29 +25,29 @@ public static class ReportEndpoints
     public static IEndpointRouteBuilder MapReportEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/reports", ListReportsAsync)
-            .ProducesEnvelope<ListAtrReportsResponseDTO>()
+            .ProducesEnvelope<ListAtrReportsResponse>()
             .WithTags("Reports")
             .WithName("ListAtrReports");
         endpoints.MapGet("/api/reports/{report}", GetReportAsync)
-            .ProducesEnvelope<GetAtrReportResponseDTO>()
+            .ProducesEnvelope<GetAtrReportResponse>()
             .WithTags("Reports")
             .WithName("GetAtrReport");
         endpoints.MapGet("/api/reports/{report}/records", QueryRecordsAsync)
-            .ProducesEnvelope<QueryAtrReportRecordsResponseDTO>()
+            .ProducesEnvelope<QueryAtrReportRecordsResponse>()
             .WithTags("Reports")
             .WithName("QueryAtrReportRecords")
             .AddOpenApiOperationTransformer(DescribeRecordParameters);
         return endpoints;
     }
 
-    private static async Task<Ok<ListAtrReportsResponseDTO>> ListReportsAsync(SnapshotReader reader,
+    private static async Task<Ok<ListAtrReportsResponse>> ListReportsAsync(SnapshotReader reader,
         TimeProvider time, IOptions<SnapshotsOptions> options, CancellationToken cancellationToken)
     {
         var readings = await reader.ReadAllCurrentAsync(cancellationToken).ConfigureAwait(false);
         var now = time.GetUtcNow();
-        return TypedResults.Ok(new ListAtrReportsResponseDTO
+        return TypedResults.Ok(new ListAtrReportsResponse
         {
-            Result = new ListAtrReportsResponse
+            Result = new ListAtrReportsResult
             {
                 Items = readings
                     .Select(reading => ReportMapping.ToSummary(reading, now, options.Value.StaleAfter))
@@ -56,7 +56,7 @@ public static class ReportEndpoints
         });
     }
 
-    private static async Task<Results<Ok<GetAtrReportResponseDTO>, EnvelopeErrorResult>> GetReportAsync(string report,
+    private static async Task<Results<Ok<GetAtrReportResponse>, EnvelopeErrorResult>> GetReportAsync(string report,
         SnapshotReader reader, TimeProvider time, IOptions<SnapshotsOptions> options,
         CancellationToken cancellationToken)
     {
@@ -66,9 +66,9 @@ public static class ReportEndpoints
         }
 
         var reading = await reader.ReadCurrentAsync(definition, cancellationToken).ConfigureAwait(false);
-        return TypedResults.Ok(new GetAtrReportResponseDTO
+        return TypedResults.Ok(new GetAtrReportResponse
         {
-            Result = new GetAtrReportResponse
+            Result = new GetAtrReportResult
             {
                 Report = ReportMapping.ToDetail(reading, time.GetUtcNow(), options.Value.StaleAfter),
             },
@@ -80,7 +80,7 @@ public static class ReportEndpoints
     /// capture <c>snapshot</c> names, or the report's latest capture without it; so a walk, and the report it was
     /// started from, describe one capture when the collector publishes another.
     /// </summary>
-    private static async Task<Results<Ok<QueryAtrReportRecordsResponseDTO>, EnvelopeErrorResult>> QueryRecordsAsync(
+    private static async Task<Results<Ok<QueryAtrReportRecordsResponse>, EnvelopeErrorResult>> QueryRecordsAsync(
         string report, string? limit, string? severity, string? cursor, string? snapshot, SnapshotReader reader,
         RecordCursorCodec cursors,
         TimeProvider time, IOptions<SnapshotsOptions> options, CancellationToken cancellationToken)
@@ -109,9 +109,9 @@ public static class ReportEndpoints
             .ToList();
         var position = query.Position;
         var hasMore = reading.SnapshotId is not null && records.Count - position > query.Limit;
-        return TypedResults.Ok(new QueryAtrReportRecordsResponseDTO
+        return TypedResults.Ok(new QueryAtrReportRecordsResponse
         {
-            Result = new QueryAtrReportRecordsResponse
+            Result = new QueryAtrReportRecordsResult
             {
                 Report = ReportMapping.ToSummary(reading, time.GetUtcNow(), options.Value.StaleAfter),
                 Items = records.Skip(position).Take(query.Limit).ToList(),

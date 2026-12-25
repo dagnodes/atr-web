@@ -170,7 +170,7 @@ export function isInvalidAnswer(error: unknown): boolean {
  */
 export const REFRESH_FAILED = 'The refresh failed; what is shown is from the answer before it.';
 
-/** The shape every `{Verb}{Noun}ResponseDTO` shares. */
+/** The shape every `{Verb}{Noun}Response` shares. */
 interface Envelope<T> {
   result?: T | null;
   responseStatus?: ResponseStatus | null;

@@ -19,9 +19,9 @@ public sealed class GetWholeProbe
 {
 }
 
-/// <summary>A payload whose last member counts its reads and, when the payload was built to fail, throws the
+/// <summary>A result whose last member counts its reads and, when the result was built to fail, throws the
 /// exception it was given: by then the serializer has written everything before it.</summary>
-public sealed class GetWholeProbeResponse
+public sealed class GetWholeProbeResult
 {
     public required string Padding { get; set; }
 
@@ -41,21 +41,21 @@ public sealed class GetWholeProbeResponse
     }
 }
 
-public sealed class GetWholeProbeResponseDTO : IHasResponseStatus
+public sealed class GetWholeProbeResponse : IHasResponseStatus
 {
-    public GetWholeProbeResponse? Result { get; set; }
+    public GetWholeProbeResult? Result { get; set; }
 
     public ResponseStatus? ResponseStatus { get; set; }
 }
 #pragma warning restore CA1034, CA1515
 
 /// <summary>Endpoints under <c>/api/probe/whole</c> in each result shape a handler of the application has, and in
-/// shapes none has. The fault is the payload's, built here: no handler of the application holds a hook for
+/// shapes none has. The fault is the result's, built here: no handler of the application holds a hook for
 /// it.</summary>
 internal static class WholeProbe
 {
-#pragma warning disable CA2211 // a counter the payload's getter and the fixture share
-    /// <summary>How often <see cref="GetWholeProbeResponse.End"/> was read, which is once per serialization.</summary>
+#pragma warning disable CA2211 // a counter the result's getter and the fixture share
+    /// <summary>How often <see cref="GetWholeProbeResult.End"/> was read, which is once per serialization.</summary>
     public static int Reads;
 
     /// <summary>How often a handler of the <c>/rebind</c> routes ran.</summary>
@@ -65,25 +65,25 @@ internal static class WholeProbe
     public static void Map(WebApplication app)
     {
         var probe = app.MapGroup("/api/probe/whole");
-        probe.MapGet("/direct", Ok<GetWholeProbeResponseDTO> (int records, int padding, bool fault) =>
+        probe.MapGet("/direct", Ok<GetWholeProbeResponse> (int records, int padding, bool fault) =>
                 TypedResults.Ok(Envelope(records, padding, fault ? Bug() : null)))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeDirect");
-        probe.MapGet("/union", Results<Ok<GetWholeProbeResponseDTO>, EnvelopeErrorResult> (int records, int padding,
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetWholeProbeDirect");
+        probe.MapGet("/union", Results<Ok<GetWholeProbeResponse>, EnvelopeErrorResult> (int records, int padding,
                 bool fault, string? refuse) => refuse is null
                 ? TypedResults.Ok(Envelope(records, padding, fault ? Bug() : null))
                 : EnvelopeErrorResult.NotFound("The probe refuses."))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeUnion");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetWholeProbeUnion");
 
         // A getter that throws an exception the error pipeline maps to a status and a message of its own.
         probe.MapGet("/declared/gone", () => TypedResults.Ok(Envelope(1, 0,
                 new CursorExpiredException(GetterDetail, null))))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeDeclaredGone");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetWholeProbeDeclaredGone");
         probe.MapGet("/declared/unavailable", () => TypedResults.Ok(Envelope(1, 0,
                 new SnapshotUnavailableException(GetterDetail, new IOException(Probe.LeakedPath)))))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeDeclaredUnavailable");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetWholeProbeDeclaredUnavailable");
         probe.MapGet("/declared/teapot", () => TypedResults.Ok(Envelope(1, 0,
                 new BadHttpRequestException(GetterDetail, StatusCodes.Status418ImATeapot))))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeDeclaredTeapot");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetWholeProbeDeclaredTeapot");
 
         // TypedResults.Empty under a status the handler set, which is not a parameter that did not bind.
         probe.MapGet("/conflict", (HttpContext context) =>
@@ -91,25 +91,25 @@ internal static class WholeProbe
                 context.Response.StatusCode = StatusCodes.Status409Conflict;
                 return TypedResults.Empty;
             })
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeConflict");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetWholeProbeConflict");
 
         // A filter inside the convention's that sets the status of a parameter that did not bind back to 200,
         // before it calls on, which has the framework run the handler without the parameter, and after.
-        static GetWholeProbeResponseDTO Handle(int records)
+        static GetWholeProbeResponse Handle(int records)
         {
             Interlocked.Increment(ref Handled);
             return Envelope(records, 0, null);
         }
 
         probe.MapGet("/rebind/before", (int records) => TypedResults.Ok(Handle(records)))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>()
+            .ProducesEnvelope<GetWholeProbeResponse>()
             .AddEndpointFilter((context, next) =>
             {
                 context.HttpContext.Response.StatusCode = StatusCodes.Status200OK;
                 return next(context);
             }).WithName("GetWholeProbeRebindBefore");
         probe.MapGet("/rebind/after", (int records) => TypedResults.Ok(Handle(records)))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>()
+            .ProducesEnvelope<GetWholeProbeResponse>()
             .AddEndpointFilter(async (context, next) =>
             {
                 var result = await next(context).ConfigureAwait(false);
@@ -117,7 +117,7 @@ internal static class WholeProbe
                 return result;
             }).WithName("GetWholeProbeRebindAfter");
         probe.MapGet("/rebind/conflict", (int records) => TypedResults.Ok(Handle(records)))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>()
+            .ProducesEnvelope<GetWholeProbeResponse>()
             .AddEndpointFilter((context, _) =>
             {
                 context.HttpContext.Response.StatusCode = StatusCodes.Status409Conflict;
@@ -128,44 +128,44 @@ internal static class WholeProbe
         static ValueTask<object?> Plain() => ValueTask.FromResult<object?>(TypedResults.Text("plain " + Probe.LeakedPath));
         app.MapGroup("/api/probe/outer").AddEndpointFilter((_, _) => Plain())
             .MapGet("/short", () => TypedResults.Ok(Envelope(1, 0, null)))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetOuterProbeShort");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetOuterProbeShort");
         app.MapGroup("/api/probe/outer").AddEndpointFilter(async (context, next) =>
             {
                 await next(context).ConfigureAwait(false);
                 return await Plain().ConfigureAwait(false);
             })
             .MapGet("/replace", () => TypedResults.Ok(Envelope(1, 0, null)))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetOuterProbeReplace");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetOuterProbeReplace");
         app.MapGet("/api/probe/outer/before", () => TypedResults.Ok(Envelope(1, 0, null)))
             .AddEndpointFilter((_, _) => Plain())
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetOuterProbeBefore");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetOuterProbeBefore");
         app.MapGet("/api/probe/outer/after", () => TypedResults.Ok(Envelope(1, 0, null)))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>()
+            .ProducesEnvelope<GetWholeProbeResponse>()
             .AddEndpointFilter((_, _) => Plain()).WithName("GetOuterProbeAfter");
         app.MapGroup("/api/probe/outer").AddEndpointFilter((_, _) => Plain()).MapGroup("/inner")
             .MapGet("/nested", () => TypedResults.Ok(Envelope(1, 0, null)))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetOuterProbeNested");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetOuterProbeNested");
         app.MapGroup("/api/probe/outer").AddEndpointFilter((context, next) => next(context))
             .MapGet("/pass", () => TypedResults.Ok(Envelope(50, 0, null)))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetOuterProbePass");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetOuterProbePass");
         app.MapGroup("/api/probe/outer")
             .AddEndpointFilter((_, _) => ValueTask.FromResult<object?>(EnvelopeErrorResult.Forbidden("The group refuses.")))
             .MapGet("/refuse", () => TypedResults.Ok(Envelope(50, 0, null)))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetOuterProbeRefuse");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetOuterProbeRefuse");
 
         // Shapes the convention does not know: each would write to the response by itself.
         probe.MapGet("/text", () => TypedResults.Text("plain " + Probe.LeakedPath))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeText");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetWholeProbeText");
         probe.MapGet("/json", IResult () => Results.Json(Envelope(1, 0, null)))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeJson");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetWholeProbeJson");
         probe.MapGet("/object", () => Envelope(1, 0, null))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeObject");
-        probe.MapGet("/other", () => TypedResults.Ok(new GetProbeResponseDTO()))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeOther");
-        probe.MapGet("/null", () => TypedResults.Ok<GetWholeProbeResponseDTO>(null))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeNull");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetWholeProbeObject");
+        probe.MapGet("/other", () => TypedResults.Ok(new GetProbeResponse()))
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetWholeProbeOther");
+        probe.MapGet("/null", () => TypedResults.Ok<GetWholeProbeResponse>(null))
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetWholeProbeNull");
         probe.MapGet("/created", () => TypedResults.Created("/api/probe/whole/direct", Envelope(1, 0, null)))
-            .ProducesEnvelope<GetWholeProbeResponseDTO>().WithName("GetWholeProbeCreated");
+            .ProducesEnvelope<GetWholeProbeResponse>().WithName("GetWholeProbeCreated");
     }
 
     /// <summary>What a getter's exception says, which no answer repeats.</summary>
@@ -173,9 +173,9 @@ internal static class WholeProbe
 
     private static InvalidOperationException Bug() => new("the last getter failed at " + Probe.LeakedPath);
 
-    private static GetWholeProbeResponseDTO Envelope(int records, int padding, Exception? failure) => new()
+    private static GetWholeProbeResponse Envelope(int records, int padding, Exception? failure) => new()
     {
-        Result = new GetWholeProbeResponse
+        Result = new GetWholeProbeResult
         {
             Padding = new string('p', padding),
             Items = [.. Enumerable.Range(0, records).Select(Record)],
@@ -199,7 +199,7 @@ internal static class WholeProbe
 }
 
 /// <summary>
-/// A success is written whole or not at all (<c>EndpointConventions.ProducesEnvelope</c>): a payload that fails
+/// A success is written whole or not at all (<c>EndpointConventions.ProducesEnvelope</c>): a result that fails
 /// while it is serialized, however much was serialized before, is the ordinary 500 envelope alone, in the result
 /// shapes the handlers return, over the test server and over Kestrel, whose response a client reads from
 /// a socket. The sizes are a page of 1, 50 and 100 records and 128 KiB ahead of the fault: at these, a result that
@@ -336,7 +336,7 @@ public sealed class WholeEnvelopeTests(bool kestrel)
             AssertWhole500(response, body, readFailure);
             Assert.That(body, Has.Length.LessThan(1024), "nothing of the success precedes the envelope");
             Assert.That(System.Text.Encoding.UTF8.GetString(body), Does.Not.Contain(Probe.LeakedPath).And.Not.Contain("item-"));
-            Assert.That(WholeProbe.Reads, Is.EqualTo(1), "the payload was serialized once and not again for the error");
+            Assert.That(WholeProbe.Reads, Is.EqualTo(1), "the result was serialized once and not again for the error");
             AssertTheLogHoldsTheFailureWithinItsRules(shape);
         }
     }

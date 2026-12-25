@@ -7,12 +7,12 @@ import { filter, map } from 'rxjs/operators';
 import { StrictHttpResponse } from '../../strict-http-response';
 import { RequestBuilder } from '../../request-builder';
 
-import { ListAtrReportsResponseDTO } from '../../models/list-atr-reports-response-dto';
+import { ListAtrReportsResponse } from '../../models/list-atr-reports-response';
 
 export interface ListAtrReports$Params {
 }
 
-export function listAtrReports(http: HttpClient, rootUrl: string, params?: ListAtrReports$Params, context?: HttpContext): Observable<StrictHttpResponse<ListAtrReportsResponseDTO>> {
+export function listAtrReports(http: HttpClient, rootUrl: string, params?: ListAtrReports$Params, context?: HttpContext): Observable<StrictHttpResponse<ListAtrReportsResponse>> {
   const rb = new RequestBuilder(rootUrl, listAtrReports.PATH, 'get');
   if (params) {
   }
@@ -22,7 +22,7 @@ export function listAtrReports(http: HttpClient, rootUrl: string, params?: ListA
   ).pipe(
     filter((r: any): r is HttpResponse<any> => r instanceof HttpResponse),
     map((r: HttpResponse<any>) => {
-      return r as StrictHttpResponse<ListAtrReportsResponseDTO>;
+      return r as StrictHttpResponse<ListAtrReportsResponse>;
     })
   );
 }

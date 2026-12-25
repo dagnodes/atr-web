@@ -34,9 +34,9 @@ public sealed class WholeEnvelopeResultTests
     public async Task SerializeAsync()
     {
         var options = await TestHost.SerializerOptionsAsync().ConfigureAwait(false);
-        _body = WholeEnvelopeBody.Serialize(new GetAtrReportResponseDTO
+        _body = WholeEnvelopeBody.Serialize(new GetAtrReportResponse
         {
-            Result = new GetAtrReportResponse
+            Result = new GetAtrReportResult
             {
                 Report = new AtrReportDetail
                 {

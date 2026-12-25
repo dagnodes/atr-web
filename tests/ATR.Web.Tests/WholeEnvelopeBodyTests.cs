@@ -74,9 +74,9 @@ public sealed class WholeEnvelopeBodyTests
         yield return new TestCaseData(new string('a', (2 * Segment) - 1) + "\ud83d").SetArgDisplayNames("a high half that ends the string");
     }
 
-    private static GetAtrReportResponseDTO Detail(string text) => new()
+    private static GetAtrReportResponse Detail(string text) => new()
     {
-        Result = new GetAtrReportResponse
+        Result = new GetAtrReportResult
         {
             Report = new AtrReportDetail
             {
@@ -112,7 +112,7 @@ public sealed class WholeEnvelopeBodyTests
             Is.EqualTo(JsonSerializer.SerializeToUtf8Bytes(envelope, _options)));
     }
 
-    private static QueryAtrReportRecordsResponseDTO Page(string text)
+    private static QueryAtrReportRecordsResponse Page(string text)
     {
         AtrRecord Record(int index) => new()
         {
@@ -129,9 +129,9 @@ public sealed class WholeEnvelopeBodyTests
             Subject = new AtrRawText { Text = "/opt/ai-tools/share/item-" + index },
             Detail = text,
         };
-        return new QueryAtrReportRecordsResponseDTO
+        return new QueryAtrReportRecordsResponse
         {
-            Result = new QueryAtrReportRecordsResponse
+            Result = new QueryAtrReportRecordsResult
             {
                 Report = new AtrReportSummary
                 {

@@ -506,11 +506,11 @@ public sealed class ConcurrencyLimitTests
     {
         var handlerReturned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var listener = await TlsTests.StartAsync(
-            mapEndpoints: app => app.MapGet("/api/probe/large", Ok<GetProbeResponseDTO> () =>
+            mapEndpoints: app => app.MapGet("/api/probe/large", Ok<GetProbeResponse> () =>
             {
                 handlerReturned.TrySetResult();
                 return TypedResults.Ok(HeldProbe.Answer(new string('a', 16 * 1024 * 1024)));
-            }).ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbeLarge"),
+            }).ProducesEnvelope<GetProbeResponse>().WithName("GetProbeLarge"),
             configure: builder => builder.Configuration["Concurrency:MaxRequests"] = "1").ConfigureAwait(false);
         var limit = listener.App.Services.GetRequiredService<ConcurrencyLimit>();
         // A small receive buffer, set before the connection is made, keeps the kernel from taking the answer in.
@@ -545,9 +545,9 @@ public sealed class ConcurrencyLimitTests
         var time = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
         var log = new CapturingLogger<WholeEnvelopeResult>();
         await using var listener = await TlsTests.StartAsync(
-            mapEndpoints: app => app.MapGet("/api/probe/large/{name}", Ok<GetProbeResponseDTO> (string name) =>
+            mapEndpoints: app => app.MapGet("/api/probe/large/{name}", Ok<GetProbeResponse> (string name) =>
                     TypedResults.Ok(HeldProbe.Answer(new string('a', 16 * 1024 * 1024))))
-                .ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbeLarge"),
+                .ProducesEnvelope<GetProbeResponse>().WithName("GetProbeLarge"),
             configure: builder =>
             {
                 builder.Configuration["Concurrency:MaxRequests"] = "1";
@@ -594,9 +594,9 @@ public sealed class ConcurrencyLimitTests
         public IReadOnlyList<string> Entered => [.. _entered];
 
         /// <summary>An answer of the probe's envelope, as long as <paramref name="text"/> makes it.</summary>
-        public static GetProbeResponseDTO Answer(string? text = null) => new()
+        public static GetProbeResponse Answer(string? text = null) => new()
         {
-            Result = new GetProbeResponse
+            Result = new GetProbeResult
             {
                 Summary = new AtrReportSummary
                 {
@@ -611,7 +611,7 @@ public sealed class ConcurrencyLimitTests
 
         public void Map(WebApplication app)
         {
-            app.MapGet(Held, async Task<Ok<GetProbeResponseDTO>> (string name, CancellationToken cancellationToken) =>
+            app.MapGet(Held, async Task<Ok<GetProbeResponse>> (string name, CancellationToken cancellationToken) =>
             {
                 var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _entered.Enqueue(name);
@@ -619,9 +619,9 @@ public sealed class ConcurrencyLimitTests
                 Handler(name).SetResult(release);
                 await release.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
                 return TypedResults.Ok(Answer());
-            }).ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbeHeld");
+            }).ProducesEnvelope<GetProbeResponse>().WithName("GetProbeHeld");
             app.MapGet("/api/probe/throw", IResult () => throw new InvalidOperationException("a bug"))
-                .ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbeThrow");
+                .ProducesEnvelope<GetProbeResponse>().WithName("GetProbeThrow");
         }
 
         /// <summary>Completes when the handler of the request named <paramref name="name"/> runs, with what

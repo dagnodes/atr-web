@@ -32,7 +32,7 @@ import {
   AtrReportDetail,
   AtrReportSummary,
   AtrReportVerdict,
-  QueryAtrReportRecordsResponse,
+  QueryAtrReportRecordsResult,
 } from '../../api/models';
 import { ReportsApi } from '../core/reports-api';
 import { LastChecked } from '../shared/last-checked';
@@ -132,7 +132,7 @@ interface PendingRecordsRequest {
 
 /** The rows shown: a page, the filter it was read with, and what the page says of the rows it took the place of. */
 interface DisplayedRecordsPage {
-  page: QueryAtrReportRecordsResponse;
+  page: QueryAtrReportRecordsResult;
   severity: AtrRecordSeverity | undefined;
   notice: string | undefined;
 }
@@ -504,7 +504,7 @@ export class ReportPage {
     }
   }
 
-  protected loadNextPage(page: QueryAtrReportRecordsResponse): void {
+  protected loadNextPage(page: QueryAtrReportRecordsResult): void {
     if (page.nextCursor) {
       this.loadPageAt(this.pager.next(page.nextCursor));
     }
@@ -647,7 +647,7 @@ export class ReportPage {
   }
 
   /** Shows a page that agrees with the report shown; one that does not is a failed read and leaves no rows. */
-  private showPage(request: RecordsPageRequest, page: QueryAtrReportRecordsResponse): void {
+  private showPage(request: RecordsPageRequest, page: QueryAtrReportRecordsResult): void {
     this.pendingPage.set(undefined);
     // The answer is typed by a cast: without a summary to compare or a list of rows it is no answer.
     if (!page.report || !Array.isArray(page.items)) {

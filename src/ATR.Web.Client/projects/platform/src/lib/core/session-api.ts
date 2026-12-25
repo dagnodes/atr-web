@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { BehaviorSubject, Observable, defer, finalize, tap } from 'rxjs';
 import { createSession, deleteSession } from '../../api/functions';
-import { CreateSessionResponse, DeleteSessionResponse } from '../../api/models';
+import { CreateSessionResult, DeleteSessionResult } from '../../api/models';
 import { unwrap } from './api-error';
 import { API_ROOT_URL, PlatformRoutes } from './configuration';
 
@@ -39,10 +39,10 @@ export class SessionApi {
   private readonly rootUrl = inject(API_ROOT_URL);
   private readonly state = inject(SessionState);
 
-  signIn(apiKey: string): Observable<CreateSessionResponse> {
+  signIn(apiKey: string): Observable<CreateSessionResult> {
     this.state.cookieNotKept.set(false);
     return createSession(this.http, this.rootUrl, { body: { apiKey } }).pipe(
-      unwrap<CreateSessionResponse>(),
+      unwrap<CreateSessionResult>(),
       tap(() => {
         this.state.awaitingFirstAnswer = true;
         this.state.signOutUnconfirmed.set(false);
@@ -50,10 +50,10 @@ export class SessionApi {
     );
   }
 
-  signOut(): Observable<DeleteSessionResponse> {
+  signOut(): Observable<DeleteSessionResult> {
     return defer(() => {
       this.state.leaving.next(true);
-      return deleteSession(this.http, this.rootUrl).pipe(unwrap<DeleteSessionResponse>());
+      return deleteSession(this.http, this.rootUrl).pipe(unwrap<DeleteSessionResult>());
     }).pipe(
       tap({
         next: () => this.state.signOutUnconfirmed.set(false),

@@ -8,7 +8,7 @@ import { StrictHttpResponse } from '../../strict-http-response';
 import { RequestBuilder } from '../../request-builder';
 
 import { AtrRecordSeverity } from '../../models/atr-record-severity';
-import { QueryAtrReportRecordsResponseDTO } from '../../models/query-atr-report-records-response-dto';
+import { QueryAtrReportRecordsResponse } from '../../models/query-atr-report-records-response';
 
 export interface QueryAtrReportRecords$Params {
   report: string;
@@ -18,7 +18,7 @@ export interface QueryAtrReportRecords$Params {
   snapshot?: string;
 }
 
-export function queryAtrReportRecords(http: HttpClient, rootUrl: string, params: QueryAtrReportRecords$Params, context?: HttpContext): Observable<StrictHttpResponse<QueryAtrReportRecordsResponseDTO>> {
+export function queryAtrReportRecords(http: HttpClient, rootUrl: string, params: QueryAtrReportRecords$Params, context?: HttpContext): Observable<StrictHttpResponse<QueryAtrReportRecordsResponse>> {
   const rb = new RequestBuilder(rootUrl, queryAtrReportRecords.PATH, 'get');
   if (params) {
     rb.path('report', params.report, {});
@@ -33,7 +33,7 @@ export function queryAtrReportRecords(http: HttpClient, rootUrl: string, params:
   ).pipe(
     filter((r: any): r is HttpResponse<any> => r instanceof HttpResponse),
     map((r: HttpResponse<any>) => {
-      return r as StrictHttpResponse<QueryAtrReportRecordsResponseDTO>;
+      return r as StrictHttpResponse<QueryAtrReportRecordsResponse>;
     })
   );
 }

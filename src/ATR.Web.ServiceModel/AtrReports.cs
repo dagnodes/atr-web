@@ -8,15 +8,15 @@ public sealed class ListAtrReports
 {
 }
 
-public sealed class ListAtrReportsResponse
+public sealed class ListAtrReportsResult
 {
     /// <summary>The summaries of the overview, each of its report's own latest capture.</summary>
     public required List<AtrReportSummary> Items { get; set; }
 }
 
-public sealed class ListAtrReportsResponseDTO : IHasResponseStatus
+public sealed class ListAtrReportsResponse : IHasResponseStatus
 {
-    public ListAtrReportsResponse? Result { get; set; }
+    public ListAtrReportsResult? Result { get; set; }
 
     public ResponseStatus? ResponseStatus { get; set; }
 }
@@ -28,14 +28,14 @@ public sealed class GetAtrReport
     public required string Report { get; set; }
 }
 
-public sealed class GetAtrReportResponse
+public sealed class GetAtrReportResult
 {
     public required AtrReportDetail Report { get; set; }
 }
 
-public sealed class GetAtrReportResponseDTO : IHasResponseStatus
+public sealed class GetAtrReportResponse : IHasResponseStatus
 {
-    public GetAtrReportResponse? Result { get; set; }
+    public GetAtrReportResult? Result { get; set; }
 
     public ResponseStatus? ResponseStatus { get; set; }
 }
@@ -60,7 +60,7 @@ public sealed class QueryAtrReportRecords
     public string? Snapshot { get; set; }
 }
 
-public sealed class QueryAtrReportRecordsResponse
+public sealed class QueryAtrReportRecordsResult
 {
     /// <summary>The report as the page's capture has it; its <c>snapshotId</c> is the capture every page of one walk
     /// reads, since a cursor never moves to another capture.</summary>
@@ -78,9 +78,9 @@ public sealed class QueryAtrReportRecordsResponse
     public string? NextCursor { get; set; }
 }
 
-public sealed class QueryAtrReportRecordsResponseDTO : IHasResponseStatus
+public sealed class QueryAtrReportRecordsResponse : IHasResponseStatus
 {
-    public QueryAtrReportRecordsResponse? Result { get; set; }
+    public QueryAtrReportRecordsResult? Result { get; set; }
 
     public ResponseStatus? ResponseStatus { get; set; }
 }
