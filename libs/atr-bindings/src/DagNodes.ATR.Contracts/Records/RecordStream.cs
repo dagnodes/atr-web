@@ -34,17 +34,38 @@ public static class RecordStream
             throw new FormatException("truncated final line");
         }
 
-        var lines = Split(data[..^1], (byte)'\n');
-        var header = Split(lines[0], (byte)'\t').Select(cell =>
+        // Each line and each cell is read where it lies in the stream, and not copied first.
+        var body = data[..^1];
+        string[]? header = null;
+        foreach (var line in body.Split((byte)'\n'))
+        {
+            if (header is null)
+            {
+                header = ReadHeader(body[line]);
+                continue;
+            }
+
+            rows.Add(ReadRow(body[line], header));
+        }
+
+        return rows;
+    }
+
+    private static string[] ReadHeader(ReadOnlySpan<byte> line)
+    {
+        var header = new string[line.Count((byte)'\t') + 1];
+        var index = 0;
+        foreach (var cell in line.Split((byte)'\t'))
         {
             // The range check also rejects a CR, so a header written with CRLF line ends is not a header.
-            if (cell.AsSpan().ContainsAnyExceptInRange((byte)0x20, (byte)0x7e))
+            if (line[cell].ContainsAnyExceptInRange((byte)0x20, (byte)0x7e))
             {
                 throw new FormatException("no header");
             }
 
-            return Encoding.ASCII.GetString(cell);
-        }).ToArray();
+            header[index++] = Encoding.ASCII.GetString(line[cell]);
+        }
+
         if (header.Distinct(StringComparer.Ordinal).Count() != header.Length)
         {
             throw new FormatException("duplicate column");
@@ -55,24 +76,24 @@ public static class RecordStream
             throw new FormatException("missing canonical column");
         }
 
-        foreach (var line in lines.Skip(1))
+        return header;
+    }
+
+    private static Dictionary<string, byte[]> ReadRow(ReadOnlySpan<byte> line, string[] header)
+    {
+        if (line.Count((byte)'\t') + 1 != header.Length)
         {
-            var cells = Split(line, (byte)'\t');
-            if (cells.Count != header.Length)
-            {
-                throw new FormatException("field count differs from the header");
-            }
-
-            var row = new Dictionary<string, byte[]>(header.Length, StringComparer.Ordinal);
-            for (var i = 0; i < header.Length; i++)
-            {
-                row[header[i]] = DecodeField(cells[i]);
-            }
-
-            rows.Add(row);
+            throw new FormatException("field count differs from the header");
         }
 
-        return rows;
+        var row = new Dictionary<string, byte[]>(header.Length, StringComparer.Ordinal);
+        var index = 0;
+        foreach (var cell in line.Split((byte)'\t'))
+        {
+            row[header[index++]] = DecodeField(line[cell]);
+        }
+
+        return row;
     }
 
     /// <summary>Returns the bytes one field encodes.</summary>
@@ -81,6 +102,11 @@ public static class RecordStream
         if (field.ContainsAnyExceptInRange((byte)0x20, (byte)0x7e))
         {
             throw new FormatException("raw byte outside 0x20-0x7e");
+        }
+
+        if (!field.Contains((byte)'\\'))
+        {
+            return field.ToArray();
         }
 
         var output = new List<byte>(field.Length);
@@ -137,7 +163,12 @@ public static class RecordStream
             return [];
         }
 
-        var parts = Split(decoded, (byte)'\t').Select(part => DecodeField(part)).ToList();
+        var parts = new List<byte[]>(decoded.Count((byte)'\t') + 1);
+        foreach (var part in decoded.Split((byte)'\t'))
+        {
+            parts.Add(DecodeField(decoded[part]));
+        }
+
         if (parts.Any(part => part.Length == 0))
         {
             throw new FormatException("empty item component");
@@ -149,15 +180,4 @@ public static class RecordStream
     private static bool IsLowerHex(byte b) => b is >= (byte)'0' and <= (byte)'9' or >= (byte)'a' and <= (byte)'f';
 
     private static int HexValue(byte b) => b <= (byte)'9' ? b - '0' : b - 'a' + 10;
-
-    private static List<byte[]> Split(ReadOnlySpan<byte> data, byte separator)
-    {
-        var parts = new List<byte[]>();
-        foreach (var range in data.Split(separator))
-        {
-            parts.Add(data[range].ToArray());
-        }
-
-        return parts;
-    }
 }
