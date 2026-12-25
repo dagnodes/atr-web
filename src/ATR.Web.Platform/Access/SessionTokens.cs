@@ -115,7 +115,7 @@ public sealed class SessionTokens
         return true;
     }
 
-    private byte[] Sign(byte[] payload)
+    private byte[] Sign(ReadOnlySpan<byte> payload)
     {
         byte[] labelled = [.. Label, .. payload];
         return HMACSHA256.HashData(_key, labelled);

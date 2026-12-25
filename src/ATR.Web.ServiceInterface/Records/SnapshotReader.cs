@@ -377,18 +377,19 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
     private static ReportReading NotCollected(ReportDefinition report) =>
         new(report, null, Verdicts.NotCollected, null, null, null, null, null, null, null);
 
-    /// <summary>Reads <c>.exit</c>: a decimal status 0–255 and one line feed, nothing else.</summary>
-    private static bool TryParseExit(byte[]? bytes, out int exitCode)
+    /// <summary>Reads <c>.exit</c>: a decimal status 0–255 and one line feed, nothing else. A missing file is refused as
+    /// an empty one is, since a null array is an empty span.</summary>
+    private static bool TryParseExit(ReadOnlySpan<byte> bytes, out int exitCode)
     {
         // No exit status, where the default would be the status of a success.
         exitCode = -1;
-        if (bytes is not { Length: >= 2 and <= 4 } || bytes[^1] != (byte)'\n'
-            || bytes[..^1].Any(b => b is < (byte)'0' or > (byte)'9'))
+        if (bytes.Length is < 2 or > 4 || bytes[^1] != (byte)'\n'
+            || bytes[..^1].ContainsAnyExceptInRange((byte)'0', (byte)'9'))
         {
             return false;
         }
 
-        var value = int.Parse(bytes.AsSpan(0, bytes.Length - 1), NumberStyles.None, CultureInfo.InvariantCulture);
+        var value = int.Parse(bytes[..^1], NumberStyles.None, CultureInfo.InvariantCulture);
         if (value > 255)
         {
             return false;
