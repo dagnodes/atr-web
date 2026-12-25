@@ -11,4 +11,5 @@ export const ERROR_CODES = {
 /** The keys this client reads from the `meta` of an error. */
 export const ERROR_META_KEYS = {
   sessionHost: 'sessionHost',
+  traceId: 'traceId',
 } as const;

@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, catchError, map, throwError } from 'rxjs';
 import { ResponseError, ResponseStatus } from '../../api/models';
 import { StrictHttpResponse } from '../../api/strict-http-response';
-import { ERROR_CODES } from './error-codes';
+import { ERROR_CODES, ERROR_META_KEYS } from './error-codes';
 
 /**
  * A failed API call: the HTTP status (0 when no response arrived) and the envelope's responseStatus, if any. Its
@@ -39,16 +39,31 @@ export class ApiError extends Error {
     return this.errorsNaming(fieldName).length > 0;
   }
 
-  private errorsNaming(fieldName: string): ResponseError[] {
+  /** The server's errors that name a field of the request, in its order. */
+  get fieldErrors(): ResponseError[] {
     const errors: unknown = this.responseStatus?.errors;
     return Array.isArray(errors)
       ? errors.filter(
           (error: unknown): error is ResponseError =>
             typeof error === 'object' &&
             error !== null &&
-            (error as ResponseError).fieldName === fieldName,
+            typeof (error as ResponseError).fieldName === 'string',
         )
       : [];
+  }
+
+  /** The id under which the service logged the failure. */
+  get traceId(): string | undefined {
+    return textOf(this.responseStatus?.meta?.[ERROR_META_KEYS.traceId]);
+  }
+
+  /** The service's stack trace, which it sends in development alone. */
+  get stackTrace(): string | undefined {
+    return textOf(this.responseStatus?.stackTrace);
+  }
+
+  private errorsNaming(fieldName: string): ResponseError[] {
+    return this.fieldErrors.filter((error) => error.fieldName === fieldName);
   }
 }
 
@@ -191,6 +206,11 @@ function statusOf(body: unknown): ResponseStatus | undefined {
   return isResponseStatus(status) ? status : undefined;
 }
 
+/** The typed error of a failed request: its status, and the responseStatus where its body is an envelope. */
+export function toApiError(error: HttpErrorResponse): ApiError {
+  return new ApiError(error.status, statusOf(error.error), retryAfterSecondsOf(error));
+}
+
 /** A `Retry-After` header that is a count of seconds; a date, which the service does not send, is left out. */
 function retryAfterSecondsOf(error: HttpErrorResponse): number | undefined {
   const value = error.headers.get('Retry-After');
@@ -209,9 +229,7 @@ export function unwrap<T>() {
     source.pipe(
       catchError((error: unknown) => {
         if (error instanceof HttpErrorResponse) {
-          return throwError(
-            () => new ApiError(error.status, statusOf(error.error), retryAfterSecondsOf(error)),
-          );
+          return throwError(() => toApiError(error));
         }
         return throwError(() => error);
       }),

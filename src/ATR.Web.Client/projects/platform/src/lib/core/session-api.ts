@@ -5,6 +5,7 @@ import { createSession, deleteSession } from '../../api/functions';
 import { CreateSessionResult, DeleteSessionResult } from '../../api/models';
 import { unwrap } from './api-error';
 import { API_ROOT_URL, PlatformRoutes } from './configuration';
+import { ErrorList } from './error-list';
 
 /**
  * What the page can know about a session it cannot see, since the cookie is `HttpOnly`.
@@ -38,6 +39,7 @@ export class SessionApi {
   private readonly http = inject(HttpClient);
   private readonly rootUrl = inject(API_ROOT_URL);
   private readonly state = inject(SessionState);
+  private readonly errors = inject(ErrorList);
 
   signIn(apiKey: string): Observable<CreateSessionResult> {
     this.state.cookieNotKept.set(false);
@@ -56,7 +58,10 @@ export class SessionApi {
       return deleteSession(this.http, this.rootUrl).pipe(unwrap<DeleteSessionResult>());
     }).pipe(
       tap({
-        next: () => this.state.signOutUnconfirmed.set(false),
+        next: () => {
+          this.state.signOutUnconfirmed.set(false);
+          this.errors.clear();
+        },
         error: () => this.state.signOutUnconfirmed.set(true),
       }),
       finalize(() => this.state.leaving.next(false)),
