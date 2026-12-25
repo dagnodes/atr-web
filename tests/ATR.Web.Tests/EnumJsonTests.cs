@@ -12,7 +12,9 @@ namespace ATR.Web.Tests;
 [Category("Contract")]
 public sealed class EnumJsonTests
 {
-    private static readonly Type[] Enums = [typeof(AtrRecordSeverity), typeof(AtrReportKind), typeof(AtrReportVerdict)];
+    private static readonly Type[] Enums = [
+        typeof(AtrRecordSeverity), typeof(AtrReportKind), typeof(AtrReportVerdict), typeof(AtrSnapshotErrorCode),
+    ];
 
     private JsonSerializerOptions _options = null!;
 
@@ -41,6 +43,10 @@ public sealed class EnumJsonTests
             Assert.That(Tokens(typeof(AtrReportVerdict)), Is.EqualTo(new[]
             {
                 "Clean", "Attention", "Unreadable", "UsageError", "Failed", "NotCollected", "Malformed",
+            }));
+            Assert.That(Tokens(typeof(AtrSnapshotErrorCode)), Is.EqualTo(new[]
+            {
+                "StreamMalformed", "StreamTooLarge", "ExitFoldMismatch", "MetaMissing", "ExitUnreadable", "TimedOut",
             }));
         }
 

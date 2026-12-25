@@ -60,7 +60,7 @@ public sealed class VerdictTests
     {
         var outcome = Verdicts.ForRecords(exitCode, severities);
         Assert.That((outcome.Verdict, outcome.SnapshotErrorCode, outcome.Counts),
-            Is.EqualTo((AtrReportVerdict.Malformed, SnapshotErrorCodes.ExitFoldMismatch, (AtrRecordSeverityCounts?)null)));
+            Is.EqualTo((AtrReportVerdict.Malformed, (AtrSnapshotErrorCode?)AtrSnapshotErrorCode.ExitFoldMismatch, (AtrRecordSeverityCounts?)null)));
     }
 
     [TestCase(1, AtrReportVerdict.Failed)]
@@ -79,6 +79,6 @@ public sealed class VerdictTests
     public void ATextReportIsDecidedByItsExitAloneWithoutCounts(int exitCode, AtrReportVerdict expected)
     {
         var outcome = Verdicts.ForText(exitCode);
-        Assert.That((outcome.Verdict, outcome.SnapshotErrorCode, outcome.Counts), Is.EqualTo((expected, (string?)null, (AtrRecordSeverityCounts?)null)));
+        Assert.That((outcome.Verdict, outcome.SnapshotErrorCode, outcome.Counts), Is.EqualTo((expected, (AtrSnapshotErrorCode?)null, (AtrRecordSeverityCounts?)null)));
     }
 }

@@ -225,7 +225,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         if (meta is null)
         {
             Log.MetaMissing(logger, report.Name, id);
-            return new ReportReading(report, id, Verdicts.Malformed(SnapshotErrorCodes.MetaMissing),
+            return new ReportReading(report, id, Verdicts.Malformed(AtrSnapshotErrorCode.MetaMissing),
                 null, null, null, null, null, null, null);
         }
 
@@ -244,8 +244,8 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         var exitCode = ParseExit(exitBytes);
         if (exitCode is null)
         {
-            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.ExitUnreadable, "no decimal exit status");
-            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.ExitUnreadable), null, null, null);
+            Log.ReportMalformed(logger, report.Name, id, AtrSnapshotErrorCode.ExitUnreadable, "no decimal exit status");
+            return CreateReading(Verdicts.Malformed(AtrSnapshotErrorCode.ExitUnreadable), null, null, null);
         }
 
         if (stdoutTooLarge || stderrTooLarge)
@@ -260,9 +260,9 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
                 (true, false) => $"standard output is longer than {MaxStreamBytes} bytes and was not read",
                 _ => $"standard error is longer than {MaxStreamBytes} bytes and was not read",
             };
-            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.StreamTooLarge, reason);
+            Log.ReportMalformed(logger, report.Name, id, AtrSnapshotErrorCode.StreamTooLarge, reason);
             var within = report.Kind == AtrReportKind.Text && stdout is not null ? RecordMapping.Display(stdout) : null;
-            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.StreamTooLarge), exitCode, null, within);
+            return CreateReading(Verdicts.Malformed(AtrSnapshotErrorCode.StreamTooLarge), exitCode, null, within);
         }
 
         if (meta.TimeoutSeconds is not null)
@@ -274,8 +274,8 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 
         if (stdout is null)
         {
-            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.StreamMalformed, "no standard output file");
-            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.StreamMalformed), exitCode, null, null);
+            Log.ReportMalformed(logger, report.Name, id, AtrSnapshotErrorCode.StreamMalformed, "no standard output file");
+            return CreateReading(Verdicts.Malformed(AtrSnapshotErrorCode.StreamMalformed), exitCode, null, null);
         }
 
         if (report.Kind == AtrReportKind.Text)
@@ -296,14 +296,14 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         }
         catch (FormatException exception)
         {
-            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.StreamMalformed, exception.Message);
-            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.StreamMalformed), exitCode, null, null);
+            Log.ReportMalformed(logger, report.Name, id, AtrSnapshotErrorCode.StreamMalformed, exception.Message);
+            return CreateReading(Verdicts.Malformed(AtrSnapshotErrorCode.StreamMalformed), exitCode, null, null);
         }
 
         var outcome = Verdicts.ForRecords(exitCode.Value, rows.Select(row => row.Severity).ToList());
         if (outcome.Verdict == AtrReportVerdict.Malformed)
         {
-            Log.ReportMalformed(logger, report.Name, id, outcome.SnapshotErrorCode!, "the exit status differs from the fold");
+            Log.ReportMalformed(logger, report.Name, id, outcome.SnapshotErrorCode!.Value, "the exit status differs from the fold");
             return CreateReading(outcome, exitCode, null, null);
         }
 
@@ -466,6 +466,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         public static partial void FileTooLarge(ILogger logger, string report, string snapshotId, string file, int maxBytes);
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "Report {Report} in snapshot {SnapshotId} is malformed ({SnapshotErrorCode}): {Reason}")]
-        public static partial void ReportMalformed(ILogger logger, string report, string snapshotId, string snapshotErrorCode, string reason);
+        public static partial void ReportMalformed(ILogger logger, string report, string snapshotId,
+            AtrSnapshotErrorCode snapshotErrorCode, string reason);
     }
 }

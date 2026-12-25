@@ -102,11 +102,11 @@ function createUnavailableReport(verdict: string, changes: Report = {}): Report 
 }
 const TIMED_OUT = createUnavailableReport('Failed', {
   exitCode: 143,
-  snapshotErrorCode: 'timed-out',
+  snapshotErrorCode: 'TimedOut',
 });
 const MALFORMED = createUnavailableReport('Malformed', {
   exitCode: 0,
-  snapshotErrorCode: 'stream-malformed',
+  snapshotErrorCode: 'StreamMalformed',
 });
 const TEXT: Report = {
   name: 'layout',
@@ -1053,7 +1053,7 @@ describe('ReportPage', () => {
       ['exitCode', { exitCode: 5 }],
       ['exitCode, null', { exitCode: null }],
       ['verdict', { verdict: 'Unreadable' }],
-      ['snapshotErrorCode', { snapshotErrorCode: 'exit-fold-mismatch' }],
+      ['snapshotErrorCode', { snapshotErrorCode: 'ExitFoldMismatch' }],
       ['counts, omitted', { counts: undefined }],
       ['counts.attention', { counts: { ...ATTENTION_COUNTS, attention: 61 } }],
       ['counts.unreadable', { counts: { ...ATTENTION_COUNTS, unreadable: 1 } }],
@@ -2769,7 +2769,7 @@ describe('ReportPage', () => {
         'a collection that timed out',
         TIMED_OUT,
         'Collection timed out. Records are unavailable.',
-        'timed-out',
+        'TimedOut',
       ],
       [
         'a collection that failed',
@@ -2785,21 +2785,21 @@ describe('ReportPage', () => {
       ],
       [
         'a stream past the bound',
-        createUnavailableReport('Malformed', { snapshotErrorCode: 'stream-too-large' }),
+        createUnavailableReport('Malformed', { snapshotErrorCode: 'StreamTooLarge' }),
         `${STREAM_TOO_LARGE} Records are unavailable.`,
-        'stream-too-large',
+        'StreamTooLarge',
       ],
       [
         'a capture without its meta',
-        createUnavailableReport('Malformed', { snapshotErrorCode: 'meta-missing' }),
+        createUnavailableReport('Malformed', { snapshotErrorCode: 'MetaMissing' }),
         'The capture is malformed. Records are unavailable.',
-        'meta-missing',
+        'MetaMissing',
       ],
       [
         'a stream that is malformed',
         MALFORMED,
         'The capture is malformed. Records are unavailable.',
-        'stream-malformed',
+        'StreamMalformed',
       ],
       ['no capture', NONE, NOT_COLLECTED, undefined],
       [
@@ -2837,7 +2837,7 @@ describe('ReportPage', () => {
 
     it('says of a failure that did not time out that collection failed, whatever its code', async () => {
       const fixture = await open(
-        createUnavailableReport('Failed', { snapshotErrorCode: 'stream-too-large' }),
+        createUnavailableReport('Failed', { snapshotErrorCode: 'StreamTooLarge' }),
       );
       expect(text(fixture.nativeElement as HTMLElement)).toContain(
         'Collection failed. Records are unavailable.',
@@ -2845,7 +2845,7 @@ describe('ReportPage', () => {
     });
 
     it('does not say of a capture that is not malformed that a stream is too large', async () => {
-      const fixture = await open({ ...TEXT, snapshotErrorCode: 'stream-too-large' });
+      const fixture = await open({ ...TEXT, snapshotErrorCode: 'StreamTooLarge' });
       expect(text(fixture.nativeElement as HTMLElement)).not.toContain(STREAM_TOO_LARGE);
     });
 
@@ -2886,7 +2886,7 @@ describe('ReportPage', () => {
         const fixture = await open({
           ...report,
           verdict: 'Malformed',
-          snapshotErrorCode: 'stream-too-large',
+          snapshotErrorCode: 'StreamTooLarge',
           ...changes,
         });
         const element = fixture.nativeElement as HTMLElement;
@@ -2895,7 +2895,7 @@ describe('ReportPage', () => {
         expect(shownText).not.toContain('Records are unavailable');
         expect(shownText.indexOf(STREAM_TOO_LARGE)).toBeLessThan(shownText.indexOf(below));
         expect(badge(element)).toBe('Malformed');
-        expect(element.querySelector('.font-mono')?.textContent?.trim()).toBe('stream-too-large');
+        expect(element.querySelector('.font-mono')?.textContent?.trim()).toBe('StreamTooLarge');
       },
     );
 
@@ -2920,7 +2920,7 @@ describe('ReportPage', () => {
         answer({
           ...lost,
           verdict: 'Malformed',
-          snapshotErrorCode: 'meta-missing',
+          snapshotErrorCode: 'MetaMissing',
           snapshotId: NEWER,
         }),
       );

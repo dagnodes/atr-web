@@ -41,8 +41,7 @@ public sealed class AtrReportSummary
     /// <summary>Absent for a text report and for <c>NotCollected</c>, <c>Malformed</c>, <c>UsageError</c> and <c>Failed</c>.</summary>
     public AtrRecordSeverityCounts? Counts { get; set; }
 
-    /// <summary>Set with <see cref="AtrReportVerdict.Malformed"/>: <c>stream-malformed</c>, <c>stream-too-large</c>,
-    /// <c>exit-fold-mismatch</c>, <c>meta-missing</c>, <c>exit-unreadable</c>; and with <see cref="AtrReportVerdict.Failed"/> for a command the collector
-    /// ended at its timeout: <c>timed-out</c>.</summary>
-    public string? SnapshotErrorCode { get; set; }
+    /// <summary>Set with <see cref="AtrReportVerdict.Malformed"/>, and with <see cref="AtrReportVerdict.Failed"/> for
+    /// a command the collector ended at its timeout.</summary>
+    public AtrSnapshotErrorCode? SnapshotErrorCode { get; set; }
 }

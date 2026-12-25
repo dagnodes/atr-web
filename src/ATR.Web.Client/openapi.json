@@ -852,9 +852,13 @@
             ]
           },
           "snapshotErrorCode": {
-            "type": [
-              "null",
-              "string"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AtrSnapshotErrorCode"
+              }
             ]
           },
           "command": {
@@ -941,9 +945,13 @@
             ]
           },
           "snapshotErrorCode": {
-            "type": [
-              "null",
-              "string"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AtrSnapshotErrorCode"
+              }
             ]
           }
         }
@@ -957,6 +965,16 @@
           "Failed",
           "NotCollected",
           "Malformed"
+        ]
+      },
+      "AtrSnapshotErrorCode": {
+        "enum": [
+          "StreamMalformed",
+          "StreamTooLarge",
+          "ExitFoldMismatch",
+          "MetaMissing",
+          "ExitUnreadable",
+          "TimedOut"
         ]
       },
       "CreateSession": {

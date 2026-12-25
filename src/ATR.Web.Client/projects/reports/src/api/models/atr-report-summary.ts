@@ -4,6 +4,7 @@
 import { AtrRecordSeverityCounts } from '../models/atr-record-severity-counts';
 import { AtrReportKind } from '../models/atr-report-kind';
 import { AtrReportVerdict } from '../models/atr-report-verdict';
+import { AtrSnapshotErrorCode } from '../models/atr-snapshot-error-code';
 export interface AtrReportSummary {
   atrVersion?: (string | null);
   collectedAt?: (string | null);
@@ -11,7 +12,7 @@ export interface AtrReportSummary {
   exitCode?: (number | null);
   kind: AtrReportKind;
   name: string;
-  snapshotErrorCode?: (string | null);
+  snapshotErrorCode?: (null | AtrSnapshotErrorCode);
   snapshotId?: (string | null);
   stale: boolean;
   verdict: AtrReportVerdict;

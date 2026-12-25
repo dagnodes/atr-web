@@ -34,6 +34,10 @@ public sealed class OpenApiConfigTests
             }));
             Assert.That(Enum("AtrRecordSeverity"), Is.EqualTo(new[] { "Ok", "Info", "Attention", "Unreadable" }));
             Assert.That(Enum("AtrReportKind"), Is.EqualTo(new[] { "Records", "Text" }));
+            Assert.That(Enum("AtrSnapshotErrorCode"), Is.EqualTo(new[]
+            {
+                "StreamMalformed", "StreamTooLarge", "ExitFoldMismatch", "MetaMissing", "ExitUnreadable", "TimedOut",
+            }));
         }
 
         IEnumerable<string?> Enum(string name) => Schema(name).GetProperty("enum").EnumerateArray().Select(v => v.GetString());

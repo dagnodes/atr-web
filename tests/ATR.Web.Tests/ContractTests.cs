@@ -167,7 +167,7 @@ public sealed class ContractTests(string model)
         using (Assert.EnterMultipleScope())
         {
             Assert.That(enums.Select(type => type.Name), model == ServiceModel
-                ? Is.EquivalentTo(new[] { "AtrRecordSeverity", "AtrReportKind", "AtrReportVerdict" })
+                ? Is.EquivalentTo(new[] { "AtrRecordSeverity", "AtrReportKind", "AtrReportVerdict", "AtrSnapshotErrorCode" })
                 : Is.Empty, "a new enum is read against the rule and added here");
             foreach (var type in enums)
             {
@@ -200,9 +200,17 @@ public sealed class ContractTests(string model)
                     "AtrReportSummary.Verdict",
                 })
                 : Is.Empty);
-            // The request's filter: absent is null, and the handler reads the parameter as a string it validates.
+            // The request's filter: absent is null, and the handler reads the parameter as a string it validates. The
+            // snapshot's error code: Verdicts alone sets it, to a member it names, and the converter refuses any other
+            // value before a byte of the response is sent.
             Assert.That(enumProperties.Except(scalars).Select(Name),
-                model == ServiceModel ? Is.EqualTo(new[] { "QueryAtrReportRecords.Severity" }) : Is.Empty,
+                model == ServiceModel
+                    ? Is.EquivalentTo(new[]
+                    {
+                        "AtrReportDetail.SnapshotErrorCode", "AtrReportSummary.SnapshotErrorCode",
+                        "QueryAtrReportRecords.Severity",
+                    })
+                    : Is.Empty,
                 "an optional enum or a list of them is checked where the response is built");
             foreach (var property in scalars)
             {

@@ -835,7 +835,7 @@ function severityCountsMatch(
 
 /** True for a capture with a stream longer than the service reads. The answer does not say which stream. */
 function isStreamTooLarge(report: AtrReportSummary): boolean {
-  return report.verdict === 'Malformed' && report.snapshotErrorCode === 'stream-too-large';
+  return report.verdict === 'Malformed' && report.snapshotErrorCode === 'StreamTooLarge';
 }
 
 /**
@@ -851,7 +851,7 @@ function getRecordsUnavailableMessage(report: AtrReportSummary): string | undefi
     Unreadable: RECORDS_UNAVAILABLE,
     UsageError: `The command reported a usage error. ${RECORDS_UNAVAILABLE}`,
     Failed:
-      report.snapshotErrorCode === 'timed-out'
+      report.snapshotErrorCode === 'TimedOut'
         ? `Collection timed out. ${RECORDS_UNAVAILABLE}`
         : `Collection failed. ${RECORDS_UNAVAILABLE}`,
     NotCollected: NOT_COLLECTED,

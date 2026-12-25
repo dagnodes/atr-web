@@ -182,13 +182,13 @@ public sealed class EndpointTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That((Text(status, "verdict"), Text(status, "snapshotErrorCode"), status.GetProperty("exitCode").GetInt32()),
-                Is.EqualTo(((string?)"Malformed", (string?)"stream-too-large", 0)));
+                Is.EqualTo(((string?)"Malformed", (string?)"StreamTooLarge", 0)));
             Assert.That(status.TryGetProperty("text", out _), Is.False);
             Assert.That((Text(page.GetProperty("report"), "verdict"), Text(page.GetProperty("report"), "snapshotErrorCode"),
                     page.GetProperty("items").GetArrayLength()),
-                Is.EqualTo(((string?)"Malformed", (string?)"stream-too-large", 0)));
+                Is.EqualTo(((string?)"Malformed", (string?)"StreamTooLarge", 0)));
             Assert.That(page.GetProperty("report").TryGetProperty("counts", out _), Is.False);
-            Assert.That(Text(Summary(reports, "layout"), "snapshotErrorCode"), Is.EqualTo("stream-too-large"));
+            Assert.That(Text(Summary(reports, "layout"), "snapshotErrorCode"), Is.EqualTo("StreamTooLarge"));
             Assert.That(Text(Summary(reports, "assets"), "verdict"), Is.EqualTo("Clean"), "the other reports are read");
         }
     }
@@ -204,12 +204,12 @@ public sealed class EndpointTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That((Text(layout, "verdict"), Text(layout, "snapshotErrorCode"), layout.GetProperty("exitCode").GetInt32()),
-                Is.EqualTo(((string?)"Failed", (string?)"timed-out", 137)));
+                Is.EqualTo(((string?)"Failed", (string?)"TimedOut", 137)));
             Assert.That(layout.TryGetProperty("counts", out _), Is.False);
             Assert.That((Text(status, "snapshotErrorCode"), Text(status, "text")),
-                Is.EqualTo(((string?)"timed-out", (string?)"Agent Tools Restricted — host status\n")));
+                Is.EqualTo(((string?)"TimedOut", (string?)"Agent Tools Restricted — host status\n")));
             Assert.That((page.GetProperty("items").GetArrayLength(), page.GetProperty("hasMore").GetBoolean()), Is.EqualTo((0, false)));
-            Assert.That(Text(Summary(reports, "status"), "snapshotErrorCode"), Is.EqualTo("timed-out"));
+            Assert.That(Text(Summary(reports, "status"), "snapshotErrorCode"), Is.EqualTo("TimedOut"));
             Assert.That(Text(Summary(reports, "post-upgrade"), "verdict"), Is.EqualTo("Clean"));
         }
     }

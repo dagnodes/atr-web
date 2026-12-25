@@ -9,6 +9,7 @@ export type { AtrReportDetail } from './models/atr-report-detail';
 export type { AtrReportKind } from './models/atr-report-kind';
 export type { AtrReportSummary } from './models/atr-report-summary';
 export type { AtrReportVerdict } from './models/atr-report-verdict';
+export type { AtrSnapshotErrorCode } from './models/atr-snapshot-error-code';
 export type { GetAtrOverviewResponse } from './models/get-atr-overview-response';
 export type { GetAtrOverviewResult } from './models/get-atr-overview-result';
 export type { GetAtrReportResponse } from './models/get-atr-report-response';
