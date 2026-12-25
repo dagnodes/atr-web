@@ -127,7 +127,7 @@ public static class Listen
                 "preferHostingUrls is not supported: it would replace the HTTPS listeners with the hosting URLs.")
             .Validate(_ => !forwardedHeaders,
                 "ASPNETCORE_FORWARDEDHEADERS_ENABLED=true is not supported: no proxy stands in front of the service, and a client's address and scheme would be read from headers any client can send.")
-            .Validate(options => TryParse(options) is not null,
+            .Validate(options => TryParse(options, out _, out _),
                 "Listen:Url must be https://<loopback address or localhost>:<port>, the port not 0 for localhost (https://127.0.0.1:0 takes any free port); a non-loopback address also needs Listen:AllowNonLoopback=true.")
             .ValidateOnStart();
         builder.Services.AddOptions<KestrelServerOptions>()
@@ -151,14 +151,18 @@ public static class Listen
                 }
 
                 // Unparseable options fail ValidateOnStart before Kestrel binds; nothing is configured for them here.
-                switch (TryParse(listen.Value))
+                if (!TryParse(listen.Value, out var address, out var port))
                 {
-                    case (null, var port):
-                        kestrel.ListenLocalhost(port, https);
-                        break;
-                    case ({ } address, var port):
-                        kestrel.Listen(address, port, https);
-                        break;
+                    return;
+                }
+
+                if (address is null)
+                {
+                    kestrel.ListenLocalhost(port, https);
+                }
+                else
+                {
+                    kestrel.Listen(address, port, https);
                 }
             });
         return builder;
@@ -205,33 +209,39 @@ public static class Listen
         });
 
     /// <summary>
-    /// Returns the address and port <see cref="ListenOptions.Url"/> names, the address null for <c>localhost</c>, or
-    /// null when the URL is not <c>https</c> without a path, query, fragment or user information, has a host other
-    /// than <c>localhost</c> or an IP literal, names <c>localhost</c> with port 0, or names an address outside
-    /// loopback without <see cref="ListenOptions.AllowNonLoopback"/>.
+    /// Reads the address and port <see cref="ListenOptions.Url"/> names, the address null for <c>localhost</c>. False
+    /// when the URL is not <c>https</c> without a path, query, fragment or user information, has a host other than
+    /// <c>localhost</c> or an IP literal, names <c>localhost</c> with port 0, or names an address outside loopback
+    /// without <see cref="ListenOptions.AllowNonLoopback"/>; the address is then null and the port 0.
     /// </summary>
-    internal static (IPAddress? Address, int Port)? TryParse(ListenOptions options)
+    internal static bool TryParse(ListenOptions options, out IPAddress? address, out int port)
     {
+        address = null;
+        port = 0;
         if (!Uri.TryCreate(options.Url, UriKind.Absolute, out var uri)
             || uri.Scheme != Uri.UriSchemeHttps
             || uri.UserInfo.Length > 0 || uri.AbsolutePath != "/" || uri.Query.Length > 0 || uri.Fragment.Length > 0)
         {
-            return null;
+            return false;
         }
 
         // Kestrel binds localhost on both loopback addresses, one port for the two, and refuses port 0 there; an IP
         // literal takes port 0.
         if (string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase))
         {
-            return uri.Port == 0 ? null : (null, uri.Port);
+            port = uri.Port;
+            return port != 0;
         }
 
-        if (!IPAddress.TryParse(uri.DnsSafeHost, out var address))
+        if (!IPAddress.TryParse(uri.DnsSafeHost, out var named)
+            || !(IPAddress.IsLoopback(named) || options.AllowNonLoopback))
         {
-            return null;
+            return false;
         }
 
-        return IPAddress.IsLoopback(address) || options.AllowNonLoopback ? (address, uri.Port) : null;
+        address = named;
+        port = uri.Port;
+        return true;
     }
 
     /// <summary>

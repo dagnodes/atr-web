@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
+import { ErrorList } from './error-list';
 import { errorInterceptor } from './error.interceptor';
 import { SessionState } from './session-api';
 
@@ -53,6 +54,7 @@ describe('errorInterceptor', () => {
       );
     const error = await pending;
     expect(navigate).not.toHaveBeenCalled();
+    expect(TestBed.inject(ErrorList).errors()).toEqual([]);
     expect((error as { status: number }).status).toBe(503);
   });
 
@@ -67,6 +69,41 @@ describe('errorInterceptor', () => {
       .flush(body, { status: 503, statusText: 'Service Unavailable' });
     await pending;
     expect(navigate).toHaveBeenCalledWith(['/error', 503], { skipLocationChange: true });
+  });
+
+  it.each([0, 400, 403, 500, 502, 503])('lists a %i with its request', async (status) => {
+    await fail(status);
+    const [error, ...others] = TestBed.inject(ErrorList).errors();
+    expect(others).toEqual([]);
+    expect(error.source).toBe('server');
+    expect(error.title).toBe(status === 0 ? 'no response' : `${status} X`);
+    expect(error.request).toBe('GET /api/overview');
+  });
+
+  it.each([401, 404, 410, 429])('does not list a %i, which the client answers', async (status) => {
+    await fail(status);
+    expect(TestBed.inject(ErrorList).errors()).toEqual([]);
+  });
+
+  it.each([
+    [400, 0],
+    [403, 0],
+    [500, 1],
+    [0, 1],
+  ])('of a sign-in that ends with a %i, lists %i errors', async (status, listed) => {
+    const pending = firstValueFrom(http.post('/api/session', { apiKey: 'secret' })).catch(
+      (thrown: unknown) => thrown,
+    );
+    const request = backend.expectOne('/api/session');
+    if (status === 0) {
+      request.error(new ProgressEvent('error'), { status: 0, statusText: '' });
+    } else {
+      request.flush({ responseStatus: { errorCode: 'X' } }, { status, statusText: 'X' });
+    }
+    await pending;
+    const errors = TestBed.inject(ErrorList).errors();
+    expect(errors).toHaveLength(listed);
+    expect(JSON.stringify(errors)).not.toContain('secret');
   });
 
   it.each([400, 403, 404, 410, 429])('leaves a %i to the page', async (status) => {

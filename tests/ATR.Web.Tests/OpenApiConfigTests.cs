@@ -24,16 +24,20 @@ public sealed class OpenApiConfigTests
     private JsonElement Schema(string name) => _document.GetProperty("components").GetProperty("schemas").GetProperty(name);
 
     [Test]
-    public void EnumsAreCamelCaseStrings()
+    public void AnEnumIsTheNamesOfItsMembers()
     {
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Enum("AtrReportVerdict"), Is.EqualTo(new[]
             {
-                "clean", "attention", "unreadable", "usageError", "failed", "notCollected", "malformed",
+                "Clean", "Attention", "Unreadable", "UsageError", "Failed", "NotCollected", "Malformed",
             }));
-            Assert.That(Enum("AtrRecordSeverity"), Is.EqualTo(new[] { "ok", "info", "attention", "unreadable" }));
-            Assert.That(Enum("AtrReportKind"), Is.EqualTo(new[] { "records", "text" }));
+            Assert.That(Enum("AtrRecordSeverity"), Is.EqualTo(new[] { "Ok", "Info", "Attention", "Unreadable" }));
+            Assert.That(Enum("AtrReportKind"), Is.EqualTo(new[] { "Records", "Text" }));
+            Assert.That(Enum("AtrSnapshotErrorCode"), Is.EqualTo(new[]
+            {
+                "StreamMalformed", "StreamTooLarge", "ExitFoldMismatch", "MetaMissing", "ExitUnreadable", "TimedOut",
+            }));
         }
 
         IEnumerable<string?> Enum(string name) => Schema(name).GetProperty("enum").EnumerateArray().Select(v => v.GetString());
@@ -89,7 +93,7 @@ public sealed class OpenApiConfigTests
             Assert.That(operation.GetProperty("operationId").GetString(), Is.EqualTo("GetProbe"));
             Assert.That(operation.GetProperty("responses").EnumerateObject().Select(r => r.Name),
                 Is.EquivalentTo(new[] { "200", "400", "401", "403", "404", "410", "429", "500", "503" }));
-            Assert.That(references, Is.All.EqualTo("#/components/schemas/GetProbeResponseDTO"));
+            Assert.That(references, Is.All.EqualTo("#/components/schemas/GetProbeResponse"));
             Assert.That(_document.GetProperty("paths").EnumerateObject().Select(p => p.Name), Has.None.Contains("{**path}"),
                 "the /api fallback is not described");
         }

@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { createSession } from '../../api/functions';
-import { CreateSessionResponse } from '../../api/models';
+import { CreateSessionResult } from '../../api/models';
 import { ApiError, isInvalidAnswer, unwrap } from './api-error';
 import { errorInterceptor } from './error.interceptor';
 
@@ -49,7 +49,7 @@ describe('a failed answer', () => {
     vi.stubGlobal('fetch', fetch);
     const error = await firstValueFrom(
       createSession(http, '', { body: { apiKey: 'atr.0a1b2c3d.k' } }).pipe(
-        unwrap<CreateSessionResponse>(),
+        unwrap<CreateSessionResult>(),
       ),
     ).catch((thrown: unknown) => thrown);
     expect(fetch).toHaveBeenCalledOnce();

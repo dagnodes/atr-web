@@ -41,7 +41,7 @@ public sealed class ReportModelTests
         var collectedAt = new DateTimeOffset(2026, 11, 5, 12, 0, 0, TimeSpan.Zero);
         var counts = new AtrRecordSeverityCounts { Ok = 3, Info = 2, Attention = 1, Unreadable = 0 };
         var reading = new ReportReading(ReportNames.All[0], "20261105T120000Z",
-            new ReportOutcome(AtrReportVerdict.Attention, SnapshotErrorCodes.TimedOut, counts), 4, collectedAt,
+            new ReportOutcome(AtrReportVerdict.Attention, AtrSnapshotErrorCode.TimedOut, counts), 4, collectedAt,
             "ai-tools-admin 1.42.0", [], null, "stderr", "command");
         var now = collectedAt.AddHours(2);
         var summary = ReportMapping.ToSummary(reading, now, TimeSpan.FromHours(1));

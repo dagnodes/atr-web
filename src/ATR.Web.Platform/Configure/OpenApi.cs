@@ -29,6 +29,7 @@ public static class OpenApi
                 document.Info.Version = "1";
                 document.Servers = null;
                 document.Components ??= new OpenApiComponents();
+                RemoveNullFromEnums(document.Components);
                 document.Components.SecuritySchemes = new Dictionary<string, IOpenApiSecurityScheme>
                 {
                     [ApiKeyScheme] = new OpenApiSecurityScheme
@@ -65,6 +66,16 @@ public static class OpenApi
             });
         });
         return builder;
+    }
+
+    /// <summary>.NET lists <c>null</c> among the members of an enum whose first use is optional. The property states that
+    /// it is optional, so the enum's own schema has its members alone.</summary>
+    private static void RemoveNullFromEnums(OpenApiComponents components)
+    {
+        foreach (var schema in (components.Schemas ?? new Dictionary<string, IOpenApiSchema>()).Values.OfType<OpenApiSchema>())
+        {
+            schema.Enum = schema.Enum?.Where(member => member is not null && !member.IsJsonNullSentinel()).ToList();
+        }
     }
 
     /// <summary><c>GET /openapi/v1.json</c>, in Development alone; the committed snapshot is the contract.</summary>

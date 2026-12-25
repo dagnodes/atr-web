@@ -70,7 +70,7 @@ public sealed class OpenApiSnapshotTests
             Assert.That(operations.Select(o => o.Operation.GetProperty("operationId").GetString()), Is.EquivalentTo(Operations));
             foreach (var (_, operation) in operations)
             {
-                var envelope = "#/components/schemas/" + operation.GetProperty("operationId").GetString() + "ResponseDTO";
+                var envelope = "#/components/schemas/" + operation.GetProperty("operationId").GetString() + "Response";
                 Assert.That(OpenApiDocuments.ResponseSchemas(operation), Is.All.EqualTo(envelope));
             }
         }

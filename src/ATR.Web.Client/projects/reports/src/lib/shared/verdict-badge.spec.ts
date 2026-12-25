@@ -8,7 +8,7 @@ import { VerdictBadge } from './verdict-badge';
   template: `<app-verdict-badge [verdict]="verdict()" />`,
 })
 class Host {
-  readonly verdict = signal('clean' as AtrReportVerdict);
+  readonly verdict = signal('Clean' as AtrReportVerdict);
 }
 
 const BASE = 'inline-block rounded px-2 py-0.5 text-xs font-medium';
@@ -24,13 +24,13 @@ describe('VerdictBadge', () => {
   }
 
   it.each([
-    ['clean', 'Clean', 'bg-emerald-100'],
-    ['attention', 'Needs attention', 'bg-amber-100'],
-    ['unreadable', 'Unreadable', 'bg-rose-100'],
-    ['usageError', 'Usage error', 'bg-rose-100'],
-    ['failed', 'Failed', 'bg-rose-100'],
-    ['notCollected', 'Not collected', 'bg-slate-100'],
-    ['malformed', 'Malformed', 'bg-violet-100'],
+    ['Clean', 'Clean', 'bg-emerald-100'],
+    ['Attention', 'Needs attention', 'bg-amber-100'],
+    ['Unreadable', 'Unreadable', 'bg-rose-100'],
+    ['UsageError', 'Usage error', 'bg-rose-100'],
+    ['Failed', 'Failed', 'bg-rose-100'],
+    ['NotCollected', 'Not collected', 'bg-slate-100'],
+    ['Malformed', 'Malformed', 'bg-violet-100'],
   ])('shows %s as %s in its colour', async (verdict, label, style) => {
     const span = await badge(verdict);
     expect(span.textContent).toBe(label);
@@ -42,7 +42,7 @@ describe('VerdictBadge', () => {
   it.each([
     'degraded',
     'usage-error',
-    'Clean',
+    'clean',
     '',
     'constructor',
     '__proto__',
@@ -57,10 +57,10 @@ describe('VerdictBadge', () => {
 
   it('shows a verdict that is an array of one token as unknown, not as that token', async () => {
     const fixture = TestBed.createComponent(Host);
-    fixture.componentInstance.verdict.set(['clean'] as unknown as AtrReportVerdict);
+    fixture.componentInstance.verdict.set(['Clean'] as unknown as AtrReportVerdict);
     await fixture.whenStable();
     const span = (fixture.nativeElement as HTMLElement).querySelector('span')!;
-    expect(span.textContent).toBe('Unknown verdict: clean');
+    expect(span.textContent).toBe('Unknown verdict: Clean');
     expect(span.className).toContain('border-slate-400');
     expect(span.className).not.toContain('bg-emerald-100');
   });
@@ -76,7 +76,7 @@ describe('VerdictBadge', () => {
     expect(span.className).not.toContain('bg-emerald-100');
     expect(span.className).toContain('border-slate-400');
 
-    fixture.componentInstance.verdict.set('clean');
+    fixture.componentInstance.verdict.set('Clean');
     await fixture.whenStable();
     expect(span.textContent).toBe('Clean');
     expect(span.className).not.toContain('border-slate-400');

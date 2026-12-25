@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using ATR.Web.Eye;
 using ATR.Web.Platform.Access;
 using ATR.Web.Platform.Configure;
@@ -350,8 +351,8 @@ public sealed class TlsTests
             {
                 using var reader = new StreamReader(request.Body);
                 await reader.ReadToEndAsync().ConfigureAwait(false);
-                return TypedResults.Ok(new GetProbeResponseDTO());
-            }).ProducesEnvelope<GetProbeResponseDTO>().WithName("PostProbeBody")).ConfigureAwait(false);
+                return TypedResults.Ok(new GetProbeResponse());
+            }).ProducesEnvelope<GetProbeResponse>().WithName("PostProbeBody")).ConfigureAwait(false);
         var port = listener.Ports[0];
         using var client = ClientFor(port);
         async Task<HttpStatusCode> PostAsync(int length)
@@ -529,7 +530,7 @@ public sealed class TlsTests
         await using var listener = await StartAsync().ConfigureAwait(false);
         var port = listener.Ports[0];
         using var client = ClientFor(port);
-        async Task<HttpStatusCode> SignInAsync(int length)
+        async Task<(HttpStatusCode Status, string? ErrorCode)> SignInAsync(int length)
         {
             var body = $"{{\"apiKey\":\"{new string('a', length - 13)}\"}}";
             Assert.That(body, Has.Length.EqualTo(length));
@@ -539,13 +540,17 @@ public sealed class TlsTests
             };
             request.Headers.Add("Origin", $"https://atr.localhost:{port}");
             using var response = await client.SendAsync(request).ConfigureAwait(false);
-            return response.StatusCode;
+            using var answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+            return (response.StatusCode,
+                answer.RootElement.GetProperty("responseStatus").GetProperty("errorCode").GetString());
         }
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(await SignInAsync(1024).ConfigureAwait(false), Is.EqualTo(HttpStatusCode.Unauthorized));
-            Assert.That(await SignInAsync(1025).ConfigureAwait(false), Is.EqualTo(HttpStatusCode.RequestEntityTooLarge));
+            Assert.That(await SignInAsync(1024).ConfigureAwait(false),
+                Is.EqualTo((HttpStatusCode.Unauthorized, "Unauthorized")));
+            Assert.That(await SignInAsync(1025).ConfigureAwait(false),
+                Is.EqualTo((HttpStatusCode.RequestEntityTooLarge, "RequestEntityTooLarge")));
         }
     }
 

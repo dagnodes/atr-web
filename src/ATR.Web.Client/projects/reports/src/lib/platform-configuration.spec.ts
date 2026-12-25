@@ -66,7 +66,7 @@ describe('the platform configured by an application', () => {
 
   it('sends a report request to the base address', async () => {
     const pending = firstValueFrom(TestBed.inject(ReportsApi).report('layout'));
-    const report = { name: 'layout', kind: 'records', verdict: 'clean', stale: false };
+    const report = { name: 'layout', kind: 'Records', verdict: 'Clean', stale: false };
     backend.expectOne(`${ROOT}/api/reports/layout`).flush({ result: { report } });
     await expect(pending).resolves.toEqual({ report });
   });

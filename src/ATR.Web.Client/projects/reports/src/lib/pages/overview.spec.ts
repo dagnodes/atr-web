@@ -25,7 +25,7 @@ const FORBIDDEN = { responseStatus: { errorCode: 'Forbidden', message: 'refused'
 const CLEAN_STYLE = 'bg-emerald-100';
 const UNKNOWN_STYLE = 'border-slate-400';
 
-function overview(verdict: string, kind = 'records') {
+function overview(verdict: string, kind = 'Records') {
   return {
     result: {
       reports: [
@@ -77,12 +77,12 @@ describe('OverviewPage', () => {
   it('reads the overview again on a refresh', async () => {
     const fixture = await open();
     const element = fixture.nativeElement as HTMLElement;
-    read().flush(overview('clean'));
+    read().flush(overview('Clean'));
     await fixture.whenStable();
     expect(text(element)).toContain('Clean');
 
     ticks.next();
-    read().flush(overview('attention'));
+    read().flush(overview('Attention'));
     await fixture.whenStable();
     expect(text(element)).toContain('Needs attention');
     expect(text(element)).not.toContain(THROTTLED);
@@ -91,7 +91,7 @@ describe('OverviewPage', () => {
   it('keeps its tiles under a notice while the service limits the key, and reads again on the next refresh', async () => {
     const fixture = await open();
     const element = fixture.nativeElement as HTMLElement;
-    read().flush(overview('clean'));
+    read().flush(overview('Clean'));
     await fixture.whenStable();
 
     ticks.next();
@@ -102,7 +102,7 @@ describe('OverviewPage', () => {
     // backend.verify() in afterEach fails on a request the page would send before the next tick.
 
     ticks.next();
-    read().flush(overview('attention'));
+    read().flush(overview('Attention'));
     await fixture.whenStable();
     expect(text(element)).not.toContain(THROTTLED);
     expect(text(element)).toContain('Needs attention');
@@ -117,7 +117,7 @@ describe('OverviewPage', () => {
     it('keeps its tiles under a notice of its own, and reads again on a refresh after the Retry-After', async () => {
       const fixture = await open();
       const element = fixture.nativeElement as HTMLElement;
-      read().flush(overview('clean'));
+      read().flush(overview('Clean'));
       await fixture.whenStable();
 
       ticks.next();
@@ -131,7 +131,7 @@ describe('OverviewPage', () => {
 
       later(5);
       ticks.next();
-      read().flush(overview('attention'));
+      read().flush(overview('Attention'));
       await fixture.whenStable();
       expect(text(element)).not.toContain(SERVICE_BUSY);
       expect(text(element)).toContain('Needs attention');
@@ -140,7 +140,7 @@ describe('OverviewPage', () => {
     it('sends nothing on a refresh that comes before the Retry-After has passed', async () => {
       const fixture = await open();
       const element = fixture.nativeElement as HTMLElement;
-      read().flush(overview('clean'));
+      read().flush(overview('Clean'));
       await fixture.whenStable();
       ticks.next();
       read().flush(BUSY, UNAVAILABLE);
@@ -154,7 +154,7 @@ describe('OverviewPage', () => {
 
       later(0.001);
       ticks.next();
-      read().flush(overview('clean'));
+      read().flush(overview('Clean'));
       await fixture.whenStable();
       expect(text(element)).not.toContain(SERVICE_BUSY);
     });
@@ -169,7 +169,7 @@ describe('OverviewPage', () => {
 
       later(5);
       ticks.next();
-      read().flush(overview('clean'));
+      read().flush(overview('Clean'));
       await fixture.whenStable();
       expect(text(element)).not.toContain(SERVICE_BUSY);
       expect(text(element)).toContain('Clean');
@@ -195,7 +195,7 @@ describe('OverviewPage', () => {
       expect(text(element)).not.toContain(THROTTLED);
       later(5);
       ticks.next();
-      read().flush(overview('clean'));
+      read().flush(overview('Clean'));
     });
 
     it('shows a 503 with another code as the failure it is', async () => {
@@ -210,7 +210,7 @@ describe('OverviewPage', () => {
       expect(text(element)).not.toContain(SERVICE_BUSY);
       // No Retry-After is waited for: the next refresh reads again.
       ticks.next();
-      read().flush(overview('clean'));
+      read().flush(overview('Clean'));
     });
 
     it('reads on the next refresh after it recovered, whatever the wall clock was set to meanwhile', async () => {
@@ -220,13 +220,13 @@ describe('OverviewPage', () => {
       await fixture.whenStable();
       later(5);
       ticks.next();
-      read().flush(overview('clean'));
+      read().flush(overview('Clean'));
       await fixture.whenStable();
 
       // An hour back: a wait kept as a time of the wall clock would last until that clock caught up.
       setWallClock('2026-11-05T11:00:05Z');
       ticks.next();
-      read().flush(overview('attention'));
+      read().flush(overview('Attention'));
       await fixture.whenStable();
       expect(text(fixture.nativeElement as HTMLElement)).toContain('Needs attention');
     });
@@ -243,7 +243,7 @@ describe('OverviewPage', () => {
       backend.expectNone('/api/overview');
       later(4.999);
       ticks.next();
-      read().flush(overview('clean'));
+      read().flush(overview('Clean'));
     });
 
     it('reads on the next refresh after a failure or a 429, with the wall clock set back', async () => {
@@ -257,7 +257,7 @@ describe('OverviewPage', () => {
       await fixture.whenStable();
       setWallClock('2026-11-05T10:00:00Z');
       ticks.next();
-      read().flush(overview('clean'));
+      read().flush(overview('Clean'));
     });
 
     it('sends nothing after the page is left while it waits', async () => {
@@ -281,7 +281,7 @@ describe('OverviewPage', () => {
     expect(text(element)).not.toContain('quota');
 
     ticks.next();
-    read().flush(overview('clean'));
+    read().flush(overview('Clean'));
     await fixture.whenStable();
     expect(text(element)).not.toContain(THROTTLED);
     expect(text(element)).toContain('Clean');
@@ -295,31 +295,31 @@ describe('OverviewPage', () => {
         reports: [
           {
             name: 'layout',
-            kind: 'records',
+            kind: 'Records',
             snapshotId: '20261105T120000Z',
             collectedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
             atrVersion: 'ai-tools-admin 1.42.0',
-            verdict: 'clean',
+            verdict: 'Clean',
             stale: false,
           },
           {
             name: 'post-upgrade',
-            kind: 'records',
+            kind: 'Records',
             snapshotId: '20261105T103010Z',
             collectedAt: new Date(Date.now() - 120 * 60_000).toISOString(),
             atrVersion: 'ai-tools-admin 1.41.0',
-            verdict: 'clean',
+            verdict: 'Clean',
             stale: true,
           },
           {
             name: 'assets',
-            kind: 'records',
+            kind: 'Records',
             snapshotId: '20261105T120011Z',
-            verdict: 'malformed',
-            snapshotErrorCode: 'meta-missing',
+            verdict: 'Malformed',
+            snapshotErrorCode: 'MetaMissing',
             stale: false,
           },
-          { name: 'status', kind: 'text', verdict: 'notCollected', stale: false },
+          { name: 'status', kind: 'Text', verdict: 'NotCollected', stale: false },
         ],
       },
     });
@@ -361,7 +361,7 @@ describe('OverviewPage', () => {
       expect(text(element)).not.toContain('Loading');
 
       ticks.next();
-      read().flush(overview('clean'));
+      read().flush(overview('Clean'));
       await fixture.whenStable();
       expect(text(element)).not.toContain(line);
 
@@ -386,7 +386,7 @@ describe('OverviewPage', () => {
       expect(text(element)).not.toContain('TypeError');
 
       ticks.next();
-      read().flush({ ...overview('clean'), responseStatus: { errorCode: 'Conflict', message } });
+      read().flush({ ...overview('Clean'), responseStatus: { errorCode: 'Conflict', message } });
       await fixture.whenStable();
       expect(text(element)).toContain(INVALID_ANSWER);
       expect(text(element)).not.toContain(THROTTLED);
@@ -399,7 +399,7 @@ describe('OverviewPage', () => {
     ['holds no result', {}],
     [
       'carries an error beside its result',
-      { ...overview('clean'), responseStatus: { errorCode: 'Conflict', message: 'server text' } },
+      { ...overview('Clean'), responseStatus: { errorCode: 'Conflict', message: 'server text' } },
     ],
   ];
 
@@ -418,7 +418,7 @@ describe('OverviewPage', () => {
       expect(text(element)).not.toContain('Clean');
 
       ticks.next();
-      read().flush(overview('clean'));
+      read().flush(overview('Clean'));
       await fixture.whenStable();
       expect(text(element)).not.toContain(INVALID_ANSWER);
       expect(text(element)).toContain('Clean');
@@ -430,7 +430,7 @@ describe('OverviewPage', () => {
     async (_, body) => {
       const fixture = await open();
       const element = fixture.nativeElement as HTMLElement;
-      read().flush(overview('attention'));
+      read().flush(overview('Attention'));
       await fixture.whenStable();
 
       ticks.next();
@@ -443,7 +443,7 @@ describe('OverviewPage', () => {
       expect(text(element)).not.toContain('Clean');
 
       ticks.next();
-      read().flush(overview('clean'));
+      read().flush(overview('Clean'));
       await fixture.whenStable();
       expect(element.querySelector('[role=alert]')).toBeNull();
       expect(text(element)).toContain('Clean');
@@ -453,7 +453,7 @@ describe('OverviewPage', () => {
   it("keeps its tiles under a refusal's message when a refresh is refused", async () => {
     const fixture = await open();
     const element = fixture.nativeElement as HTMLElement;
-    read().flush(overview('clean'));
+    read().flush(overview('Clean'));
     await fixture.whenStable();
 
     ticks.next();
@@ -483,7 +483,7 @@ describe('OverviewPage', () => {
     expect(text(element)).not.toContain(THROTTLED);
 
     ticks.next();
-    read().flush(overview('clean'));
+    read().flush(overview('Clean'));
     await fixture.whenStable();
     expect(text(element)).not.toContain(INVALID_ANSWER);
     expect(text(element)).not.toContain(THROTTLED);
@@ -493,7 +493,7 @@ describe('OverviewPage', () => {
   it("shows one line over its tiles, the last read's: the quota, then a failure, then the quota", async () => {
     const fixture = await open();
     const element = fixture.nativeElement as HTMLElement;
-    read().flush(overview('clean'));
+    read().flush(overview('Clean'));
     await fixture.whenStable();
 
     ticks.next();
@@ -537,7 +537,7 @@ describe('OverviewPage', () => {
     async (kind) => {
       const fixture = await open();
       const element = fixture.nativeElement as HTMLElement;
-      const counted = overview('clean', kind);
+      const counted = overview('Clean', kind);
       Object.assign(counted.result.reports[0], {
         counts: { attention: 0, unreadable: 0, info: 0, ok: 7 },
       });
@@ -548,7 +548,7 @@ describe('OverviewPage', () => {
       expect(text(element)).not.toContain('7 ok');
 
       ticks.next();
-      read().flush(overview('clean', kind));
+      read().flush(overview('Clean', kind));
       await fixture.whenStable();
       expect(text(element)).toContain(line);
       expect(text(element)).not.toContain('no counts');
@@ -566,13 +566,13 @@ describe('OverviewPage', () => {
           {
             ...report,
             name: 'layout',
-            kind: 'records',
-            verdict: 'attention',
+            kind: 'Records',
+            verdict: 'Attention',
             counts: { attention: 2, unreadable: 0, info: 1, ok: 7 },
           },
-          { ...report, name: 'status', kind: 'text', verdict: 'clean' },
-          { name: 'assets', kind: 'records', verdict: 'notCollected', stale: false },
-          { ...report, name: 'post-upgrade', kind: 'records', verdict: 'failed' },
+          { ...report, name: 'status', kind: 'Text', verdict: 'Clean' },
+          { name: 'assets', kind: 'Records', verdict: 'NotCollected', stale: false },
+          { ...report, name: 'post-upgrade', kind: 'Records', verdict: 'Failed' },
         ],
       },
     });

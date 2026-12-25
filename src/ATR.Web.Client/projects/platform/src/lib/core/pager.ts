@@ -8,6 +8,9 @@ export interface PagePosition {
   readonly before: readonly (string | undefined)[];
 }
 
+/** The cursor's name in the errors of a refused request. */
+const CURSOR_FIELD = 'Cursor';
+
 const FIRST_PAGE: PagePosition = { cursor: undefined, before: [] };
 
 /**
@@ -28,7 +31,7 @@ export class Pager {
   readonly hasPrevious = computed(() => this.shown().before.length > 0);
 
   /**
-   * @param restartFields the request fields besides `cursor` whose refusal restarts the walk, such as a parameter
+   * @param restartFields the request fields besides `Cursor` whose refusal restarts the walk, such as a parameter
    * that pins the list the cursors walk.
    */
   constructor(private readonly restartFields: readonly string[] = []) {}
@@ -64,7 +67,7 @@ export class Pager {
 
   /**
    * True when the service refused a page in a way that only the first page answers: a 410, since the list the cursor
-   * walked is gone, or a 400 whose errors name `cursor` or one of `restartFields`. The same field named under another
+   * walked is gone, or a 400 whose errors name `Cursor` or one of `restartFields`. The same field named under another
    * status is not that refusal: an error envelope under a 200 or a 403 says nothing of the cursor's walk.
    */
   restarts(error: unknown): boolean {
@@ -74,7 +77,7 @@ export class Pager {
     return (
       error.status === 410 ||
       (error.status === 400 &&
-        ['cursor', ...this.restartFields].some((field) => error.namesField(field)))
+        [CURSOR_FIELD, ...this.restartFields].some((field) => error.namesField(field)))
     );
   }
 }

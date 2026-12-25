@@ -1,5 +1,6 @@
+import { ErrorHandler } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ErrorPage, PLATFORM_TEXTS } from '@dagnodes/atr-web-platform';
+import { ErrorList, ErrorPage, PLATFORM_TEXTS } from '@dagnodes/atr-web-platform';
 import { appConfig } from './app.config';
 
 /** ATR Eye's texts on the platform's error page, under the providers the application starts with. */
@@ -30,6 +31,19 @@ describe('appConfig', () => {
   it('names the application where the key page says at which address to open it', () => {
     TestBed.configureTestingModule({ providers: appConfig.providers });
     expect(TestBed.inject(PLATFORM_TEXTS).application).toBe('ATR Web Eye');
+  });
+
+  it("lists an uncaught exception of the client's own code", () => {
+    TestBed.configureTestingModule({ providers: appConfig.providers });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    TestBed.inject(ErrorHandler).handleError(new TypeError('x is undefined'));
+    expect(
+      TestBed.inject(ErrorList)
+        .errors()
+        .map((error) => error.message),
+    ).toEqual(['x is undefined']);
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
   });
 
   it('links back to the overview, by its name', async () => {

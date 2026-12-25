@@ -20,6 +20,14 @@ public sealed class RecordCursorTests
         return Base64Url.EncodeToString(payload) + "." + Base64Url.EncodeToString(HMACSHA256.HashData(Key, payload));
     }
 
+    /// <summary>What <paramref name="text"/> reads as, or null where it is refused, which hands out no cursor.</summary>
+    private static RecordCursor? Decode(RecordCursorCodec recordCursorCodec, string? text)
+    {
+        var isRead = recordCursorCodec.TryDecode(text!, out var value);
+        Assert.That(value is not null, Is.EqualTo(isRead), "a refused text hands out no cursor");
+        return value;
+    }
+
     [Test]
     public void ACursorRoundTripsUnderTheKeyThatSignedIt()
     {
@@ -27,8 +35,8 @@ public sealed class RecordCursorTests
         var text = codec.Encode(Cursor);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(codec.TryDecode(text), Is.EqualTo(Cursor));
-            Assert.That(codec.TryDecode(codec.Encode(Cursor with { Severity = null })), Is.EqualTo(Cursor with { Severity = null }));
+            Assert.That(Decode(codec, text), Is.EqualTo(Cursor));
+            Assert.That(Decode(codec, codec.Encode(Cursor with { Severity = null })), Is.EqualTo(Cursor with { Severity = null }));
             Assert.That(text, Has.Length.LessThanOrEqualTo(CursorCodec.MaxLength));
             Assert.That(text, Does.Match("^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"), "URL-safe without escaping");
         }
@@ -41,7 +49,7 @@ public sealed class RecordCursorTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(codec.Encode(Cursor), Is.EqualTo(
-                Sign("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":50,\"f\":\"attention\"}")));
+                Sign("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":50,\"f\":\"Attention\"}")));
             Assert.That(codec.Encode(Cursor with { Severity = null }), Is.EqualTo(
                 Sign("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":50}")), "no filter, no member");
         }
@@ -56,14 +64,14 @@ public sealed class RecordCursorTests
             foreach (var report in ReportNames.All)
             {
                 var largest = new RecordCursor(report.Name, "20261105T120000Z", int.MaxValue, AtrRecordSeverity.Unreadable);
-                Assert.That(codec.TryDecode(codec.Encode(largest)), Is.EqualTo(largest), report.Name);
+                Assert.That(Decode(codec, codec.Encode(largest)), Is.EqualTo(largest), report.Name);
             }
         }
     }
 
     [Test]
     public void ACursorFromAnotherProcessIsRejected() =>
-        Assert.That(new RecordCursorCodec().TryDecode(new RecordCursorCodec().Encode(Cursor)), Is.Null);
+        Assert.That(Decode(new RecordCursorCodec(), new RecordCursorCodec().Encode(Cursor)), Is.Null);
 
     [Test]
     public void AChangedPayloadOrSignatureByteIsRejected()
@@ -74,9 +82,9 @@ public sealed class RecordCursorTests
         string Flip(int index) => text[..index] + (text[index] == 'A' ? 'B' : 'A') + text[(index + 1)..];
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(codec.TryDecode(text), Is.EqualTo(Cursor), "control: the unchanged cursor decodes");
-            Assert.That(codec.TryDecode(Flip(2)), Is.Null, "payload byte");
-            Assert.That(codec.TryDecode(Flip(dot + 2)), Is.Null, "signature byte");
+            Assert.That(Decode(codec, text), Is.EqualTo(Cursor), "control: the unchanged cursor decodes");
+            Assert.That(Decode(codec, Flip(2)), Is.Null, "payload byte");
+            Assert.That(Decode(codec, Flip(dot + 2)), Is.Null, "signature byte");
         }
     }
 
@@ -87,7 +95,7 @@ public sealed class RecordCursorTests
     [TestCase(".abc")]
     [TestCase("a+b.c/d")]
     [TestCase("abc=.def")]
-    public void AStringOutsideTheFormIsRejected(string text) => Assert.That(new RecordCursorCodec(new CursorCodec(Key)).TryDecode(text), Is.Null);
+    public void AStringOutsideTheFormIsRejected(string text) => Assert.That(Decode(new RecordCursorCodec(new CursorCodec(Key)), text), Is.Null);
 
     [Test]
     public void AnOversizedCursorIsRejectedBeforeDecoding()
@@ -97,7 +105,7 @@ public sealed class RecordCursorTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(padded, Has.Length.GreaterThan(CursorCodec.MaxLength));
-            Assert.That(codec.TryDecode(padded), Is.Null);
+            Assert.That(Decode(codec, padded), Is.Null);
         }
     }
 
@@ -107,11 +115,12 @@ public sealed class RecordCursorTests
     [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"../20261105T120000Z\",\"p\":0}", false)]
     [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":-1}", false)]
     [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":\"5\"}", false)]
-    [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":0,\"f\":\"Attention\"}", false)]
+    [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":0,\"f\":\"Attention\"}", true)]
+    [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":0,\"f\":\"advisory\"}", false)]
     [TestCase("{\"v\":1,\"r\":\"layout\",\"s\":\"20261105T120000Z\",\"p\":0,\"x\":1}", false)]
     [TestCase("{\"v\":1,\"s\":\"20261105T120000Z\",\"p\":0}", false)]
     [TestCase("[1]", false)]
     [TestCase("not json", false)]
     public void ASignedPayloadIsCheckedFieldByField(string json, bool accepted) =>
-        Assert.That(new RecordCursorCodec(new CursorCodec(Key)).TryDecode(Sign(json)) is not null, Is.EqualTo(accepted));
+        Assert.That(Decode(new RecordCursorCodec(new CursorCodec(Key)), Sign(json)) is not null, Is.EqualTo(accepted));
 }

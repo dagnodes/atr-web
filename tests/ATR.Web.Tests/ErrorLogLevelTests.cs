@@ -1,4 +1,5 @@
 using ATR.Web.Platform.Errors;
+using ATR.Web.PlatformModel.Types;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -55,7 +56,8 @@ public sealed class ErrorLogLevelTests
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(await LevelOfAsync(EnvelopeErrorResult.Validation([])).ConfigureAwait(false), Is.EqualTo(LogLevel.Warning));
+            Assert.That(await LevelOfAsync(EnvelopeErrorResult.Validation(
+                [new ResponseError { ErrorCode = "NotEmpty", FieldName = "Name", Message = "The field is empty." }])).ConfigureAwait(false), Is.EqualTo(LogLevel.Warning));
             Assert.That(await LevelOfAsync(EnvelopeErrorResult.Unauthorized("x")).ConfigureAwait(false), Is.EqualTo(LogLevel.Warning));
             Assert.That(await LevelOfAsync(EnvelopeErrorResult.Forbidden("x")).ConfigureAwait(false), Is.EqualTo(LogLevel.Warning));
             Assert.That(await LevelOfAsync(EnvelopeErrorResult.NotFound("x")).ConfigureAwait(false), Is.EqualTo(LogLevel.Warning));

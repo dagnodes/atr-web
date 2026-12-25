@@ -15,20 +15,20 @@ public static class OverviewEndpoints
     public static IEndpointRouteBuilder MapOverviewEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/overview", GetOverviewAsync)
-            .ProducesEnvelope<GetAtrOverviewResponseDTO>()
+            .ProducesEnvelope<GetAtrOverviewResponse>()
             .WithTags("Overview")
             .WithName("GetAtrOverview");
         return endpoints;
     }
 
-    private static async Task<Ok<GetAtrOverviewResponseDTO>> GetOverviewAsync(SnapshotReader reader,
+    private static async Task<Ok<GetAtrOverviewResponse>> GetOverviewAsync(SnapshotReader reader,
         TimeProvider time, IOptions<SnapshotsOptions> options, CancellationToken cancellationToken)
     {
         var readings = await reader.ReadAllCurrentAsync(cancellationToken).ConfigureAwait(false);
         var now = time.GetUtcNow();
-        return TypedResults.Ok(new GetAtrOverviewResponseDTO
+        return TypedResults.Ok(new GetAtrOverviewResponse
         {
-            Result = new GetAtrOverviewResponse
+            Result = new GetAtrOverviewResult
             {
                 Reports = readings
                     .Select(reading => ReportMapping.ToSummary(reading, now, options.Value.StaleAfter))

@@ -7,7 +7,7 @@ import {
 import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { SessionApi, SessionState } from '@dagnodes/atr-web-platform';
+import { ErrorList, SessionApi, SessionState } from '@dagnodes/atr-web-platform';
 import { App } from './app';
 import { routes } from './app.routes';
 
@@ -83,6 +83,25 @@ describe('App', () => {
     expect(
       (fixture.nativeElement as HTMLElement).querySelector('header [role=alert]'),
     ).not.toBeNull();
+  });
+
+  it('shows the errors ahead of the header, on every page, and drops them with the session', async () => {
+    const element = fixture.nativeElement as HTMLElement;
+    const boxes = () => element.querySelectorAll('app-error-boxes [role=alert]');
+    TestBed.inject(ErrorList).addClientError(new TypeError('x is undefined'));
+    await fixture.whenStable();
+    expect(element.firstElementChild?.tagName).toBe('APP-ERROR-BOXES');
+    expect(boxes()).toHaveLength(1);
+
+    await router.navigateByUrl('/sign-in');
+    await router.navigateByUrl('/');
+    await fixture.whenStable();
+    expect(boxes()).toHaveLength(1);
+
+    signOut()?.click();
+    backend.expectOne('/api/session').flush({ result: {} });
+    await fixture.whenStable();
+    expect(boxes()).toHaveLength(0);
   });
 
   it('names the application in the shell heading', () => {

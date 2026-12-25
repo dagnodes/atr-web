@@ -32,8 +32,9 @@ import {
   AtrReportDetail,
   AtrReportSummary,
   AtrReportVerdict,
-  QueryAtrReportRecordsResponse,
+  QueryAtrReportRecordsResult,
 } from '../../api/models';
+import { QueryAtrReportRecords$Params } from '../../api/fn/reports/query-atr-report-records';
 import { ReportsApi } from '../core/reports-api';
 import { LastChecked } from '../shared/last-checked';
 import { RawText } from '../shared/raw-text';
@@ -41,6 +42,11 @@ import { isKnownKind } from '../shared/report-kind';
 import { VerdictBadge } from '../shared/verdict-badge';
 
 const PAGE_SIZE = 50;
+/**
+ * The pin's name in the errors of a refused request: the parameter as the request's class has it. The compiler checks
+ * it against the API.
+ */
+const SNAPSHOT_FIELD: Capitalize<keyof QueryAtrReportRecords$Params> = 'Snapshot';
 /** The form of a snapshot's id, as the contract states it for the `snapshot` parameter of a records request. */
 const SNAPSHOT_ID = /^[0-9]{8}T[0-9]{6}Z$/;
 /**
@@ -49,17 +55,25 @@ const SNAPSHOT_ID = /^[0-9]{8}T[0-9]{6}Z$/;
  * record.
  */
 const SEVERITIES: Record<AtrRecordSeverity, string> = {
-  attention: 'attention',
-  unreadable: 'unreadable',
-  info: 'info',
-  ok: 'ok',
-} satisfies Record<keyof AtrRecordSeverityCounts, string>;
+  Attention: 'attention',
+  Unreadable: 'unreadable',
+  Info: 'info',
+  Ok: 'ok',
+};
 /**
- * The severities, which are also the members of a report's counts: the record above is checked against both, so
- * a count the contract adds does not compile until it is a severity here, and is then compared with the others.
+ * The members of a report's counts, one for each severity under its name in camelCase. The record is checked against
+ * the severities and against the counts, so one the contract adds to either does not compile until it is here, and
+ * is then compared with the others.
  */
-const SEVERITY_TOKENS = Object.keys(SEVERITIES) as (keyof AtrRecordSeverityCounts &
-  AtrRecordSeverity)[];
+const COUNT_NAMES = Object.keys({
+  attention: true,
+  unreadable: true,
+  info: true,
+  ok: true,
+} satisfies Record<Uncapitalize<AtrRecordSeverity>, true> satisfies Record<
+  keyof AtrRecordSeverityCounts,
+  true
+>) as (keyof AtrRecordSeverityCounts)[];
 
 /**
  * Whether a property of a report's summary states what was captured, and so is compared between a report and its
@@ -81,13 +95,13 @@ const COMPARED_SUMMARY_FIELDS: Record<keyof AtrReportSummary, boolean> = {
 
 /** Whether a verdict states what a report's records say, so that the records are there to load. */
 const VERDICTS_WITH_RECORDS: Record<AtrReportVerdict, boolean> = {
-  clean: true,
-  attention: true,
-  unreadable: true,
-  usageError: false,
-  failed: false,
-  notCollected: false,
-  malformed: false,
+  Clean: true,
+  Attention: true,
+  Unreadable: true,
+  UsageError: false,
+  Failed: false,
+  NotCollected: false,
+  Malformed: false,
 };
 
 const NEWER_CAPTURE = 'A newer capture is available. Showing its first page.';
@@ -132,7 +146,7 @@ interface PendingRecordsRequest {
 
 /** The rows shown: a page, the filter it was read with, and what the page says of the rows it took the place of. */
 interface DisplayedRecordsPage {
-  page: QueryAtrReportRecordsResponse;
+  page: QueryAtrReportRecordsResult;
   severity: AtrRecordSeverity | undefined;
   notice: string | undefined;
 }
@@ -152,7 +166,7 @@ interface DisplayedRecordsPage {
  *
  * Every records request names the `snapshot` of the report shown, and the platform's pager keeps the cursor of every
  * page shown, so "previous" reads a page of the same snapshot again. A refused cursor or pin (a 410; a 400 that names
- * `cursor` or `snapshot`) ends the walk. After a read that carried a cursor the report is read again at once and its
+ * `Cursor` or `Snapshot`) ends the walk. After a read that carried a cursor the report is read again at once and its
  * first page follows; a first page whose pin is refused shows its failure and waits for the tick, since reading again
  * at once would repeat for as long as the service refuses.
  *
@@ -224,7 +238,7 @@ interface DisplayedRecordsPage {
         <p class="mt-4 text-slate-500">
           This client does not recognize report kind “{{ report.kind }}”.
         </p>
-      } @else if (report.kind === 'text') {
+      } @else if (report.kind === 'Text') {
         @if (streamTooLarge()) {
           <p class="mt-4 text-slate-500">{{ streamTooLargeLine }}</p>
         }
@@ -288,7 +302,7 @@ interface DisplayedRecordsPage {
                   @for (record of displayed.page.items; track record.recordId) {
                     <tr class="border-b border-slate-100 align-top">
                       <td class="p-2" [title]="record.code">
-                        {{ record.severity }}
+                        {{ severityLabel(record.severity) }}
                         @if (record.severityRaw) {
                           <span class="text-xs text-slate-500">({{ record.severityRaw }})</span>
                         }
@@ -395,7 +409,7 @@ export class ReportPage {
   protected readonly streamTooLargeLine = STREAM_TOO_LARGE;
   protected readonly refreshFailed = REFRESH_FAILED;
   /** The walk over the records of the snapshot shown; a refused `snapshot` pin ends it as a refused cursor does. */
-  protected readonly pager = new Pager(['snapshot']);
+  protected readonly pager = new Pager([SNAPSHOT_FIELD]);
   /** The line of the last read of the report that failed, until a report is answered. */
   protected readonly detailFailure = signal<string | undefined>(undefined);
   /** The line of the last page read that failed, until rows are shown or the walk ends. */
@@ -481,6 +495,11 @@ export class ReportPage {
     });
   }
 
+  /** A severity as the filter's option names it; a token this client does not know is shown as it came. */
+  protected severityLabel(severity: string): string {
+    return ownValue(SEVERITIES, severity) ?? severity;
+  }
+
   protected applySeverityFilter(event: Event): void {
     const select = event.target as HTMLSelectElement;
     const value = select.value;
@@ -504,7 +523,7 @@ export class ReportPage {
     }
   }
 
-  protected loadNextPage(page: QueryAtrReportRecordsResponse): void {
+  protected loadNextPage(page: QueryAtrReportRecordsResult): void {
     if (page.nextCursor) {
       this.loadPageAt(this.pager.next(page.nextCursor));
     }
@@ -647,7 +666,7 @@ export class ReportPage {
   }
 
   /** Shows a page that agrees with the report shown; one that does not is a failed read and leaves no rows. */
-  private showPage(request: RecordsPageRequest, page: QueryAtrReportRecordsResponse): void {
+  private showPage(request: RecordsPageRequest, page: QueryAtrReportRecordsResult): void {
     this.pendingPage.set(undefined);
     // The answer is typed by a cast: without a summary to compare or a list of rows it is no answer.
     if (!page.report || !Array.isArray(page.items)) {
@@ -769,7 +788,7 @@ function areSeverityCountsValid(counts: unknown): boolean {
   return (
     typeof counts === 'object' &&
     counts !== null &&
-    SEVERITY_TOKENS.every((token) => {
+    COUNT_NAMES.every((token) => {
       const count = (counts as Record<string, unknown>)[token];
       return typeof count === 'number' && Number.isInteger(count) && count >= 0;
     })
@@ -777,13 +796,13 @@ function areSeverityCountsValid(counts: unknown): boolean {
 }
 
 /**
- * True for a report whose records the page can load: of kind `records`, with a snapshot to pin a page to, a verdict
+ * True for a report whose records the page can load: of kind `Records`, with a snapshot to pin a page to, a verdict
  * that states what the records say, and counts, which the service sets exactly where it has records. A text report
  * shares the three verdicts and has no counts.
  */
 function isQueryableRecordsReport(report: AtrReportDetail): report is QueryableRecordsReport {
   return (
-    report.kind === 'records' &&
+    report.kind === 'Records' &&
     !!report.snapshotId &&
     ownValue(VERDICTS_WITH_RECORDS, report.verdict) === true &&
     !!report.counts
@@ -810,13 +829,13 @@ function severityCountsMatch(
   right: AtrRecordSeverityCounts | null | undefined,
 ): boolean {
   return left && right
-    ? SEVERITY_TOKENS.every((token) => left[token] === right[token])
+    ? COUNT_NAMES.every((token) => left[token] === right[token])
     : !left && !right;
 }
 
 /** True for a capture with a stream longer than the service reads. The answer does not say which stream. */
 function isStreamTooLarge(report: AtrReportSummary): boolean {
-  return report.verdict === 'malformed' && report.snapshotErrorCode === 'stream-too-large';
+  return report.verdict === 'Malformed' && report.snapshotErrorCode === 'StreamTooLarge';
 }
 
 /**
@@ -827,16 +846,16 @@ function isStreamTooLarge(report: AtrReportSummary): boolean {
 function getRecordsUnavailableMessage(report: AtrReportSummary): string | undefined {
   const lines: Record<AtrReportVerdict, string> = {
     // A verdict that has records, without the snapshot or the counts that come with them: the service sends none.
-    clean: RECORDS_UNAVAILABLE,
-    attention: RECORDS_UNAVAILABLE,
-    unreadable: RECORDS_UNAVAILABLE,
-    usageError: `The command reported a usage error. ${RECORDS_UNAVAILABLE}`,
-    failed:
-      report.snapshotErrorCode === 'timed-out'
+    Clean: RECORDS_UNAVAILABLE,
+    Attention: RECORDS_UNAVAILABLE,
+    Unreadable: RECORDS_UNAVAILABLE,
+    UsageError: `The command reported a usage error. ${RECORDS_UNAVAILABLE}`,
+    Failed:
+      report.snapshotErrorCode === 'TimedOut'
         ? `Collection timed out. ${RECORDS_UNAVAILABLE}`
         : `Collection failed. ${RECORDS_UNAVAILABLE}`,
-    notCollected: NOT_COLLECTED,
-    malformed: isStreamTooLarge(report)
+    NotCollected: NOT_COLLECTED,
+    Malformed: isStreamTooLarge(report)
       ? `${STREAM_TOO_LARGE} ${RECORDS_UNAVAILABLE}`
       : `The capture is malformed. ${RECORDS_UNAVAILABLE}`,
   };
@@ -854,11 +873,7 @@ function getEmptyRecordsMessage(
   hasFilterMismatch: boolean,
 ): string {
   const counts = displayed.page.report.counts;
-  if (
-    displayed.severity === undefined ||
-    !counts ||
-    !SEVERITY_TOKENS.some((token) => counts[token])
-  ) {
+  if (displayed.severity === undefined || !counts || !COUNT_NAMES.some((token) => counts[token])) {
     return NO_RECORDS;
   }
   return hasFilterMismatch

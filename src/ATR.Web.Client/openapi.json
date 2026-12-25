@@ -17,7 +17,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrOverviewResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrOverviewResponse"
                 }
               }
             }
@@ -27,7 +27,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrOverviewResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrOverviewResponse"
                 }
               }
             }
@@ -37,7 +37,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrOverviewResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrOverviewResponse"
                 }
               }
             }
@@ -47,7 +47,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrOverviewResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrOverviewResponse"
                 }
               }
             }
@@ -57,7 +57,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrOverviewResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrOverviewResponse"
                 }
               }
             }
@@ -67,7 +67,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrOverviewResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrOverviewResponse"
                 }
               }
             }
@@ -77,7 +77,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrOverviewResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrOverviewResponse"
                 }
               }
             }
@@ -87,7 +87,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrOverviewResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrOverviewResponse"
                 }
               }
             }
@@ -97,7 +97,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrOverviewResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrOverviewResponse"
                 }
               }
             }
@@ -117,7 +117,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListAtrReportsResponseDTO"
+                  "$ref": "#/components/schemas/ListAtrReportsResponse"
                 }
               }
             }
@@ -127,7 +127,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListAtrReportsResponseDTO"
+                  "$ref": "#/components/schemas/ListAtrReportsResponse"
                 }
               }
             }
@@ -137,7 +137,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListAtrReportsResponseDTO"
+                  "$ref": "#/components/schemas/ListAtrReportsResponse"
                 }
               }
             }
@@ -147,7 +147,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListAtrReportsResponseDTO"
+                  "$ref": "#/components/schemas/ListAtrReportsResponse"
                 }
               }
             }
@@ -157,7 +157,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListAtrReportsResponseDTO"
+                  "$ref": "#/components/schemas/ListAtrReportsResponse"
                 }
               }
             }
@@ -167,7 +167,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListAtrReportsResponseDTO"
+                  "$ref": "#/components/schemas/ListAtrReportsResponse"
                 }
               }
             }
@@ -177,7 +177,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListAtrReportsResponseDTO"
+                  "$ref": "#/components/schemas/ListAtrReportsResponse"
                 }
               }
             }
@@ -187,7 +187,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListAtrReportsResponseDTO"
+                  "$ref": "#/components/schemas/ListAtrReportsResponse"
                 }
               }
             }
@@ -197,7 +197,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListAtrReportsResponseDTO"
+                  "$ref": "#/components/schemas/ListAtrReportsResponse"
                 }
               }
             }
@@ -227,7 +227,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrReportResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrReportResponse"
                 }
               }
             }
@@ -237,7 +237,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrReportResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrReportResponse"
                 }
               }
             }
@@ -247,7 +247,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrReportResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrReportResponse"
                 }
               }
             }
@@ -257,7 +257,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrReportResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrReportResponse"
                 }
               }
             }
@@ -267,7 +267,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrReportResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrReportResponse"
                 }
               }
             }
@@ -277,7 +277,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrReportResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrReportResponse"
                 }
               }
             }
@@ -287,7 +287,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrReportResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrReportResponse"
                 }
               }
             }
@@ -297,7 +297,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrReportResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrReportResponse"
                 }
               }
             }
@@ -307,7 +307,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetAtrReportResponseDTO"
+                  "$ref": "#/components/schemas/GetAtrReportResponse"
                 }
               }
             }
@@ -371,7 +371,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponseDTO"
+                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponse"
                 }
               }
             }
@@ -381,7 +381,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponseDTO"
+                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponse"
                 }
               }
             }
@@ -391,7 +391,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponseDTO"
+                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponse"
                 }
               }
             }
@@ -401,7 +401,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponseDTO"
+                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponse"
                 }
               }
             }
@@ -411,7 +411,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponseDTO"
+                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponse"
                 }
               }
             }
@@ -421,7 +421,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponseDTO"
+                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponse"
                 }
               }
             }
@@ -431,7 +431,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponseDTO"
+                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponse"
                 }
               }
             }
@@ -441,7 +441,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponseDTO"
+                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponse"
                 }
               }
             }
@@ -451,7 +451,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponseDTO"
+                  "$ref": "#/components/schemas/QueryAtrReportRecordsResponse"
                 }
               }
             }
@@ -481,7 +481,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreateSessionResponseDTO"
+                  "$ref": "#/components/schemas/CreateSessionResponse"
                 }
               }
             }
@@ -491,7 +491,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreateSessionResponseDTO"
+                  "$ref": "#/components/schemas/CreateSessionResponse"
                 }
               }
             }
@@ -501,7 +501,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreateSessionResponseDTO"
+                  "$ref": "#/components/schemas/CreateSessionResponse"
                 }
               }
             }
@@ -511,7 +511,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreateSessionResponseDTO"
+                  "$ref": "#/components/schemas/CreateSessionResponse"
                 }
               }
             }
@@ -521,7 +521,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreateSessionResponseDTO"
+                  "$ref": "#/components/schemas/CreateSessionResponse"
                 }
               }
             }
@@ -531,7 +531,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreateSessionResponseDTO"
+                  "$ref": "#/components/schemas/CreateSessionResponse"
                 }
               }
             }
@@ -541,7 +541,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreateSessionResponseDTO"
+                  "$ref": "#/components/schemas/CreateSessionResponse"
                 }
               }
             }
@@ -551,7 +551,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreateSessionResponseDTO"
+                  "$ref": "#/components/schemas/CreateSessionResponse"
                 }
               }
             }
@@ -561,7 +561,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreateSessionResponseDTO"
+                  "$ref": "#/components/schemas/CreateSessionResponse"
                 }
               }
             }
@@ -580,7 +580,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeleteSessionResponseDTO"
+                  "$ref": "#/components/schemas/DeleteSessionResponse"
                 }
               }
             }
@@ -590,7 +590,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeleteSessionResponseDTO"
+                  "$ref": "#/components/schemas/DeleteSessionResponse"
                 }
               }
             }
@@ -600,7 +600,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeleteSessionResponseDTO"
+                  "$ref": "#/components/schemas/DeleteSessionResponse"
                 }
               }
             }
@@ -610,7 +610,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeleteSessionResponseDTO"
+                  "$ref": "#/components/schemas/DeleteSessionResponse"
                 }
               }
             }
@@ -620,7 +620,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeleteSessionResponseDTO"
+                  "$ref": "#/components/schemas/DeleteSessionResponse"
                 }
               }
             }
@@ -630,7 +630,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeleteSessionResponseDTO"
+                  "$ref": "#/components/schemas/DeleteSessionResponse"
                 }
               }
             }
@@ -640,7 +640,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeleteSessionResponseDTO"
+                  "$ref": "#/components/schemas/DeleteSessionResponse"
                 }
               }
             }
@@ -650,7 +650,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeleteSessionResponseDTO"
+                  "$ref": "#/components/schemas/DeleteSessionResponse"
                 }
               }
             }
@@ -660,7 +660,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeleteSessionResponseDTO"
+                  "$ref": "#/components/schemas/DeleteSessionResponse"
                 }
               }
             }
@@ -761,10 +761,10 @@
       },
       "AtrRecordSeverity": {
         "enum": [
-          "ok",
-          "info",
-          "attention",
-          "unreadable"
+          "Ok",
+          "Info",
+          "Attention",
+          "Unreadable"
         ]
       },
       "AtrRecordSeverityCounts": {
@@ -852,9 +852,13 @@
             ]
           },
           "snapshotErrorCode": {
-            "type": [
-              "null",
-              "string"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AtrSnapshotErrorCode"
+              }
             ]
           },
           "command": {
@@ -879,8 +883,8 @@
       },
       "AtrReportKind": {
         "enum": [
-          "records",
-          "text"
+          "Records",
+          "Text"
         ]
       },
       "AtrReportSummary": {
@@ -941,22 +945,36 @@
             ]
           },
           "snapshotErrorCode": {
-            "type": [
-              "null",
-              "string"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AtrSnapshotErrorCode"
+              }
             ]
           }
         }
       },
       "AtrReportVerdict": {
         "enum": [
-          "clean",
-          "attention",
-          "unreadable",
-          "usageError",
-          "failed",
-          "notCollected",
-          "malformed"
+          "Clean",
+          "Attention",
+          "Unreadable",
+          "UsageError",
+          "Failed",
+          "NotCollected",
+          "Malformed"
+        ]
+      },
+      "AtrSnapshotErrorCode": {
+        "enum": [
+          "StreamMalformed",
+          "StreamTooLarge",
+          "ExitFoldMismatch",
+          "MetaMissing",
+          "ExitUnreadable",
+          "TimedOut"
         ]
       },
       "CreateSession": {
@@ -971,6 +989,31 @@
         }
       },
       "CreateSessionResponse": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreateSessionResult"
+              }
+            ]
+          },
+          "responseStatus": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResponseStatus"
+              }
+            ]
+          }
+        }
+      },
+      "CreateSessionResult": {
         "required": [
           "expiresAt"
         ],
@@ -982,7 +1025,7 @@
           }
         }
       },
-      "CreateSessionResponseDTO": {
+      "DeleteSessionResponse": {
         "type": "object",
         "properties": {
           "result": {
@@ -991,7 +1034,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/CreateSessionResponse"
+                "$ref": "#/components/schemas/DeleteSessionResult"
               }
             ]
           },
@@ -1007,10 +1050,10 @@
           }
         }
       },
-      "DeleteSessionResponse": {
+      "DeleteSessionResult": {
         "type": "object"
       },
-      "DeleteSessionResponseDTO": {
+      "GetAtrOverviewResponse": {
         "type": "object",
         "properties": {
           "result": {
@@ -1019,7 +1062,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/DeleteSessionResponse"
+                "$ref": "#/components/schemas/GetAtrOverviewResult"
               }
             ]
           },
@@ -1035,7 +1078,7 @@
           }
         }
       },
-      "GetAtrOverviewResponse": {
+      "GetAtrOverviewResult": {
         "required": [
           "reports"
         ],
@@ -1049,7 +1092,7 @@
           }
         }
       },
-      "GetAtrOverviewResponseDTO": {
+      "GetAtrReportResponse": {
         "type": "object",
         "properties": {
           "result": {
@@ -1058,7 +1101,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/GetAtrOverviewResponse"
+                "$ref": "#/components/schemas/GetAtrReportResult"
               }
             ]
           },
@@ -1074,7 +1117,7 @@
           }
         }
       },
-      "GetAtrReportResponse": {
+      "GetAtrReportResult": {
         "required": [
           "report"
         ],
@@ -1085,7 +1128,7 @@
           }
         }
       },
-      "GetAtrReportResponseDTO": {
+      "ListAtrReportsResponse": {
         "type": "object",
         "properties": {
           "result": {
@@ -1094,7 +1137,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/GetAtrReportResponse"
+                "$ref": "#/components/schemas/ListAtrReportsResult"
               }
             ]
           },
@@ -1110,7 +1153,7 @@
           }
         }
       },
-      "ListAtrReportsResponse": {
+      "ListAtrReportsResult": {
         "required": [
           "items"
         ],
@@ -1124,7 +1167,7 @@
           }
         }
       },
-      "ListAtrReportsResponseDTO": {
+      "QueryAtrReportRecordsResponse": {
         "type": "object",
         "properties": {
           "result": {
@@ -1133,7 +1176,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/ListAtrReportsResponse"
+                "$ref": "#/components/schemas/QueryAtrReportRecordsResult"
               }
             ]
           },
@@ -1149,7 +1192,7 @@
           }
         }
       },
-      "QueryAtrReportRecordsResponse": {
+      "QueryAtrReportRecordsResult": {
         "required": [
           "report",
           "items",
@@ -1178,31 +1221,6 @@
             "type": [
               "null",
               "string"
-            ]
-          }
-        }
-      },
-      "QueryAtrReportRecordsResponseDTO": {
-        "type": "object",
-        "properties": {
-          "result": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/QueryAtrReportRecordsResponse"
-              }
-            ]
-          },
-          "responseStatus": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ResponseStatus"
-              }
             ]
           }
         }

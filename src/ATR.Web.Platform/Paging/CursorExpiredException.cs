@@ -26,5 +26,5 @@ public sealed class CursorExpiredException : Exception, IHasStatusCode, IHasErro
 
     public int StatusCode => 410;
 
-    public string ErrorCode => "CursorExpired";
+    public string ErrorCode => ErrorCodes.CursorExpired;
 }

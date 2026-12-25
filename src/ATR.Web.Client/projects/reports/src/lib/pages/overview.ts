@@ -13,7 +13,7 @@ import {
   toRefusal,
 } from '@dagnodes/atr-web-platform';
 import { Subscription } from 'rxjs';
-import { GetAtrOverviewResponse } from '../../api/models';
+import { GetAtrOverviewResult } from '../../api/models';
 import { ReportsApi } from '../core/reports-api';
 import { LastChecked } from '../shared/last-checked';
 import { isKnownKind } from '../shared/report-kind';
@@ -60,9 +60,9 @@ import { VerdictBadge } from '../shared/verdict-badge';
                 } @else if (report.counts; as counts) {
                   {{ counts.attention }} attention · {{ counts.unreadable }} unreadable ·
                   {{ counts.info }} info · {{ counts.ok }} ok
-                } @else if (report.kind === 'text') {
+                } @else if (report.kind === 'Text') {
                   text report
-                } @else if (report.verdict === 'notCollected') {
+                } @else if (report.verdict === 'NotCollected') {
                   not collected
                 } @else {
                   no counts
@@ -95,7 +95,7 @@ import { VerdictBadge } from '../shared/verdict-badge';
 })
 export class OverviewPage {
   private readonly api = inject(ReportsApi);
-  protected readonly overview = signal<GetAtrOverviewResponse | undefined>(undefined);
+  protected readonly overview = signal<GetAtrOverviewResult | undefined>(undefined);
   private readonly elapsed = inject(ELAPSED);
   /**
    * How the last read ended when it brought no overview: a refusal the page waits out, and a failure's line

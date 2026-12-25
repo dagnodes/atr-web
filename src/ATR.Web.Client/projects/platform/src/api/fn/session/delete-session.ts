@@ -7,12 +7,12 @@ import { filter, map } from 'rxjs/operators';
 import { StrictHttpResponse } from '../../strict-http-response';
 import { RequestBuilder } from '../../request-builder';
 
-import { DeleteSessionResponseDTO } from '../../models/delete-session-response-dto';
+import { DeleteSessionResponse } from '../../models/delete-session-response';
 
 export interface DeleteSession$Params {
 }
 
-export function deleteSession(http: HttpClient, rootUrl: string, params?: DeleteSession$Params, context?: HttpContext): Observable<StrictHttpResponse<DeleteSessionResponseDTO>> {
+export function deleteSession(http: HttpClient, rootUrl: string, params?: DeleteSession$Params, context?: HttpContext): Observable<StrictHttpResponse<DeleteSessionResponse>> {
   const rb = new RequestBuilder(rootUrl, deleteSession.PATH, 'delete');
   if (params) {
   }
@@ -22,7 +22,7 @@ export function deleteSession(http: HttpClient, rootUrl: string, params?: Delete
   ).pipe(
     filter((r: any): r is HttpResponse<any> => r instanceof HttpResponse),
     map((r: HttpResponse<any>) => {
-      return r as StrictHttpResponse<DeleteSessionResponseDTO>;
+      return r as StrictHttpResponse<DeleteSessionResponse>;
     })
   );
 }

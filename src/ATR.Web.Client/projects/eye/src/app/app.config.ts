@@ -1,7 +1,12 @@
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
-import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core';
+import { ApplicationConfig, ErrorHandler, provideBrowserGlobalErrorListeners } from '@angular/core';
 import { provideRouter, withComponentInputBinding } from '@angular/router';
-import { PLATFORM_TEXTS, PlatformTexts, errorInterceptor } from '@dagnodes/atr-web-platform';
+import {
+  ListingErrorHandler,
+  PLATFORM_TEXTS,
+  PlatformTexts,
+  errorInterceptor,
+} from '@dagnodes/atr-web-platform';
 import { routes } from './app.routes';
 
 /** What the platform's pages say of ATR Eye: its name, its key, its unit and the snapshot it reads. */
@@ -20,6 +25,7 @@ const TEXTS: PlatformTexts = {
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
+    { provide: ErrorHandler, useClass: ListingErrorHandler },
     provideRouter(routes, withComponentInputBinding()),
     provideHttpClient(withInterceptors([errorInterceptor])),
     { provide: PLATFORM_TEXTS, useValue: TEXTS },

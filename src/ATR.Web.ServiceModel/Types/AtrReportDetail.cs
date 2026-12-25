@@ -34,7 +34,7 @@ public sealed class AtrReportDetail
 
     public AtrRecordSeverityCounts? Counts { get; set; }
 
-    public string? SnapshotErrorCode { get; set; }
+    public AtrSnapshotErrorCode? SnapshotErrorCode { get; set; }
 
     /// <summary>The argument vector the collector ran.</summary>
     public string? Command { get; set; }

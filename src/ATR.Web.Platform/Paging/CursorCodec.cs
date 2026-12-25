@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 
 namespace ATR.Web.Platform.Paging;
@@ -50,28 +51,33 @@ public sealed class CursorCodec
         return Base64Url.EncodeToString(payload) + "." + Base64Url.EncodeToString(HMACSHA256.HashData(_key, payload));
     }
 
-    /// <summary>Returns the payload <paramref name="text"/> carries, or null for a cursor that is too long,
-    /// malformed or signed by another key.</summary>
-    public byte[]? TryDecode(string text)
+    /// <summary>Reads the payload <paramref name="text"/> carries. False for a cursor that is too long, malformed or
+    /// signed by another key, whose payload is not handed out.</summary>
+    public bool TryDecode(string text, [NotNullWhen(true)] out byte[]? payload)
     {
         ArgumentNullException.ThrowIfNull(text);
+        payload = null;
         var dot = text.IndexOf('.', StringComparison.Ordinal);
         if (text.Length > MaxLength || dot < 1 || dot == text.Length - 1)
         {
-            return null;
+            return false;
         }
 
         try
         {
-            var payload = Base64Url.DecodeFromChars(text.AsSpan(0, dot));
+            var decoded = Base64Url.DecodeFromChars(text.AsSpan(0, dot));
             var signature = Base64Url.DecodeFromChars(text.AsSpan(dot + 1));
-            return CryptographicOperations.FixedTimeEquals(signature, HMACSHA256.HashData(_key, payload))
-                ? payload
-                : null;
+            if (!CryptographicOperations.FixedTimeEquals(signature, HMACSHA256.HashData(_key, decoded)))
+            {
+                return false;
+            }
+
+            payload = decoded;
+            return true;
         }
         catch (FormatException)
         {
-            return null;
+            return false;
         }
     }
 }

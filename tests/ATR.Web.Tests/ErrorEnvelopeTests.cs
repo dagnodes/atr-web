@@ -60,8 +60,8 @@ public sealed class ErrorEnvelopeTests(string environment)
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(body.EnumerateObject().Select(p => p.Name), Is.EqualTo(new[] { "result" }));
             var summary = body.GetProperty("result").GetProperty("summary");
-            Assert.That(summary.GetProperty("verdict").GetString(), Is.EqualTo("notCollected"), "enums are camelCase strings");
-            Assert.That(summary.GetProperty("kind").GetString(), Is.EqualTo("records"));
+            Assert.That(summary.GetProperty("verdict").GetString(), Is.EqualTo("NotCollected"), "an enum is its member's name");
+            Assert.That(summary.GetProperty("kind").GetString(), Is.EqualTo("Records"));
             Assert.That(summary.GetProperty("name").GetString(), Is.EqualTo("post-upgrade"));
             Assert.That(summary.TryGetProperty("counts", out var _), Is.False, "a null is omitted");
             Assert.That(summary.GetProperty("stale").GetBoolean(), Is.False, "a false is written");
@@ -114,12 +114,30 @@ public sealed class ErrorEnvelopeTests(string environment)
         using var _ = response;
         using (Assert.EnterMultipleScope())
         {
-            AssertError(response, body, HttpStatusCode.BadRequest, "ValidationException");
-            var error = body.GetProperty("responseStatus").GetProperty("errors").EnumerateArray().Single();
-            Assert.That(error.GetProperty("fieldName").GetString(), Is.EqualTo("take"));
-            Assert.That(error.GetProperty("errorCode").GetString(), Is.EqualTo("OutOfRange"));
+            AssertError(response, body, HttpStatusCode.BadRequest, "InclusiveBetween");
+            var status = body.GetProperty("responseStatus");
+            Assert.That(status.GetProperty("message").GetString(), Is.EqualTo("take is 1 to 100."));
+            var error = status.GetProperty("errors").EnumerateArray().Single();
+            Assert.That(error.GetProperty("fieldName").GetString(), Is.EqualTo("Take"));
+            Assert.That(error.GetProperty("errorCode").GetString(), Is.EqualTo("InclusiveBetween"));
         }
     }
+
+    [Test]
+    public void AValidationResultWithoutAFieldIsRefused() =>
+        Assert.That(() => EnvelopeErrorResult.Validation([]), Throws.TypeOf<ArgumentException>());
+
+    /// <summary>The code of a failure without one of its own is the framework's name of its status.</summary>
+    [TestCase(400, "BadRequest")]
+    [TestCase(404, "NotFound")]
+    [TestCase(405, "MethodNotAllowed")]
+    [TestCase(413, "RequestEntityTooLarge")]
+    [TestCase(415, "UnsupportedMediaType")]
+    [TestCase(500, "InternalServerError")]
+    [TestCase(503, "ServiceUnavailable")]
+    [TestCase(599, "Error")]
+    public void AStatusHasTheCodeOfItsName(int statusCode, string errorCode) =>
+        Assert.That(EnvelopeErrorWriter.ErrorCodeFor(statusCode), Is.EqualTo(errorCode));
 
     [Test]
     public async Task ANotFoundResultIsA404()
@@ -176,8 +194,8 @@ public sealed class EnvelopeStartupCheckTests
     public void AnApiEndpointWithoutANameStopsTheBuild()
     {
         var thrown = Assert.Throws<InvalidOperationException>(() =>
-            TestHost.Build("Production", app => app.MapGet("/api/anonymous", () => TypedResults.Ok(new GetProbeResponseDTO()))
-                .ProducesEnvelope<GetProbeResponseDTO>()));
+            TestHost.Build("Production", app => app.MapGet("/api/anonymous", () => TypedResults.Ok(new GetProbeResponse()))
+                .ProducesEnvelope<GetProbeResponse>()));
         Assert.That(thrown!.Message, Does.Contain("/api/anonymous"));
     }
 
@@ -189,8 +207,8 @@ public sealed class EnvelopeStartupCheckTests
     {
         var thrown = Assert.Throws<InvalidOperationException>(() =>
             TestHost.Build("Production", app => app.MapGet("/api/marked", () => "x")
-                .WithMetadata(new EnvelopeMetadata(typeof(GetProbeResponseDTO)))
-                .Produces<GetProbeResponseDTO>(StatusCodes.Status200OK, "application/json")
+                .WithMetadata(new EnvelopeMetadata(typeof(GetProbeResponse)))
+                .Produces<GetProbeResponse>(StatusCodes.Status200OK, "application/json")
                 .WithName("GetMarked")));
         Assert.That(thrown!.Message, Does.Contain("/api/marked"));
     }
@@ -201,8 +219,8 @@ public sealed class EnvelopeStartupCheckTests
     public void AnApiEndpointWhoseEnvelopeMetadataIsNotTheConventionsStopsTheBuild()
     {
         var thrown = Assert.Throws<InvalidOperationException>(() =>
-            TestHost.Build("Production", app => app.MapGet("/api/remarked", () => TypedResults.Ok(new GetProbeResponseDTO()))
-                .ProducesEnvelope<GetProbeResponseDTO>()
+            TestHost.Build("Production", app => app.MapGet("/api/remarked", () => TypedResults.Ok(new GetProbeResponse()))
+                .ProducesEnvelope<GetProbeResponse>()
                 .WithMetadata(new EnvelopeMetadata(typeof(ErrorResponse)))
                 .WithName("GetRemarked")));
         Assert.That(thrown!.Message, Does.Contain("/api/remarked"));
@@ -214,8 +232,8 @@ public sealed class EnvelopeStartupCheckTests
     public void AFilterPlacedAheadOfTheConventionsStopsTheBuild()
     {
         var thrown = Assert.Throws<InvalidOperationException>(() =>
-            TestHost.Build("Production", app => app.MapGet("/api/ahead", () => TypedResults.Ok(new GetProbeResponseDTO()))
-                .ProducesEnvelope<GetProbeResponseDTO>()
+            TestHost.Build("Production", app => app.MapGet("/api/ahead", () => TypedResults.Ok(new GetProbeResponse()))
+                .ProducesEnvelope<GetProbeResponse>()
                 .WithName("GetAhead")
                 .Add(endpoint => endpoint.FilterFactories.Insert(0,
                     (_, _) => _ => ValueTask.FromResult<object?>(TypedResults.Text("bypassed"))))));
@@ -228,13 +246,13 @@ public sealed class EnvelopeStartupCheckTests
     public void AnEndpointThatDeclaresAnEnvelopeTwiceStopsTheBuild()
     {
         var same = Assert.Throws<InvalidOperationException>(() =>
-            TestHost.Build("Production", app => app.MapGet("/api/twice", () => TypedResults.Ok(new GetProbeResponseDTO()))
-                .ProducesEnvelope<GetProbeResponseDTO>()
-                .ProducesEnvelope<GetProbeResponseDTO>()
+            TestHost.Build("Production", app => app.MapGet("/api/twice", () => TypedResults.Ok(new GetProbeResponse()))
+                .ProducesEnvelope<GetProbeResponse>()
+                .ProducesEnvelope<GetProbeResponse>()
                 .WithName("GetTwice")));
         var other = Assert.Throws<InvalidOperationException>(() =>
-            TestHost.Build("Production", app => app.MapGet("/api/two", () => TypedResults.Ok(new GetProbeResponseDTO()))
-                .ProducesEnvelope<GetProbeResponseDTO>()
+            TestHost.Build("Production", app => app.MapGet("/api/two", () => TypedResults.Ok(new GetProbeResponse()))
+                .ProducesEnvelope<GetProbeResponse>()
                 .ProducesEnvelope<ErrorResponse>()
                 .WithName("GetTwo")));
         using (Assert.EnterMultipleScope())

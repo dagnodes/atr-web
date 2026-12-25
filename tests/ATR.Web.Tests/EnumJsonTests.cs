@@ -4,7 +4,7 @@ using ATR.Web.ServiceModel.Types;
 namespace ATR.Web.Tests;
 
 /// <summary>The enums of the reports' model as the application's JSON options write and read them: each member is
-/// written as the camelCase string of its name, and a number is neither written nor read. None of them has
+/// written as its name, and a number is neither written nor read. None of them has
 /// a member at zero, so the options refuse zero in every position a value can stand in; this is the second check
 /// behind the model's setters (<c>ContractTests.ScalarAssessmentsRefuseZeroAtAssignment</c>), and the one a list
 /// or an optional value has.</summary>
@@ -12,7 +12,9 @@ namespace ATR.Web.Tests;
 [Category("Contract")]
 public sealed class EnumJsonTests
 {
-    private static readonly Type[] Enums = [typeof(AtrRecordSeverity), typeof(AtrReportKind), typeof(AtrReportVerdict)];
+    private static readonly Type[] Enums = [
+        typeof(AtrRecordSeverity), typeof(AtrReportKind), typeof(AtrReportVerdict), typeof(AtrSnapshotErrorCode),
+    ];
 
     private JsonSerializerOptions _options = null!;
 
@@ -36,11 +38,15 @@ public sealed class EnumJsonTests
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Tokens(typeof(AtrRecordSeverity)), Is.EqualTo(new[] { "ok", "info", "attention", "unreadable" }));
-            Assert.That(Tokens(typeof(AtrReportKind)), Is.EqualTo(new[] { "records", "text" }));
+            Assert.That(Tokens(typeof(AtrRecordSeverity)), Is.EqualTo(new[] { "Ok", "Info", "Attention", "Unreadable" }));
+            Assert.That(Tokens(typeof(AtrReportKind)), Is.EqualTo(new[] { "Records", "Text" }));
             Assert.That(Tokens(typeof(AtrReportVerdict)), Is.EqualTo(new[]
             {
-                "clean", "attention", "unreadable", "usageError", "failed", "notCollected", "malformed",
+                "Clean", "Attention", "Unreadable", "UsageError", "Failed", "NotCollected", "Malformed",
+            }));
+            Assert.That(Tokens(typeof(AtrSnapshotErrorCode)), Is.EqualTo(new[]
+            {
+                "StreamMalformed", "StreamTooLarge", "ExitFoldMismatch", "MetaMissing", "ExitUnreadable", "TimedOut",
             }));
         }
 
@@ -49,14 +55,14 @@ public sealed class EnumJsonTests
     }
 
     [TestCaseSource(nameof(Enums))]
-    public void EveryMemberIsWrittenAsTheCamelCaseOfItsNameAndReadBack(Type type)
+    public void EveryMemberIsWrittenAsItsNameAndReadBack(Type type)
     {
         using (Assert.EnterMultipleScope())
         {
             foreach (var member in Enum.GetValues(type))
             {
                 var json = JsonSerializer.Serialize(member, type, _options);
-                Assert.That(json, Is.EqualTo($"\"{JsonNamingPolicy.CamelCase.ConvertName(member.ToString()!)}\""));
+                Assert.That(json, Is.EqualTo($"\"{member}\""));
                 Assert.That(JsonSerializer.Deserialize(json, type, _options), Is.EqualTo(member));
             }
         }
@@ -80,7 +86,7 @@ public sealed class EnumJsonTests
     {
         using (Assert.EnterMultipleScope())
         {
-            foreach (var json in new[] { "0", "1", "\"0\"", "\"1\"", "\"unspecified\"", "\"\"", "null", "[\"ok\"]" })
+            foreach (var json in new[] { "0", "1", "\"0\"", "\"1\"", "\"unspecified\"", "\"\"", "null", "[\"Ok\"]" })
             {
                 Assert.That(() => JsonSerializer.Deserialize(json, type, _options), Throws.TypeOf<JsonException>(),
                     $"{type.Name} from {json}");
@@ -90,7 +96,7 @@ public sealed class EnumJsonTests
 
     /// <summary>What the framework's converter reads beyond the tokens it writes: a name in another case, and names
     /// joined by a comma as the bitwise OR of their numbers, for an enum that is no set of flags too. No request of
-    /// the service reads an enum from JSON (the <c>severity</c> parameter is compared as an exact string,
+    /// the service reads an enum from JSON (the <c>severity</c> parameter is compared with the names one by one,
     /// <c>SeverityTokenTests</c>), so this is the reading of a client of the model; a request body that takes an
     /// enum needs a check of its own.</summary>
     [Test]
@@ -99,11 +105,11 @@ public sealed class EnumJsonTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(JsonSerializer.Deserialize<AtrRecordSeverity>("\"OK\"", _options), Is.EqualTo(AtrRecordSeverity.Ok));
-            Assert.That(JsonSerializer.Deserialize<AtrRecordSeverity>("\"ok,info\"", _options),
+            Assert.That(JsonSerializer.Deserialize<AtrRecordSeverity>("\"Ok,Info\"", _options),
                 Is.EqualTo(AtrRecordSeverity.Attention), "1 | 2");
-            Assert.That(Enum.IsDefined(JsonSerializer.Deserialize<AtrReportKind>("\"records,text\"", _options)), Is.False);
+            Assert.That(Enum.IsDefined(JsonSerializer.Deserialize<AtrReportKind>("\"Records,Text\"", _options)), Is.False);
             Assert.That(() => JsonSerializer.Deserialize<AtrReportSummary>(
-                    """{"name":"layout","kind":"records,text","verdict":"clean","stale":false}""", _options),
+                    """{"name":"layout","kind":"Records,Text","verdict":"Clean","stale":false}""", _options),
                 Throws.TypeOf<ArgumentOutOfRangeException>(), "the model's setter refuses the combination");
         }
     }
@@ -121,7 +127,7 @@ public sealed class EnumJsonTests
             Assert.That(() => Write(new Shapes { OptionalItems = [null, zero] }), Throws.TypeOf<JsonException>(),
                 "an optional element");
             Assert.That(Write(new Shapes { Items = [AtrReportVerdict.Failed], OptionalItems = [null] }),
-                Is.EqualTo("""{"direct":"clean","items":["failed"],"optionalItems":[null]}"""));
+                Is.EqualTo("""{"direct":"Clean","items":["Failed"],"optionalItems":[null]}"""));
             Assert.That(JsonSerializer.Deserialize<Shapes>("""{"optional":null}""", _options)!.Optional, Is.Null);
             Assert.That(() => JsonSerializer.Deserialize<Shapes>("""{"optional":0}""", _options), Throws.TypeOf<JsonException>());
         }
@@ -134,16 +140,16 @@ public sealed class EnumJsonTests
     [Test]
     public void ASummaryIsNotReadWithoutItsKindOrWithANumberForIt()
     {
-        const string rest = "\"name\":\"layout\",\"verdict\":\"clean\",\"stale\":false";
+        const string rest = "\"name\":\"layout\",\"verdict\":\"Clean\",\"stale\":false";
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(JsonSerializer.Deserialize<AtrReportSummary>($$"""{"kind":"records",{{rest}}}""", _options)!.Kind,
+            Assert.That(JsonSerializer.Deserialize<AtrReportSummary>($$"""{"kind":"Records",{{rest}}}""", _options)!.Kind,
                 Is.EqualTo(AtrReportKind.Records));
             Assert.That(() => JsonSerializer.Deserialize<AtrReportSummary>($$"""{{{rest}}}""", _options),
                 Throws.TypeOf<JsonException>(), "kind left out");
             Assert.That(() => JsonSerializer.Deserialize<AtrReportSummary>($$"""{"kind":0,{{rest}}}""", _options),
                 Throws.TypeOf<JsonException>(), "kind as a number");
-            Assert.That(() => JsonSerializer.Deserialize<AtrReportSummary>("""{"name":"layout","kind":"records","verdict":"clean"}""", _options),
+            Assert.That(() => JsonSerializer.Deserialize<AtrReportSummary>("""{"name":"layout","kind":"Records","verdict":"Clean"}""", _options),
                 Throws.TypeOf<JsonException>(), "stale left out");
         }
     }

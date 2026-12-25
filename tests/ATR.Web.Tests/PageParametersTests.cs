@@ -23,9 +23,9 @@ public sealed class PageParametersTests
         }
     }
 
-    [TestCase("0", "OutOfRange")]
-    [TestCase("101", "OutOfRange")]
-    [TestCase("999999999", "OutOfRange")]
+    [TestCase("0", "InclusiveBetween")]
+    [TestCase("101", "InclusiveBetween")]
+    [TestCase("999999999", "InclusiveBetween")]
     [TestCase("", "NotAnInteger")]
     [TestCase("abc", "NotAnInteger")]
     [TestCase("-1", "NotAnInteger")]
@@ -43,7 +43,7 @@ public sealed class PageParametersTests
         {
             Assert.That(errors, Has.Count.EqualTo(1));
             Assert.That(errors[0].ErrorCode, Is.EqualTo(errorCode));
-            Assert.That(errors[0].FieldName, Is.EqualTo("limit"));
+            Assert.That(errors[0].FieldName, Is.EqualTo("Limit"));
         }
     }
 

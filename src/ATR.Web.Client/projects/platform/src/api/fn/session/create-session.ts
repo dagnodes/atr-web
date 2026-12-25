@@ -8,13 +8,13 @@ import { StrictHttpResponse } from '../../strict-http-response';
 import { RequestBuilder } from '../../request-builder';
 
 import { CreateSession } from '../../models/create-session';
-import { CreateSessionResponseDTO } from '../../models/create-session-response-dto';
+import { CreateSessionResponse } from '../../models/create-session-response';
 
 export interface CreateSession$Params {
       body: CreateSession
 }
 
-export function createSession(http: HttpClient, rootUrl: string, params: CreateSession$Params, context?: HttpContext): Observable<StrictHttpResponse<CreateSessionResponseDTO>> {
+export function createSession(http: HttpClient, rootUrl: string, params: CreateSession$Params, context?: HttpContext): Observable<StrictHttpResponse<CreateSessionResponse>> {
   const rb = new RequestBuilder(rootUrl, createSession.PATH, 'post');
   if (params) {
     rb.body(params.body, 'application/json');
@@ -25,7 +25,7 @@ export function createSession(http: HttpClient, rootUrl: string, params: CreateS
   ).pipe(
     filter((r: any): r is HttpResponse<any> => r instanceof HttpResponse),
     map((r: HttpResponse<any>) => {
-      return r as StrictHttpResponse<CreateSessionResponseDTO>;
+      return r as StrictHttpResponse<CreateSessionResponse>;
     })
   );
 }

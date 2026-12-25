@@ -20,22 +20,22 @@ internal static class RecordMapping
     public static (AtrRecord Record, RecordSeverity Severity) ToRecord(Dictionary<string, byte[]> row)
     {
         var severityField = row["severity"];
-        var named = RecordSeverities.TryParse(severityField);
-        var severity = named ?? RecordSeverities.FromField(severityField);
+        var isNamed = RecordSeverities.TryParse(severityField, out _);
+        var severity = RecordSeverities.FromField(severityField);
         var operatorBytes = row["operator"];
         var record = new AtrRecord
         {
-            ObservedAt = ParseTimestamp(row["observed-at"]) ?? throw new FormatException("empty observed-at"),
-            OccurredAt = ParseTimestamp(row["occurred-at"]),
+            ObservedAt = ParseTimestamp(row["observed-at"]),
+            OccurredAt = ParseOptionalTimestamp(row["occurred-at"]),
             Code = Display(row["code"]),
             RecordId = Display(row["record-id"]),
             Severity = AtrRecordSeverities.From(severity),
-            SeverityRaw = named is null ? Display(severityField) : null,
+            SeverityRaw = isNamed ? null : Display(severityField),
             Finding = Display(row["finding"]),
             SubjectType = Display(row["subject-type"]),
             // An empty field means "not applicable" (ai-tools-records(5), DESCRIPTION).
             Operator = operatorBytes.Length == 0 ? null : ToRawText(operatorBytes),
-            Item = RecordStream.SplitItem(row["item"]).Select(ToRawText).ToList(),
+            Item = RecordStream.SplitItem(row["item"]).Select(component => ToRawText(component)).ToList(),
             Subject = ToRawText(row["subject"]),
             Detail = Display(row["detail"]),
         };
@@ -44,26 +44,25 @@ internal static class RecordMapping
 
     /// <summary>The man page's companion-value rule (COMPATIBILITY): bytes that are not valid UTF-8 travel as base64
     /// beside their lossy text.</summary>
-    public static AtrRawText ToRawText(byte[] bytes) => new()
+    public static AtrRawText ToRawText(ReadOnlySpan<byte> bytes) => new()
     {
         Text = Display(bytes),
         RawBase64 = Utf8.IsValid(bytes) ? null : Convert.ToBase64String(bytes),
     };
 
     /// <summary>Decodes UTF-8 for display, each invalid sequence replaced by U+FFFD.</summary>
-    public static string Display(byte[] bytes) => Encoding.UTF8.GetString(bytes);
+    public static string Display(ReadOnlySpan<byte> bytes) => Encoding.UTF8.GetString(bytes);
 
-    private static DateTimeOffset? ParseTimestamp(byte[] field)
-    {
-        if (field.Length == 0)
-        {
-            return null;
-        }
-
-        return DateTimeOffset.TryParseExact(Encoding.ASCII.GetString(field), TimestampFormat,
-            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-            out var value)
+    /// <summary>The time a required field states. Throws <see cref="FormatException"/> for a field in another form,
+    /// and for an empty one.</summary>
+    private static DateTimeOffset ParseTimestamp(ReadOnlySpan<byte> field) =>
+        DateTimeOffset.TryParseExact(Encoding.ASCII.GetString(field), TimestampFormat, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var value)
             ? value
             : throw new FormatException("timestamp not in YYYY-MM-DDTHH:MM:SSZ");
-    }
+
+    /// <summary>The time an optional field states, or null for an empty field, which states none. Throws
+    /// <see cref="FormatException"/> for a field in another form.</summary>
+    private static DateTimeOffset? ParseOptionalTimestamp(ReadOnlySpan<byte> field) =>
+        field.IsEmpty ? null : ParseTimestamp(field);
 }

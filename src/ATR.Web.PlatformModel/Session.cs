@@ -10,16 +10,16 @@ public sealed class CreateSession
 }
 
 /// <summary>The session the response's <c>Set-Cookie</c> starts. The cookie itself is not readable by a script.</summary>
-public sealed class CreateSessionResponse
+public sealed class CreateSessionResult
 {
     /// <summary>When the session ends at the latest, UTC: the sign-in time plus the absolute lifetime. A session
     /// left unused for the idle timeout ends earlier.</summary>
     public required DateTimeOffset ExpiresAt { get; set; }
 }
 
-public sealed class CreateSessionResponseDTO : IHasResponseStatus
+public sealed class CreateSessionResponse : IHasResponseStatus
 {
-    public CreateSessionResponse? Result { get; set; }
+    public CreateSessionResult? Result { get; set; }
 
     public ResponseStatus? ResponseStatus { get; set; }
 }
@@ -30,13 +30,13 @@ public sealed class DeleteSession
 }
 
 /// <summary>Empty: the response's <c>Set-Cookie</c> is the whole effect.</summary>
-public sealed class DeleteSessionResponse
+public sealed class DeleteSessionResult
 {
 }
 
-public sealed class DeleteSessionResponseDTO : IHasResponseStatus
+public sealed class DeleteSessionResponse : IHasResponseStatus
 {
-    public DeleteSessionResponse? Result { get; set; }
+    public DeleteSessionResult? Result { get; set; }
 
     public ResponseStatus? ResponseStatus { get; set; }
 }

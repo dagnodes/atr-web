@@ -23,13 +23,13 @@ public static class SessionEndpoints
     public static IEndpointRouteBuilder MapSessionEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapPost("/api/session", SignIn)
-            .ProducesEnvelope<CreateSessionResponseDTO>()
+            .ProducesEnvelope<CreateSessionResponse>()
             .AllowWithoutCredential()
             .WithMetadata(new SignInBodyLimit())
             .WithTags("Session")
             .WithName("CreateSession");
         endpoints.MapDelete("/api/session", SignOut)
-            .ProducesEnvelope<DeleteSessionResponseDTO>()
+            .ProducesEnvelope<DeleteSessionResponse>()
             .AllowWithoutCredential()
             .WithTags("Session")
             .WithName("DeleteSession");
@@ -37,7 +37,7 @@ public static class SessionEndpoints
     }
 
     /// <summary>Answers a valid key with the session cookie, so the page that sent the key does not keep it.</summary>
-    private static Results<Ok<CreateSessionResponseDTO>, EnvelopeErrorResult> SignIn(CreateSession request,
+    private static Results<Ok<CreateSessionResponse>, EnvelopeErrorResult> SignIn(CreateSession request,
         HttpContext context, AccessGate gate)
     {
         // Before the key is looked at: a sign-in under the wrong name is not a failed key.
@@ -52,16 +52,16 @@ public static class SessionEndpoints
             return refusal!;
         }
 
-        return TypedResults.Ok(new CreateSessionResponseDTO
+        return TypedResults.Ok(new CreateSessionResponse
         {
-            Result = new CreateSessionResponse { ExpiresAt = gate.SignIn(context, key) },
+            Result = new CreateSessionResult { ExpiresAt = gate.SignIn(context, key) },
         });
     }
 
-    private static Ok<DeleteSessionResponseDTO> SignOut(HttpContext context)
+    private static Ok<DeleteSessionResponse> SignOut(HttpContext context)
     {
         AccessGate.ExpireCookie(context);
-        return TypedResults.Ok(new DeleteSessionResponseDTO { Result = new DeleteSessionResponse() });
+        return TypedResults.Ok(new DeleteSessionResponse { Result = new DeleteSessionResult() });
     }
 
     /// <summary>Routing sets the server's body limit for the request from this, before the body is bound.</summary>

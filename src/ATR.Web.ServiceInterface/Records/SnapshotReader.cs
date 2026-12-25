@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -11,8 +12,8 @@ namespace ATR.Web.ServiceInterface.Records;
 
 /// <summary>
 /// Reads the captures under <c>Snapshots:Root</c>: for each report, <c>reports/&lt;report&gt;/current</c> links to its
-/// latest capture, <c>reports/&lt;report&gt;/&lt;id&gt;/</c>. The directory is root-written and is the one input the
-/// backend trusts, so every file in it is parsed strictly and a file that breaks its form yields a
+/// latest capture, <c>reports/&lt;report&gt;/&lt;id&gt;/</c>. The directory is the one place reports come from, and
+/// root writes it. Its files are not trusted for that: each is parsed strictly, and one that breaks its form yields a
 /// <see cref="AtrReportVerdict.Malformed"/> report, never an exception.
 /// </summary>
 /// <remarks>
@@ -221,11 +222,10 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
             return bytes;
         }
 
-        var meta = ParseMeta(await ReadAsync("meta", MaxMetaBytes).ConfigureAwait(false));
-        if (meta is null)
+        if (!TryParseMeta(await ReadAsync("meta", MaxMetaBytes).ConfigureAwait(false), out var meta))
         {
             Log.MetaMissing(logger, report.Name, id);
-            return new ReportReading(report, id, Verdicts.Malformed(SnapshotErrorCodes.MetaMissing),
+            return new ReportReading(report, id, Verdicts.Malformed(AtrSnapshotErrorCode.MetaMissing),
                 null, null, null, null, null, null, null);
         }
 
@@ -241,11 +241,10 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         ReportReading CreateReading(ReportOutcome outcome, int? exitCode, IReadOnlyList<AtrRecord>? records, string? text) =>
             new(report, id, outcome, exitCode, meta.StartedAt, meta.AtrVersion, records, text, stderrText, commandText);
 
-        var exitCode = ParseExit(exitBytes);
-        if (exitCode is null)
+        if (!TryParseExit(exitBytes, out var exitCode))
         {
-            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.ExitUnreadable, "no decimal exit status");
-            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.ExitUnreadable), null, null, null);
+            Log.ReportMalformed(logger, report.Name, id, AtrSnapshotErrorCode.ExitUnreadable, "no decimal exit status");
+            return CreateReading(Verdicts.Malformed(AtrSnapshotErrorCode.ExitUnreadable), null, null, null);
         }
 
         if (stdoutTooLarge || stderrTooLarge)
@@ -260,9 +259,9 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
                 (true, false) => $"standard output is longer than {MaxStreamBytes} bytes and was not read",
                 _ => $"standard error is longer than {MaxStreamBytes} bytes and was not read",
             };
-            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.StreamTooLarge, reason);
+            Log.ReportMalformed(logger, report.Name, id, AtrSnapshotErrorCode.StreamTooLarge, reason);
             var within = report.Kind == AtrReportKind.Text && stdout is not null ? RecordMapping.Display(stdout) : null;
-            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.StreamTooLarge), exitCode, null, within);
+            return CreateReading(Verdicts.Malformed(AtrSnapshotErrorCode.StreamTooLarge), exitCode, null, within);
         }
 
         if (meta.TimeoutSeconds is not null)
@@ -274,19 +273,19 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
 
         if (stdout is null)
         {
-            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.StreamMalformed, "no standard output file");
-            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.StreamMalformed), exitCode, null, null);
+            Log.ReportMalformed(logger, report.Name, id, AtrSnapshotErrorCode.StreamMalformed, "no standard output file");
+            return CreateReading(Verdicts.Malformed(AtrSnapshotErrorCode.StreamMalformed), exitCode, null, null);
         }
 
         if (report.Kind == AtrReportKind.Text)
         {
-            return CreateReading(Verdicts.ForText(exitCode.Value), exitCode, null, RecordMapping.Display(stdout));
+            return CreateReading(Verdicts.ForText(exitCode), exitCode, null, RecordMapping.Display(stdout));
         }
 
         if (exitCode is not (0 or 4 or 5))
         {
             // Not a reading: whatever the command printed is not counted.
-            return CreateReading(Verdicts.ForRecords(exitCode.Value, []), exitCode, null, null);
+            return CreateReading(Verdicts.ForRecords(exitCode, []), exitCode, null, null);
         }
 
         List<(AtrRecord Record, RecordSeverity Severity)> rows;
@@ -296,14 +295,14 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         }
         catch (FormatException exception)
         {
-            Log.ReportMalformed(logger, report.Name, id, SnapshotErrorCodes.StreamMalformed, exception.Message);
-            return CreateReading(Verdicts.Malformed(SnapshotErrorCodes.StreamMalformed), exitCode, null, null);
+            Log.ReportMalformed(logger, report.Name, id, AtrSnapshotErrorCode.StreamMalformed, exception.Message);
+            return CreateReading(Verdicts.Malformed(AtrSnapshotErrorCode.StreamMalformed), exitCode, null, null);
         }
 
-        var outcome = Verdicts.ForRecords(exitCode.Value, rows.Select(row => row.Severity).ToList());
+        var outcome = Verdicts.ForRecords(exitCode, rows.Select(row => row.Severity).ToList());
         if (outcome.Verdict == AtrReportVerdict.Malformed)
         {
-            Log.ReportMalformed(logger, report.Name, id, outcome.SnapshotErrorCode!, "the exit status differs from the fold");
+            Log.ReportMalformed(logger, report.Name, id, outcome.SnapshotErrorCode!.Value, "the exit status differs from the fold");
             return CreateReading(outcome, exitCode, null, null);
         }
 
@@ -378,34 +377,44 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
     private static ReportReading NotCollected(ReportDefinition report) =>
         new(report, null, Verdicts.NotCollected, null, null, null, null, null, null, null);
 
-    /// <summary>Parses <c>.exit</c>: a decimal status 0–255 and one line feed, nothing else.</summary>
-    private static int? ParseExit(byte[]? bytes)
+    /// <summary>Reads <c>.exit</c>: a decimal status 0–255 and one line feed, nothing else. A missing file is refused as
+    /// an empty one is, since a null array is an empty span.</summary>
+    private static bool TryParseExit(ReadOnlySpan<byte> bytes, out int exitCode)
     {
-        if (bytes is not { Length: >= 2 and <= 4 } || bytes[^1] != (byte)'\n'
-            || bytes[..^1].Any(b => b is < (byte)'0' or > (byte)'9'))
+        // No exit status, where the default would be the status of a success.
+        exitCode = -1;
+        if (bytes.Length is < 2 or > 4 || bytes[^1] != (byte)'\n'
+            || bytes[..^1].ContainsAnyExceptInRange((byte)'0', (byte)'9'))
         {
-            return null;
+            return false;
         }
 
-        var value = int.Parse(bytes.AsSpan(0, bytes.Length - 1), NumberStyles.None, CultureInfo.InvariantCulture);
-        return value <= 255 ? value : null;
+        var value = int.Parse(bytes[..^1], NumberStyles.None, CultureInfo.InvariantCulture);
+        if (value > 255)
+        {
+            return false;
+        }
+
+        exitCode = value;
+        return true;
     }
 
     private sealed record CaptureMeta(DateTimeOffset StartedAt, DateTimeOffset FinishedAt, string? AtrVersion,
         int? TimeoutSeconds);
 
     /// <summary>
-    /// Parses <c>meta</c>: <c>KEY=value</c> lines, each ending in a line feed, keys <c>[A-Z_]+</c> appearing once, values
+    /// Reads <c>meta</c>: <c>KEY=value</c> lines, each ending in a line feed, keys <c>[A-Z_]+</c> appearing once, values
     /// printable ASCII. <c>STARTED_AT</c> and <c>FINISHED_AT</c> are required UTC timestamps, and
     /// <c>TIMED_OUT_AFTER</c>, where present, the timeout in whole seconds the command reached; a key this reader does
-    /// not know is skipped, so the collector can add one. Returns null for a file that breaks any of these rules.
+    /// not know is skipped, so the collector can add one. False for a file that breaks any of these rules.
     /// </summary>
-    private static CaptureMeta? ParseMeta(byte[]? bytes)
+    private static bool TryParseMeta(byte[]? bytes, [NotNullWhen(true)] out CaptureMeta? meta)
     {
+        meta = null;
         if (bytes is null || bytes.Length == 0 || bytes[^1] != (byte)'\n'
             || bytes.Any(b => b != (byte)'\n' && b is < 0x20 or > 0x7e))
         {
-            return null;
+            return false;
         }
 
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -414,15 +423,14 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
             var match = MetaLinePattern().Match(line);
             if (!match.Success || !values.TryAdd(match.Groups["key"].Value, match.Groups["value"].Value))
             {
-                return null;
+                return false;
             }
         }
 
-        var started = ParseTimestamp(values.GetValueOrDefault("STARTED_AT"));
-        var finished = ParseTimestamp(values.GetValueOrDefault("FINISHED_AT"));
-        if (started is null || finished is null)
+        if (!TryParseTimestamp(values.GetValueOrDefault("STARTED_AT"), out var started)
+            || !TryParseTimestamp(values.GetValueOrDefault("FINISHED_AT"), out var finished))
         {
-            return null;
+            return false;
         }
 
         int? timeoutSeconds = null;
@@ -430,22 +438,20 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         {
             if (!TimeoutSecondsPattern().IsMatch(seconds))
             {
-                return null;
+                return false;
             }
 
             timeoutSeconds = int.Parse(seconds, NumberStyles.None, CultureInfo.InvariantCulture);
         }
 
         var version = values.GetValueOrDefault("AI_TOOLS_VERSION");
-        return new CaptureMeta(started.Value, finished.Value, string.IsNullOrEmpty(version) ? null : version,
-            timeoutSeconds);
+        meta = new CaptureMeta(started, finished, string.IsNullOrEmpty(version) ? null : version, timeoutSeconds);
+        return true;
     }
 
-    private static DateTimeOffset? ParseTimestamp(string? value) =>
+    private static bool TryParseTimestamp(string? value, out DateTimeOffset timestamp) =>
         DateTimeOffset.TryParseExact(value, TimestampFormat, CultureInfo.InvariantCulture,
-            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
-            ? parsed
-            : null;
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out timestamp);
 
     [GeneratedRegex(@"^(?<key>[A-Z_]+)=(?<value>[\x20-\x7e]*)\z", RegexOptions.CultureInvariant)]
     private static partial Regex MetaLinePattern();
@@ -466,6 +472,7 @@ public sealed partial class SnapshotReader(IOptions<SnapshotsOptions> options, I
         public static partial void FileTooLarge(ILogger logger, string report, string snapshotId, string file, int maxBytes);
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "Report {Report} in snapshot {SnapshotId} is malformed ({SnapshotErrorCode}): {Reason}")]
-        public static partial void ReportMalformed(ILogger logger, string report, string snapshotId, string snapshotErrorCode, string reason);
+        public static partial void ReportMalformed(ILogger logger, string report, string snapshotId,
+            AtrSnapshotErrorCode snapshotErrorCode, string reason);
     }
 }

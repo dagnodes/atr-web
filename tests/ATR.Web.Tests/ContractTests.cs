@@ -4,7 +4,7 @@ using ATR.Web.ServiceModel.Types;
 
 namespace ATR.Web.Tests;
 
-/// <summary>The model rules of CLAUDE.md, "API contract", over every public type of one model assembly:
+/// <summary>The rules of <c>.claude/rules/contracts.rule.md</c>, over every public type of one model assembly:
 /// <c>ATR.Web.PlatformModel</c>, which holds the envelope's types and references no project, and
 /// <c>ATR.Web.ServiceModel</c>, which references that one alone.</summary>
 [TestFixtureSource(nameof(Models))]
@@ -81,11 +81,11 @@ public sealed class ContractTests(string model)
             foreach (var type in implementers)
             {
                 Assert.That(type.GetInterfaces(), Is.EqualTo(new[] { typeof(IHasResponseStatus) }), type.Name);
-                Assert.That(type == typeof(ErrorResponse) || type.Name.EndsWith("ResponseDTO", StringComparison.Ordinal),
-                    Is.True, $"{type.Name} is an envelope");
             }
 
             Assert.That(implementers, Is.Not.Empty, "the assembly declares envelopes");
+            Assert.That(implementers, Is.EquivalentTo(Classes.Where(type => type.Name.EndsWith("Response", StringComparison.Ordinal))),
+                "a class is named Response exactly when it carries a ResponseStatus");
             Assert.That(implementers.Contains(typeof(ErrorResponse)), Is.EqualTo(model == PlatformModel));
         }
     }
@@ -104,25 +104,48 @@ public sealed class ContractTests(string model)
         }
     }
 
+    /// <summary>The envelope is the request's full name with <c>Response</c> after it, in the request's assembly, so
+    /// code that has a request finds the type of its answer and of its error by name alone. A result under that name
+    /// would be found in the envelope's place and has no <c>ResponseStatus</c> to carry the error.</summary>
     [Test]
     public void EveryEnvelopeWrapsItsPayloadAndNamesItsRequest()
     {
-        var envelopes = Classes.Where(type => type.Name.EndsWith("ResponseDTO", StringComparison.Ordinal)).ToList();
+        var envelopes = Classes.Where(type => type.IsAssignableTo(typeof(IHasResponseStatus)) && type != typeof(ErrorResponse))
+            .ToList();
         using (Assert.EnterMultipleScope())
         {
             Assert.That(envelopes, Is.Not.Empty, "the assembly declares envelopes");
             foreach (var envelope in envelopes)
             {
-                var payloadName = envelope.Name[..^"DTO".Length];
-                var requestName = payloadName[..^"Response".Length];
-                var payload = Types.SingleOrDefault(type => type.Name == payloadName);
-                Assert.That(payload, Is.Not.Null, $"{envelope.Name} has the payload {payloadName}");
-                Assert.That(Types.Any(type => type.Name == requestName), Is.True, $"{envelope.Name} has the request {requestName}");
+                var requestName = envelope.FullName![..^"Response".Length];
+                var result = _assembly.GetType(requestName + "Result");
+                Assert.That(result, Is.Not.Null, $"{envelope.Name} has the result {requestName}Result");
+                Assert.That(_assembly.GetType(requestName), Is.Not.Null, $"{envelope.Name} has the request {requestName}");
                 Assert.That(envelope.GetProperties().Select(p => (p.Name, p.PropertyType)), Is.EquivalentTo(new[]
                 {
-                    ("Result", payload), ("ResponseStatus", typeof(ResponseStatus)),
+                    ("Result", result), ("ResponseStatus", typeof(ResponseStatus)),
                 }), envelope.Name);
             }
+        }
+    }
+
+    /// <summary>The fields a client of any version reads an error by: a field added, lost or renamed here is a change
+    /// of the contract of every endpoint.</summary>
+    [Test]
+    public void TheErrorTypesHaveTheseFieldsAndNoOther()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(typeof(ResponseStatus).GetProperties().Select(p => (p.Name, p.PropertyType)), Is.EquivalentTo(new[]
+            {
+                ("ErrorCode", typeof(string)), ("Message", typeof(string)), ("StackTrace", typeof(string)),
+                ("Errors", typeof(List<ResponseError>)), ("Meta", typeof(Dictionary<string, string>)),
+            }));
+            Assert.That(typeof(ResponseError).GetProperties().Select(p => (p.Name, p.PropertyType)), Is.EquivalentTo(new[]
+            {
+                ("ErrorCode", typeof(string)), ("FieldName", typeof(string)), ("Message", typeof(string)),
+                ("Meta", typeof(Dictionary<string, string>)),
+            }));
         }
     }
 
@@ -144,7 +167,7 @@ public sealed class ContractTests(string model)
         using (Assert.EnterMultipleScope())
         {
             Assert.That(enums.Select(type => type.Name), model == ServiceModel
-                ? Is.EquivalentTo(new[] { "AtrRecordSeverity", "AtrReportKind", "AtrReportVerdict" })
+                ? Is.EquivalentTo(new[] { "AtrRecordSeverity", "AtrReportKind", "AtrReportVerdict", "AtrSnapshotErrorCode" })
                 : Is.Empty, "a new enum is read against the rule and added here");
             foreach (var type in enums)
             {
@@ -177,9 +200,17 @@ public sealed class ContractTests(string model)
                     "AtrReportSummary.Verdict",
                 })
                 : Is.Empty);
-            // The request's filter: absent is null, and the handler reads the parameter as a string it validates.
+            // The request's filter: absent is null, and the handler reads the parameter as a string it validates. The
+            // snapshot's error code: Verdicts alone sets it, to a member it names, and the converter refuses any other
+            // value before a byte of the response is sent.
             Assert.That(enumProperties.Except(scalars).Select(Name),
-                model == ServiceModel ? Is.EqualTo(new[] { "QueryAtrReportRecords.Severity" }) : Is.Empty,
+                model == ServiceModel
+                    ? Is.EquivalentTo(new[]
+                    {
+                        "AtrReportDetail.SnapshotErrorCode", "AtrReportSummary.SnapshotErrorCode",
+                        "QueryAtrReportRecords.Severity",
+                    })
+                    : Is.Empty,
                 "an optional enum or a list of them is checked where the response is built");
             foreach (var property in scalars)
             {

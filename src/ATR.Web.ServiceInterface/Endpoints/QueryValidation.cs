@@ -1,6 +1,8 @@
+using ATR.Web.Platform.Errors;
 using ATR.Web.Platform.Paging;
 using ATR.Web.PlatformModel.Types;
 using ATR.Web.ServiceInterface.Records;
+using ATR.Web.ServiceModel;
 using ATR.Web.ServiceModel.Types;
 
 namespace ATR.Web.ServiceInterface.Endpoints;
@@ -27,27 +29,31 @@ internal static class QueryValidation
         AtrRecordSeverity? filter = null;
         if (severity is not null)
         {
-            filter = AtrRecordSeverities.TryParse(severity);
-            if (filter is null)
+            if (AtrRecordSeverities.TryParse(severity, out var named))
             {
-                errors.Add(Error("UnknownValue", "severity", $"severity is one of {AtrRecordSeverities.TokenList}."));
+                filter = named;
+            }
+            else
+            {
+                errors.Add(Error(ErrorCodes.Enum, nameof(QueryAtrReportRecords.Severity),
+                    $"severity is one of {AtrRecordSeverities.TokenList}."));
             }
         }
 
         if (snapshot is not null && !SnapshotIds.IsValid(snapshot))
         {
-            errors.Add(Error("InvalidSnapshot", "snapshot", "snapshot is a snapshotId this service returned."));
+            errors.Add(Error(ErrorCodes.RegularExpression, nameof(QueryAtrReportRecords.Snapshot),
+                "snapshot is a snapshotId this service returned."));
         }
 
         RecordCursor? position = null;
         if (cursor is not null)
         {
-            position = cursors.TryDecode(cursor);
-            if (position is null || position.Report != report
+            if (!cursors.TryDecode(cursor, out position) || position.Report != report
                 || (severity is not null && filter is not null && position.Severity != filter)
                 || (snapshot is not null && position.SnapshotId != snapshot))
             {
-                errors.Add(Error("InvalidCursor", "cursor",
+                errors.Add(Error(ErrorCodes.InvalidCursor, nameof(QueryAtrReportRecords.Cursor),
                     "cursor is not a nextCursor this service issued for this report, filter and snapshot; start from the first page."));
                 position = null;
             }

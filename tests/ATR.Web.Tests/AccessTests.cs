@@ -38,8 +38,8 @@ public sealed class AccessTests
         {
             Probe.Map(app);
             // An endpoint with an envelope whose path is not under /api.
-            app.MapGet("/elsewhere", () => TypedResults.Ok(new GetProbeResponseDTO()))
-                .ProducesEnvelope<GetProbeResponseDTO>().WithName("GetProbeElsewhere");
+            app.MapGet("/elsewhere", () => TypedResults.Ok(new GetProbeResponse()))
+                .ProducesEnvelope<GetProbeResponse>().WithName("GetProbeElsewhere");
         }, builder =>
         {
             builder.Services.AddSingleton<TimeProvider>(_time);

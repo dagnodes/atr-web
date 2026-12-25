@@ -89,8 +89,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         }
 
         var now = time.GetUtcNow();
-        var ticket = tokens.TryRead(token);
-        var sessionKey = ticket is null ? null : keys.FindByPrefix(ticket.KeyPrefix);
+        var sessionKey = tokens.TryRead(token, out var ticket) ? keys.FindByPrefix(ticket.KeyPrefix) : null;
         var reason = ticket is null ? "not a token of this service"
             : sessionKey?.Id != ticket.KeyId ? "its API key is no longer in the key file"
             : !IsLive(ticket, now) ? "past its lifetime"
