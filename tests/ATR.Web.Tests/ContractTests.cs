@@ -4,7 +4,7 @@ using ATR.Web.ServiceModel.Types;
 
 namespace ATR.Web.Tests;
 
-/// <summary>The model rules of CLAUDE.md, "API contract", over every public type of one model assembly:
+/// <summary>The rules of <c>.claude/rules/contracts.rule.md</c>, over every public type of one model assembly:
 /// <c>ATR.Web.PlatformModel</c>, which holds the envelope's types and references no project, and
 /// <c>ATR.Web.ServiceModel</c>, which references that one alone.</summary>
 [TestFixtureSource(nameof(Models))]

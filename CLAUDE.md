@@ -88,20 +88,21 @@ public sealed class GetAtrReportResponse : IHasResponseStatus                   
 }
 ```
 
-- Request `{Verb}{Noun}` → result `{Verb}{Noun}Result` → response `{Verb}{Noun}Response`, the three in one
-  namespace of one assembly, so the type of a request's answer and of its error follows from the request's name. The
-  name `{Verb}{Noun}Response` belongs to the class that has the `ResponseStatus` (`ContractTests`).
-- A paged list takes `limit` (1–100) and an opaque `cursor`, and returns `Items`, `Limit`, `HasMore` and
-  `NextCursor`; a value outside its range is a 400, not a clamp. A cursor reads the snapshot its walk started on.
-  A fixed list returns `Items` alone.
-- A model class, of `ATR.Web.PlatformModel` or `ATR.Web.ServiceModel`, is `sealed`, without a base class, generics,
-  or an interface other than `IHasResponseStatus`. Property types: primitives, `string`, enums, `DateTimeOffset`
-  (UTC), model types, `List<…>` of those, and `Dictionary<string,string>` for `Meta` alone. `ContractTests`
-  enforces the list over each model assembly.
-- What the service always sends is `required`. An enum has no member at zero (Coding conventions), and a property
-  that holds one enum value refuses zero and a number that does not name a member in its setter, so the refusal
-  comes when the model is built and not while it is written (`ContractTests`, `EnumJsonTests`). An enum in a list
-  or an optional one is checked where the response is built.
+The contract is plain C# without framework types. A service framework can therefore be added later without a rewrite,
+and the project does not depend on one now. The rules are in `.claude/rules/`, and each file loads with the code it
+covers:
+
+| File | Rules | Subject |
+|---|---|---|
+| `contracts` | `DTO-*` | names and shapes of the model classes |
+| `wire-json` | `WIRE-*` | how values are written as JSON |
+| `errors` | `ERR-*` | `ResponseStatus`, error codes, HTTP status |
+| `routing` | `ROUTE-*`, `QUERY-*` | addresses, parameters, paging |
+| `error-boxes` | `BOX-*` | how the client shows errors |
+
+*Wire-visible* means that a client can see it: an address, a status code, a JSON name or value. Changing it breaks
+clients. A rule's number is stable, and numbers may have gaps. Link a number wherever a document mentions it.
+
 - Every `/api` endpoint calls `.ProducesEnvelope<TResponse>()` and `.WithName("{Verb}{Noun}")`, and the app
   refuses to start when one lacks either. An unknown `/api/*` route returns `ErrorResponse`. The routes read with
   GET; `POST` and `DELETE /api/session` are the ones that do not, and they change a cookie, not the host.
@@ -122,8 +123,6 @@ public sealed class GetAtrReportResponse : IHasResponseStatus                   
   backend's memory, so a success is held in arrays of its request, not in a shared pool's
   (`WholeEnvelopeBodyTests`), and its writes have the time its length has at the listener's minimum rate
   (`WholeEnvelopeResultTests`).
-- JSON: camelCase, nulls omitted, `JsonNumberHandling.Strict`, enums as strings. A report identifier (`layout`,
-  `post-upgrade`) comes from an explicit map, not from an enum naming policy.
 
 ## Coding conventions
 
