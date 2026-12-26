@@ -46,7 +46,7 @@ if command -v setfacl > /dev/null; then
     setfacl -d -m u::rwx,g::rwx,o::rwx "${scratch}"
 fi
 
-# Every install now generates or checks a certificate, which reads the files named *.key it writes. A session whose
+# Every install generates or checks a certificate, which reads the files named *.key it writes. A session whose
 # sandbox keeps such files from it can run none of the checks below, so the run says so and stops: status 77 tells
 # a gate that nothing ran.
 printf 'probe\n' > "${scratch}/probe.key"
@@ -138,8 +138,6 @@ cp -- "${operator_key}" "${scratch}/api-key.first"
 cp -- "${etc}/ws-certs.d/0-self-signed.cert" "${scratch}/leaf.first"
 
 printf 'old' > "${app}/Retired.dll"
-# A build from before the projects were renamed shipped its backend as ATR.WebUI.dll.
-printf 'old' > "${app}/ATR.WebUI.dll"
 check "a second run exits 0 under a umask of 000" install_under 000 --root "${root}" --publish "${publish}"
 check "a second run keeps the session key" cmp -s "${etc}/session-key" "${scratch}/session-key.first"
 check "a second run keeps the key file" cmp -s "${etc}/api-keys" "${scratch}/api-keys.first"
@@ -151,7 +149,6 @@ check "every application file is 0644 after both runs" only_mode 0644 f "${app}"
 check "the units and the configuration files are 0644 after both runs" only_mode 0644 f \
     "${root}/etc/systemd/system" "${root}/etc/sysusers.d" "${root}/etc/tmpfiles.d"
 check "a second run removes a file the build no longer ships" absent "${app}/Retired.dll"
-check "a second run removes the backend of a build from before the rename" absent "${app}/ATR.WebUI.dll"
 check "a second run leaves no staging directory" \
     test -z "$(find "${root}/usr/local/lib/atr-web" -maxdepth 1 -name '.*' -print -quit)"
 # The directories the apps share, made under the scratch directory's set-group-ID bit and default ACL.
@@ -232,7 +229,7 @@ install_under 022 --root "${bare}" --publish "${publish}" > "${scratch}/out" 2>&
 check "the refusal names both options" grep -q -- '--tls-org and --tls-unit' "${scratch}/out"
 check "the refused install installed nothing" test ! -e "${bare}/usr" -a ! -e "${bare}/etc"
 
-# A configuration directory as a build without HTTPS made it: /etc/atr-web/eye is 0700 and holds the two secrets alone.
+# A configuration directory without a certificate directory: /etc/atr-web/eye is 0700 and holds the two secrets alone.
 keys_only="${scratch}/keys-only"
 mkdir -p "${keys_only}/etc/atr-web"
 mkdir -m 0700 "${keys_only}/etc/atr-web/eye"

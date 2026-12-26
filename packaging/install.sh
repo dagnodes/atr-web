@@ -22,12 +22,12 @@
 #     loads the module that declares it, selinux/policy/nginx_upstream.cil, where the host has no module of that
 #     name. Both are the first changes it makes: when either fails, the script stops before it installs a file
 #   - sets up the certificate directory, /etc/atr-web/eye/ws-certs.d, with packaging/atr-web-certificate.sh, which it
-#     installs beside the collector. Where the directory does not exist (a first install, or the upgrade from a
-#     build without HTTPS) the script generates a root and a leaf, and needs --tls-org and --tls-unit for their
-#     subjects; where it holds a pair, the pair stays and is checked; where it holds no pair, the run stops and says
-#     how to put one there. A pair that fails the check stops the run before the application directory is
-#     exchanged, so the previous build and units stay in place. /etc/atr-web/eye becomes 0755, so that clients read
-#     the public files in place, after a check that every entry it holds while still 0700 is private by its own mode
+#     installs beside the collector. Where the directory does not exist, as on a first install, the script generates
+#     a root and a leaf, and needs --tls-org and --tls-unit for their subjects; where it holds a pair, the pair stays
+#     and is checked; where it holds no pair, the run stops and says how to put one there. A pair that fails the
+#     check stops the run before the application directory is exchanged, so the previous build and units stay in
+#     place. /etc/atr-web/eye becomes 0755, so that clients read the public files in place, after a check that every
+#     entry it holds while still 0700 is private by its own mode
 #   - creates the service's two secrets where /etc/atr-web/eye lacks them, and never replaces one that is there:
 #       session-key  32 random bytes that sign the browser's session cookie. Replacing the file and restarting the
 #                    service signs every browser out.
@@ -463,8 +463,8 @@ case "${cert_state%%$'\n'*}" in
             die "an earlier first generation stopped, and its set is no longer intact or valid; nothing was changed.
   sudo bash ${CERT_SCRIPT} generate withdraws it and changes nothing else; then run install.sh again"
         fi
-        # A first install, or the upgrade from a build without HTTPS: the generated set, whose inputs and tools the
-        # dry run checks now.
+        # No certificate directory, as on a first install: the generated set, whose inputs and tools the dry run
+        # checks before the first change.
         certificate_step=generate
         dry_run="$(cert generate --dry-run "${tls_args[@]}" 2>&1)" || die "${dry_run}
   Nothing was changed; a first install passes --tls-org and --tls-unit to name the root (docs/install.md)"
