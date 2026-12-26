@@ -93,7 +93,8 @@ The solution is `ATR.Web.slnx`. A project's directory and namespace have the pro
 
 | Project | Purpose | References |
 |---|---|---|
-| `ATR.Web.Eye` | the host; `Program.cs` has an explicit `Main` | Platform, ServiceInterface, ServiceModel |
+| `ATR.Web.Eye` | the host; `Program.cs` has an explicit `Main` | Hosting, Platform, ServiceInterface, ServiceModel |
+| `ATR.Web.Hosting` | how every application is installed and run, without ATR types | Platform |
 | `ATR.Web.Platform` | what any host needs, without ATR types | PlatformModel |
 | `ATR.Web.PlatformModel` | shared envelope types; requests, results and responses of the session | none |
 | `ATR.Web.ServiceInterface` | the reports feature | Platform, PlatformModel, ServiceModel, `DagNodes.ATR.Contracts` |
@@ -107,7 +108,8 @@ Where to find things:
 
 | Path | Contents |
 |---|---|
-| `src/ATR.Web.Eye/` | composes the platform's `Configure/*` and the reports; `Configure/Snapshots.cs`, `Configure/Installation.cs`, `appsettings*.json` |
+| `src/ATR.Web.Eye/` | composes the hosting, the platform's `Configure/*` and the reports; `Configure/Snapshots.cs`, `Configure/Installation.cs`, `appsettings*.json` |
+| `src/ATR.Web.Hosting/` | `WebInstallation`, the sentences that name an installation, `AddWebHosting` |
 | `src/ATR.Web.Eye/wwwroot/` | the client's build output; not committed |
 | `src/ATR.Web.Platform/Access/` | access gate, API keys, session tokens, request limit, host check, certificate checks |
 | `src/ATR.Web.Platform/Errors/` | the error writer and the exception mapping |
@@ -133,18 +135,26 @@ Where to find things:
 
 ### ATR types stay in the reports feature and the host
 
-- `ATR.Web.Platform` and `ATR.Web.PlatformModel` reference no project that contains an ATR type.
+- `ATR.Web.Platform`, `ATR.Web.PlatformModel` and `ATR.Web.Hosting` reference no project that contains an ATR type.
 - Only the reports feature and the host name a report, a snapshot or a record.
 - **Test:** `ProjectReferenceTests`
 
-### The platform names no application
+### The platform and the hosting name no application
 
-- `ATR.Web.Platform`, `ATR.Web.PlatformModel` and the client's platform library do not name ATR Web Eye, its units,
-  its account or its directories.
-- A message that needs such a name takes the sentence from the host: `PlatformTexts` in the backend, `PLATFORM_TEXTS`
-  in the client. ATR Web Eye's sentences are in `src/ATR.Web.Eye/Configure/Installation.cs` and
+- `ATR.Web.Platform`, `ATR.Web.PlatformModel`, `ATR.Web.Hosting` and the client's platform library do not name
+  ATR Web Eye, its units, its account or its directories.
+- An application states its units and its certificate directory in a `WebInstallation`. `ATR.Web.Hosting` writes the
+  sentences that name them, and each registration of the platform takes the one sentence it needs.
+- The client's platform library takes its texts from `PLATFORM_TEXTS`.
+- ATR Web Eye's names are in `src/ATR.Web.Eye/Configure/Installation.cs`, and its client texts in
   `src/ATR.Web.Client/projects/eye/src/app/app.config.ts`.
 - **Test:** `ProjectReferenceTests.ThePlatformNamesNoApplication`
+
+### What holds a hard rule stays in the platform
+
+- `ATR.Web.Hosting` composes the platform's registrations and words the messages of an installation.
+- The listener, the sockets that systemd passes, the credentials and the access gate are the platform's code.
+- **Test:** `ProjectReferenceTests.TheHostingReferencesThePlatformAlone`
 
 ### A file that reaches a host names a guide by its title
 

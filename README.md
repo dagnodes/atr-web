@@ -37,7 +37,8 @@ files.
 
 | Path | Holds |
 |---|---|
-| `src/ATR.Web.Eye` | ATR Web Eye's host: `Program.cs`, which composes the platform and the reports feature, and the snapshot settings |
+| `src/ATR.Web.Eye` | ATR Web Eye's host: `Program.cs`, which composes the hosting, the platform and the reports feature, and the snapshot settings |
+| `src/ATR.Web.Hosting` | how every app is installed and run: the names an app states for its installation (`WebInstallation`), the sentences that name them in a start-up message, and `AddWebHosting`, which registers the platform's access, certificate and listener for it |
 | `src/ATR.Web.Platform` | what a host needs and no ATR report is part of: API keys, sessions and the access gate (`Access/`), the error pipeline (`Errors/`), the sign-in and sign-out endpoints, paging (`Paging/`), and `Configure/`, which sets up the listener with its limits, TLS, the check of `Host`, logging and the client's static files |
 | `src/ATR.Web.PlatformModel` | the API's envelope types and the session's request, result and response types |
 | `src/ATR.Web.ServiceInterface` | the reports feature: its endpoints, and the snapshot reader and the verdicts (`Records/`) |

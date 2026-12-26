@@ -106,12 +106,14 @@ public static class Listen
     /// <c>ASPNETCORE_FORWARDEDHEADERS_ENABLED</c> is true, and with that switch from any client, since it drops its
     /// own limit to loopback proxies: a start with that setting is refused.
     /// </para>
-    /// <para><paramref name="texts"/> has the host's sentence on how its installed service is given another
+    /// <para><paramref name="unsupportedKestrelEndpointsHint"/> ends the message of a start with a
+    /// <c>Kestrel:Endpoints</c> section: the caller's sentence on how the installed service is given another
     /// address.</para>
     /// </summary>
-    public static WebApplicationBuilder AddListen(this WebApplicationBuilder builder, PlatformTexts texts)
+    public static WebApplicationBuilder AddListen(this WebApplicationBuilder builder,
+        string unsupportedKestrelEndpointsHint)
     {
-        ArgumentNullException.ThrowIfNull(texts);
+        ArgumentNullException.ThrowIfNull(unsupportedKestrelEndpointsHint);
         var kestrelEndpoints = builder.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any();
         // preferHostingUrls makes Kestrel bind the hosting URLs (urls, ASPNETCORE_URLS) in place of the endpoints
         // configured below, without TLS. Kestrel reads "true" in any letter case, and "1".
@@ -126,7 +128,7 @@ public static class Listen
             .BindConfiguration(ListenOptions.Section)
             .ValidateDataAnnotations()
             .Validate(_ => !kestrelEndpoints,
-                $"Kestrel:Endpoints is not supported: set Listen:Url. {texts.UnsupportedKestrelEndpoints}")
+                $"Kestrel:Endpoints is not supported: set Listen:Url. {unsupportedKestrelEndpointsHint}")
             .Validate(_ => !preferHostingUrls,
                 "preferHostingUrls is not supported: it would replace the HTTPS listeners with the hosting URLs.")
             .Validate(_ => !forwardedHeaders,

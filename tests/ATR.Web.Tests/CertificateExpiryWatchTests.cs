@@ -24,7 +24,7 @@ public sealed class CertificateExpiryWatchTests
     {
         using var certificate = ServerCertificates.Load(TestCredentials.Tls,
             new TlsHostPolicy(["atr.localhost"], "atr.localhost"), development: false, End.AddDays(-100),
-            missingCertificate: "");
+            missingCertificateHint: "");
         var logger = new CapturingLogger<Tls.CertificateExpiryWatch>();
         using var watch = new Tls.CertificateExpiryWatch(certificate, new FakeTimeProvider(now), logger);
         watch.CheckExpiry();
@@ -79,7 +79,7 @@ public sealed class CertificateExpiryWatchTests
         using var certificate = ServerCertificates.Load(
             TestPki.TlsFilesOf(TestPki.Files("50-operator", leaf, [intermediate], root)),
             new TlsHostPolicy(["atr.localhost"], "atr.localhost"), development: false, End.AddDays(-100),
-            missingCertificate: "");
+            missingCertificateHint: "");
         var logger = new CapturingLogger<Tls.CertificateExpiryWatch>();
         using var watch = new Tls.CertificateExpiryWatch(certificate, new FakeTimeProvider(End.AddDays(-60)), logger);
         watch.CheckExpiry();

@@ -14,12 +14,14 @@ public static partial class Access
     /// Registers the access gate and what it checks against: the API keys and the session key, read from the
     /// directory <c>CREDENTIALS_DIRECTORY</c> names, where systemd puts the unit's <c>LoadCredential=</c> files.
     /// Both are read when the host starts, and the host does not start without the directory, with a key file that
-    /// does not hold a key, or with a session key under 32 bytes. <paramref name="texts"/> has the host's sentence on
-    /// what sets the variable.
+    /// does not hold a key, or with a session key under 32 bytes.
+    /// <paramref name="missingCredentialsDirectoryHint"/> ends the message of a start without the variable: the
+    /// caller's sentence on what sets it.
     /// </summary>
-    public static WebApplicationBuilder AddAccess(this WebApplicationBuilder builder, PlatformTexts texts)
+    public static WebApplicationBuilder AddAccess(this WebApplicationBuilder builder,
+        string missingCredentialsDirectoryHint)
     {
-        ArgumentNullException.ThrowIfNull(texts);
+        ArgumentNullException.ThrowIfNull(missingCredentialsDirectoryHint);
         builder.Services.AddOptions<BrowserSessionOptions>()
             .BindConfiguration(BrowserSessionOptions.Section)
             .ValidateDataAnnotations()
@@ -34,7 +36,7 @@ public static partial class Access
                 options.Directory = configuration["CREDENTIALS_DIRECTORY"] ?? "")
             .ValidateDataAnnotations()
             .Validate(options => options.Directory.Length > 0,
-                $"CREDENTIALS_DIRECTORY is not set: {texts.MissingCredentialsDirectory}")
+                $"CREDENTIALS_DIRECTORY is not set: {missingCredentialsDirectoryHint}")
             .Validate(options => options.Directory.Length == 0 || Path.IsPathFullyQualified(options.Directory),
                 "CREDENTIALS_DIRECTORY must be an absolute path.")
             .ValidateOnStart();

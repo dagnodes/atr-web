@@ -3,6 +3,7 @@
     <PackageReference Include="Serilog.AspNetCore" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ATR.Web.Hosting\ATR.Web.Hosting.csproj" />
     <ProjectReference Include="..\ATR.Web.Platform\ATR.Web.Platform.csproj" />
     <ProjectReference Include="..\ATR.Web.ServiceInterface\ATR.Web.ServiceInterface.csproj" />
     <ProjectReference Include="..\ATR.Web.ServiceModel\ATR.Web.ServiceModel.csproj" />

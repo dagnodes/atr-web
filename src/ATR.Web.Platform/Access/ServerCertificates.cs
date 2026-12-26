@@ -200,11 +200,11 @@ public static partial class ServerCertificates
     /// (<see cref="CreateEphemeral"/>) and every other environment stops. Otherwise the selected pair is loaded and
     /// checked, in Development too: TLS files that do not make a pair, or a pair that fails a check, stop the start.
     /// Throws <see cref="InvalidOperationException"/>, whose message names the file and the check, and never a key.
-    /// <paramref name="missingCertificate"/> is the host's sentence on where the TLS files come from, which ends the
-    /// message of a start without one.
+    /// <paramref name="missingCertificateHint"/> is the caller's sentence on where the TLS files come from, which ends
+    /// the message of a start without one.
     /// </summary>
     public static ServerCertificate Load(TlsFiles files, TlsHostPolicy policy, bool development, DateTimeOffset now,
-        string missingCertificate)
+        string missingCertificateHint)
     {
         ArgumentNullException.ThrowIfNull(files);
         ArgumentNullException.ThrowIfNull(policy);
@@ -213,7 +213,7 @@ public static partial class ServerCertificates
             return development
                 ? CreateEphemeral(policy, now)
                 : throw new InvalidOperationException(
-                    $"No TLS certificate was passed: CREDENTIALS_DIRECTORY holds no tls_ file. {missingCertificate}");
+                    $"No TLS certificate was passed: CREDENTIALS_DIRECTORY holds no tls_ file. {missingCertificateHint}");
         }
 
         var selection = Select(files.Names) ?? throw new InvalidOperationException(

@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Xml.Linq;
 using ATR.Web.Eye;
+using ATR.Web.Hosting;
 using ATR.Web.Platform.Access;
 using ATR.Web.PlatformModel.Types;
 using ATR.Web.ServiceModel.Types;
@@ -12,12 +13,13 @@ using Microsoft.AspNetCore.Http;
 namespace ATR.Web.Tests;
 
 /// <summary>
-/// What the projects reference. <c>ATR.Web.PlatformModel</c> and <c>ATR.Web.Platform</c> hold what has no
-/// ATR type, so neither references a project that has one: the model references no project, and the platform the
-/// model alone. A model of a feature references the platform's model alone, which ContractTests holds for the
-/// assembly as well. <c>DagNodes.ATR.Contracts</c>, under <c>libs/atr-bindings</c>, references .NET's own assemblies and
-/// nothing else, so a program that is not a web host can read a record with it. The project files are read beside
-/// the assemblies, since the compiler leaves a reference no code uses out of an assembly.
+/// What the projects reference. <c>ATR.Web.PlatformModel</c> and <c>ATR.Web.Platform</c> hold what has no ATR type, so
+/// neither references a project that has one: the model references no project, and the platform the model alone.
+/// <c>ATR.Web.Hosting</c> references the platform alone. A model of a feature references the platform's model alone,
+/// which ContractTests holds for the assembly as well. <c>DagNodes.ATR.Contracts</c>, under <c>libs/atr-bindings</c>,
+/// references .NET's own assemblies and nothing else, so a program that is not a web host can read a record with it.
+/// The project files are read beside the assemblies, since the compiler leaves a reference no code uses out of an
+/// assembly.
 /// </summary>
 /// <remarks>
 /// <para>The backend does not start a process, and the last tests hold the part of that rule a binary shows. No
@@ -34,6 +36,7 @@ public sealed class ProjectReferenceTests
 {
     private const string PlatformModel = "ATR.Web.PlatformModel";
     private const string Platform = "ATR.Web.Platform";
+    private const string Hosting = "ATR.Web.Hosting";
     private const string ServiceModel = "ATR.Web.ServiceModel";
     private const string Contracts = "DagNodes.ATR.Contracts";
 
@@ -139,13 +142,28 @@ public sealed class ProjectReferenceTests
         }
     }
 
-    /// <summary>The platform is what any host needs, so its sources name no application: a start-up message takes
-    /// the sentence that names a unit or a directory from the host (<c>PlatformTexts</c>).</summary>
+    /// <summary>The hosting is how every application is installed, and it references the platform alone: it
+    /// composes the platform's registrations and holds no type of a feature.</summary>
+    [Test]
+    public void TheHostingReferencesThePlatformAlone()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(typeof(WebInstallation).Assembly.GetName().Name, Is.EqualTo(Hosting));
+            Assert.That(RepositoryReferences(typeof(WebInstallation).Assembly), Is.EqualTo(new[] { Platform }));
+            Assert.That(ProjectReferences(Hosting), Is.EqualTo(new[] { Platform }));
+        }
+    }
+
+    /// <summary>The platform and the hosting are what any application needs, so their sources name none: an
+    /// application states its units and its directory (<c>WebInstallation</c>), and a start-up message names them
+    /// from there.</summary>
     [Test]
     public void ThePlatformNamesNoApplication()
     {
         var sources = PlatformSources("src", Platform)
             .Concat(PlatformSources("src", PlatformModel))
+            .Concat(PlatformSources("src", Hosting))
             .Concat(PlatformSources("src", "ATR.Web.Client", "projects", "platform", "src"))
             .ToList();
         var naming = sources
@@ -196,7 +214,7 @@ public sealed class ProjectReferenceTests
     {
         Assert.That(ProjectsOfAtrWebEye(), Is.EqualTo(new[]
         {
-            "ATR.Web.Eye", Platform, PlatformModel, "ATR.Web.ServiceInterface", ServiceModel, Contracts,
+            "ATR.Web.Eye", Hosting, Platform, PlatformModel, "ATR.Web.ServiceInterface", ServiceModel, Contracts,
         }));
     }
 

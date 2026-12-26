@@ -779,7 +779,9 @@ public sealed class CredentialStartTests
     {
         await using var app = Build(TestCredentials.Directory, builder => builder.Services.AddSingleton(new TlsFiles([], _ => [])));
         var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => app.StartAsync()).ConfigureAwait(false);
-        Assert.That(thrown!.Message, Does.Contain("No TLS certificate was passed"));
+        // The platform's statement, then the sentence for this installation: its unit and its directory.
+        Assert.That(thrown!.Message, Does.Contain("No TLS certificate was passed: CREDENTIALS_DIRECTORY holds no tls_ file. ")
+            .And.Contain("atr-web-eye.service loads /etc/atr-web/eye/ws-certs.d with LoadCredential=tls:"));
     }
 
     [Test]

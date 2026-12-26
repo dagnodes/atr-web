@@ -5,7 +5,7 @@ namespace ATR.Web.Platform.Access;
 public sealed class CredentialsOptions
 {
     /// <summary>The absolute path of the directory that holds <c>api-keys</c>, <c>session-key</c> and the
-    /// <c>tls_</c> files. The start is refused while it is empty, with the host's sentence on what sets it.</summary>
+    /// <c>tls_</c> files. The start is refused while it is empty, with the caller's sentence on what sets it.</summary>
     public string Directory { get; set; } = "";
 }
 

@@ -221,7 +221,7 @@ public sealed class TlsTests
             .ConfigureAwait(false);
 
         using var certificate = ServerCertificates.Load(Chain, new TlsHostPolicy(AtrLocalhost, "atr.localhost"),
-            development: false, new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero), missingCertificate: "");
+            development: false, new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero), missingCertificateHint: "");
         var control = new TcpListener(IPAddress.Loopback, 0);
         control.Start();
         try

@@ -492,10 +492,17 @@
       "atr.web.eye": {
         "type": "Project",
         "dependencies": {
+          "ATR.Web.Hosting": "[1.0.0, )",
           "ATR.Web.Platform": "[1.0.0, )",
           "ATR.Web.ServiceInterface": "[1.0.0, )",
           "ATR.Web.ServiceModel": "[1.0.0, )",
           "Serilog.AspNetCore": "[10.0.0, )"
+        }
+      },
+      "atr.web.hosting": {
+        "type": "Project",
+        "dependencies": {
+          "ATR.Web.Platform": "[1.0.0, )"
         }
       },
       "atr.web.platform": {
