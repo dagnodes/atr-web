@@ -2,8 +2,8 @@
 # ATR Web Eye's backend: serves the saved snapshots and the SPA as the unprivileged atr-web-eye account, on the socket
 # atr-web-eye.socket passes it.
 # It only reads /var/lib/atr-web/snapshots and its credentials; every other path is read-only or hidden.
-# Configuration overrides go in a drop-in as Environment= lines (README.md); the addresses are the socket unit's
-# ListenStream lines, every one of which the service serves with HTTPS.
+# Configuration overrides go in a drop-in as Environment= lines (the guide "Configuration"); the addresses are the
+# socket unit's ListenStream lines, every one of which the service serves with HTTPS.
 #
 # The sandbox keeps what the backend does: read files, answer on the passed socket, log to the journal. It does not
 # start a process, write a file, or open a connection, so the unit takes away every capability, kernel interface,
@@ -93,6 +93,6 @@ IPAddressDeny=any
 IPAddressAllow=localhost
 
 # Resources: the backend reads each report file whole per request and answers Concurrency:MaxRequests requests at
-# one time, which MemoryMax is sized for: a drop-in raises the two together (docs/configuration.md).
+# one time, which MemoryMax is sized for: a drop-in raises the two together (the guide "Configuration").
 MemoryMax=512M
 TasksMax=256

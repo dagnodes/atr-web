@@ -27,7 +27,8 @@ internal sealed class ListenOptions
     public string Url { get; set; } = "";
 
     /// <summary>Accepts an address outside loopback in <see cref="Url"/>. Report bodies describe the host's security
-    /// posture, and such an address is the operator's to qualify (README.md), so this is off by default.</summary>
+    /// posture, and such an address is the operator's to qualify (docs/https-and-certificates.md), so this is off by
+    /// default.</summary>
     public bool AllowNonLoopback { get; set; }
 }
 

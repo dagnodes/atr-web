@@ -146,6 +146,12 @@ library's `src/api/` from it.
   `src/ATR.Web.Client/projects/eye/src/app/app.config.ts`.
 - **Test:** `ProjectReferenceTests.ThePlatformNamesNoApplication`
 
+### A file that reaches a host names a guide by its title
+
+- The units, the collector, the certificate script, `tmpfiles.d` and the backend's messages are read on a host that
+  has no checkout. They name a guide as `the guide "Configuration"` or say what to do, and do not cite `docs/`.
+- `packaging/install.sh` runs from the checkout, so it may cite a path.
+
 ### `libs/atr-bindings/` does not depend on this repository
 
 - It contains no type name and no path from the rest of the repository.

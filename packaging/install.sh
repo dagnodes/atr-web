@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# install.sh: installs or updates ATR Web Eye, the read-only app of ATR Web, on an EL host from a checkout whose client and
-# backend are built (README.md). Run as root from the checkout:
+# install.sh: installs or updates ATR Web Eye, the read-only app of ATR Web, on an EL host from a checkout whose client
+# and backend are built (docs/install.md). Run as root from the checkout:
 #
 #     sudo bash packaging/install.sh
 #
@@ -186,9 +186,9 @@ if [[ -z "${root}" ]]; then
     done
 fi
 [[ -f "${publish}/ATR.Web.Eye.dll" ]] \
-    || die "${publish}/ATR.Web.Eye.dll not found; run dotnet publish first (README.md)"
+    || die "${publish}/ATR.Web.Eye.dll not found; run dotnet publish first (docs/install.md)"
 [[ -f "${publish}/wwwroot/index.html" ]] \
-    || die "${publish}/wwwroot/index.html not found; build the client before dotnet publish (README.md)"
+    || die "${publish}/wwwroot/index.html not found; build the client before dotnet publish (docs/install.md)"
 [[ -f "${CERT_SCRIPT}" ]] || die "${CERT_SCRIPT} not found; nothing was changed"
 
 # The operator an API key is for: the account that ran sudo, or root in a root shell. The name is the key's first
@@ -467,7 +467,7 @@ case "${cert_state%%$'\n'*}" in
         # dry run checks now.
         certificate_step=generate
         dry_run="$(cert generate --dry-run "${tls_args[@]}" 2>&1)" || die "${dry_run}
-  Nothing was changed; a first install passes --tls-org and --tls-unit to name the root (README.md)"
+  Nothing was changed; a first install passes --tls-org and --tls-unit to name the root (docs/install.md)"
         ;;
     "pair "*)
         certificate_step=check
@@ -479,8 +479,8 @@ case "${cert_state%%$'\n'*}" in
     none)
         die "${CERT_DIR} holds no certificate. The directory is the record that TLS was set up, so its loss is not
   answered with a new root unasked: ${INSTALLED_CERT_SCRIPT} generate --tls-org ORG --tls-unit UNIT puts
-  a generated pair there, or the operator copies a pair there (README.md); then run install.sh again. Nothing was
-  changed"
+  a generated pair there, or the operator copies a pair there (docs/https-and-certificates.md); then run install.sh
+  again. Nothing was changed"
         ;;
     partial)
         die "${CERT_DIR} holds a key or a root of the generated set without its certificate, which is no pair: move
@@ -853,8 +853,8 @@ remaining_steps() {
         | sed -n 's/^ *DNS://p')
 
     # The operator pastes the lines below into a shell of their own account, so each command that needs root carries
-    # sudo, as README.md has it. journalctl is one of them: for an account outside the journal's groups it prints that
-    # account's entries alone, which reads as "no warning" when the units logged one.
+    # sudo, as docs/install.md has it. journalctl is one of them: for an account outside the journal's groups it
+    # prints that account's entries alone, which reads as "no warning" when the units logged one.
     # A report the collector refuses is named here, with the move that keeps its captures: flock(1) on the collector's
     # lock waits for a collection that holds it, and the date names a destination no earlier move took. The next
     # collection then starts the report again. The reports are judged under that lock, since a collection passes

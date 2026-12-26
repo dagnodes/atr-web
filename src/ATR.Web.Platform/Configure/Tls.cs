@@ -165,7 +165,7 @@ public static partial class Tls
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "Presenting a certificate drawn at start, {Subject}, SHA-256 "
             + "{Fingerprint}: no TLS file was passed, so no client can verify it and it changes at every start; "
-            + "docs/development.md generates a set that lasts")]
+            + "atr-web-certificate.sh generate --credentials writes a set that lasts")]
         private static partial void LogEphemeral(ILogger logger, string subject, string fingerprint);
     }
 }
