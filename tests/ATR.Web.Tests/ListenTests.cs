@@ -83,7 +83,9 @@ public sealed class ListenTests
         await using var app = TestHost.Build("Production",
             configure: builder => builder.Configuration["Kestrel:Endpoints:Public:Url"] = "https://0.0.0.0:8443");
         var thrown = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync()).ConfigureAwait(false);
-        Assert.That(thrown!.Message, Does.Contain("Kestrel:Endpoints"));
+        // The platform's statement, then the host's sentence, which names its socket unit.
+        Assert.That(thrown!.Message, Does.Contain("Kestrel:Endpoints is not supported: set Listen:Url. ")
+            .And.Contain("atr-web-eye.socket"));
     }
 
     /// <summary>The guard's validation alone: the test server binds nothing, and TlsTests binds the listeners.</summary>

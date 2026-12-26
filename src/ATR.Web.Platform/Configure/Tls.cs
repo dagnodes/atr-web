@@ -16,16 +16,19 @@ public static partial class Tls
     /// <see cref="TimeProvider"/>'s time (<see cref="ServerCertificates.Load"/>). It is loaded once, when the host
     /// starts: a hosted service resolves it, so a host without a usable certificate does not start, on the test
     /// server too, where Kestrel does not run. A test registers its own <see cref="TlsFiles"/> before
-    /// <c>Program.Build</c>, so its pairs never touch a disk.
+    /// <c>Program.Build</c>, so its pairs never touch a disk. <paramref name="texts"/> has the host's sentence on
+    /// where the TLS files come from.
     /// </summary>
-    public static WebApplicationBuilder AddTls(this WebApplicationBuilder builder)
+    public static WebApplicationBuilder AddTls(this WebApplicationBuilder builder, PlatformTexts texts)
     {
+        ArgumentNullException.ThrowIfNull(texts);
         builder.Services.TryAddSingleton(services =>
             CredentialFiles.ListTlsFiles(services.GetRequiredService<IOptions<CredentialsOptions>>().Value.Directory));
         builder.Services.AddSingleton(services => ServerCertificates.Load(services.GetRequiredService<TlsFiles>(),
             services.GetRequiredService<TlsHostPolicy>(),
             services.GetRequiredService<IHostEnvironment>().IsDevelopment(),
-            services.GetRequiredService<TimeProvider>().GetUtcNow()));
+            services.GetRequiredService<TimeProvider>().GetUtcNow(),
+            texts.MissingCertificate));
         builder.Services.AddHostedService<CertificateAtStart>();
         builder.Services.AddHostedService<CertificateExpiryWatch>();
         return builder;

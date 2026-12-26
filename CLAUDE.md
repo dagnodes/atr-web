@@ -107,7 +107,7 @@ Where to find things:
 
 | Path | Contents |
 |---|---|
-| `src/ATR.Web.Eye/` | composes the platform's `Configure/*` and the reports; `Configure/Snapshots.cs`, `appsettings*.json` |
+| `src/ATR.Web.Eye/` | composes the platform's `Configure/*` and the reports; `Configure/Snapshots.cs`, `Configure/Installation.cs`, `appsettings*.json` |
 | `src/ATR.Web.Eye/wwwroot/` | the client's build output; not committed |
 | `src/ATR.Web.Platform/Access/` | access gate, API keys, session tokens, request limit, host check, certificate checks |
 | `src/ATR.Web.Platform/Errors/` | the error writer and the exception mapping |
@@ -136,6 +136,15 @@ library's `src/api/` from it.
 - `ATR.Web.Platform` and `ATR.Web.PlatformModel` reference no project that contains an ATR type.
 - Only the reports feature and the host name a report, a snapshot or a record.
 - **Test:** `ProjectReferenceTests`
+
+### The platform names no application
+
+- `ATR.Web.Platform`, `ATR.Web.PlatformModel` and the client's platform library do not name ATR Web Eye, its units,
+  its account or its directories.
+- A message that needs such a name takes the sentence from the host: `PlatformTexts` in the backend, `PLATFORM_TEXTS`
+  in the client. ATR Web Eye's sentences are in `src/ATR.Web.Eye/Configure/Installation.cs` and
+  `src/ATR.Web.Client/projects/eye/src/app/app.config.ts`.
+- **Test:** `ProjectReferenceTests.ThePlatformNamesNoApplication`
 
 ### `libs/atr-bindings/` does not depend on this repository
 

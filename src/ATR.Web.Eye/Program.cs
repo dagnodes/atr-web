@@ -51,10 +51,10 @@ public sealed class Program
         builder.AddOpenApiDocument();
         builder.AddErrors();
         builder.AddSnapshots();
-        builder.AddAccess();
+        builder.AddAccess(Installation.Texts);
         builder.AddHostCheck();
-        builder.AddTls();
-        builder.AddListen();
+        builder.AddTls(Installation.Texts);
+        builder.AddListen(Installation.Texts);
 
         var app = builder.Build();
         app.UseSecurityHeaders();

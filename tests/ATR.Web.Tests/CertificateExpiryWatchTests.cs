@@ -23,7 +23,8 @@ public sealed class CertificateExpiryWatchTests
     private static (LogLevel Level, string Text)? CheckAt(DateTimeOffset now)
     {
         using var certificate = ServerCertificates.Load(TestCredentials.Tls,
-            new TlsHostPolicy(["atr.localhost"], "atr.localhost"), development: false, End.AddDays(-100));
+            new TlsHostPolicy(["atr.localhost"], "atr.localhost"), development: false, End.AddDays(-100),
+            missingCertificate: "");
         var logger = new CapturingLogger<Tls.CertificateExpiryWatch>();
         using var watch = new Tls.CertificateExpiryWatch(certificate, new FakeTimeProvider(now), logger);
         watch.CheckExpiry();
@@ -77,7 +78,8 @@ public sealed class CertificateExpiryWatchTests
         var leaf = TestPki.Leaf(intermediate, ["atr.localhost"]);
         using var certificate = ServerCertificates.Load(
             TestPki.TlsFilesOf(TestPki.Files("50-operator", leaf, [intermediate], root)),
-            new TlsHostPolicy(["atr.localhost"], "atr.localhost"), development: false, End.AddDays(-100));
+            new TlsHostPolicy(["atr.localhost"], "atr.localhost"), development: false, End.AddDays(-100),
+            missingCertificate: "");
         var logger = new CapturingLogger<Tls.CertificateExpiryWatch>();
         using var watch = new Tls.CertificateExpiryWatch(certificate, new FakeTimeProvider(End.AddDays(-60)), logger);
         watch.CheckExpiry();

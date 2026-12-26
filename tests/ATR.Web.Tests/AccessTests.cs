@@ -763,13 +763,14 @@ public sealed class CredentialStartTests
             configure?.Invoke(builder);
         });
 
-    [TestCase("")]
-    [TestCase("credentials")]
-    public async Task TheHostDoesNotStartWithoutAnAbsoluteCredentialsDirectory(string directory)
+    /// <summary>The message of an unset variable ends with the host's sentence, which names its unit.</summary>
+    [TestCase("", "CREDENTIALS_DIRECTORY is not set: atr-web-eye.service passes api-keys and session-key")]
+    [TestCase("credentials", "CREDENTIALS_DIRECTORY must be an absolute path.")]
+    public async Task TheHostDoesNotStartWithoutAnAbsoluteCredentialsDirectory(string directory, string reason)
     {
         await using var app = Build(directory);
         var thrown = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync()).ConfigureAwait(false);
-        Assert.That(thrown!.Message, Does.Contain("CREDENTIALS_DIRECTORY"));
+        Assert.That(thrown!.Message, Does.Contain(reason));
     }
 
     [Test]

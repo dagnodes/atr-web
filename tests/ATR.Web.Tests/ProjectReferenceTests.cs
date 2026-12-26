@@ -43,6 +43,18 @@ public sealed class ProjectReferenceTests
 
     private static readonly string AspNetCore = Path.GetDirectoryName(typeof(HttpContext).Assembly.Location)!;
 
+    /// <summary>The names of ATR Web Eye and of its installation: its units and account, its directories, its
+    /// project.</summary>
+    private static readonly string[] NamesOfAnApplication =
+        ["ATR Web Eye", "ATR.Web.Eye", "atr-web-eye", "atr-web/eye"];
+
+    /// <summary>The sources a person writes in a platform directory: not a build's output, and not the client the
+    /// OpenAPI document generates.</summary>
+    private static IEnumerable<string> PlatformSources(params string[] directory) => Directory
+        .EnumerateFiles(Path.Combine([RepositoryPaths.Root, .. directory]), "*", SearchOption.AllDirectories)
+        .Where(path => Path.GetExtension(path) is ".cs" or ".csproj" or ".ts" or ".css")
+        .Where(path => !path.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "api"));
+
     private static IEnumerable<string?> RepositoryReferences(Assembly assembly) => assembly.GetReferencedAssemblies()
         .Select(reference => reference.Name)
         .Where(name => name is not null
@@ -124,6 +136,25 @@ public sealed class ProjectReferenceTests
             Assert.That(typeof(AccessGate).Assembly.GetName().Name, Is.EqualTo(Platform));
             Assert.That(RepositoryReferences(typeof(AccessGate).Assembly), Is.EqualTo(new[] { PlatformModel }));
             Assert.That(ProjectReferences(Platform), Is.EqualTo(new[] { PlatformModel }));
+        }
+    }
+
+    /// <summary>The platform is what any host needs, so its sources name no application: a start-up message takes
+    /// the sentence that names a unit or a directory from the host (<c>PlatformTexts</c>).</summary>
+    [Test]
+    public void ThePlatformNamesNoApplication()
+    {
+        var sources = PlatformSources("src", Platform)
+            .Concat(PlatformSources("src", PlatformModel))
+            .Concat(PlatformSources("src", "ATR.Web.Client", "projects", "platform", "src"))
+            .ToList();
+        var naming = sources
+            .Where(path => NamesOfAnApplication.Any(name => File.ReadAllText(path).Contains(name, StringComparison.Ordinal)))
+            .Select(path => Path.GetRelativePath(RepositoryPaths.Root, path));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(sources, Has.Count.GreaterThan(30), "the platform's sources were found");
+            Assert.That(naming, Is.Empty);
         }
     }
 

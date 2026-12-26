@@ -1,5 +1,3 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace ATR.Web.Platform.Access;
 
 /// <summary>Where the credentials are read from: the directory systemd names in <c>CREDENTIALS_DIRECTORY</c> for
@@ -7,9 +5,7 @@ namespace ATR.Web.Platform.Access;
 public sealed class CredentialsOptions
 {
     /// <summary>The absolute path of the directory that holds <c>api-keys</c>, <c>session-key</c> and the
-    /// <c>tls_</c> files.</summary>
-    [Required(ErrorMessage = "CREDENTIALS_DIRECTORY is not set: atr-web-eye.service passes api-keys and session-key "
-                             + "with LoadCredential=, and docs/development.md has the directory for dotnet run.")]
+    /// <c>tls_</c> files. The start is refused while it is empty, with the host's sentence on what sets it.</summary>
     public string Directory { get; set; } = "";
 }
 
@@ -23,8 +19,8 @@ public static class CredentialFiles
     public const string ApiKeys = "api-keys";
     public const string SessionKey = "session-key";
 
-    /// <summary>The prefix of the TLS files: <c>LoadCredential=tls:/etc/atr-web/eye/ws-certs.d</c> names each file of the
-    /// directory <c>tls_&lt;file name&gt;</c>.</summary>
+    /// <summary>The prefix of the TLS files: <c>LoadCredential=tls:&lt;certificate directory&gt;</c> names each file of
+    /// the directory <c>tls_&lt;file name&gt;</c>.</summary>
     public const string TlsPrefix = "tls_";
 
     // Many times the size of a real file; a file past its cap is not the file install.sh wrote.
