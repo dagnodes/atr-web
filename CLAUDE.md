@@ -50,7 +50,7 @@ ATR Web is a read-only local web UI. It shows the security state that Agent Tool
 - `Host` is checked against `AllowedHosts` before routing.
 - Forwarded headers are not used.
 - No `appsettings` key can loosen any of these.
-- **Code:** `Configure/Listen.cs` and `Configure/Hosts.cs` in `src/ATR.Web.Platform`
+- **Code:** `src/ATR.Web.Platform/Configure/Listen.cs` and `src/ATR.Web.Platform/Configure/Hosts.cs`
 
 ### No privilege change to make something work
 
@@ -70,7 +70,7 @@ ATR Web is a read-only local web UI. It shows the security state that Agent Tool
   |---|---|
   | API key | its prefix |
   | request path | the matched route, not the path |
-  | request method and headers | what `Access/LogText.cs` allows |
+  | request method and headers | what `src/ATR.Web.Platform/Access/LogText.cs` allows |
   | the framework's `RequestPath` | not logged |
   | ASP.NET Core events below Warning | dropped in code |
 
@@ -128,8 +128,8 @@ Where to find things:
 | `tests/packaging/` | shell tests of `packaging/` and `selinux/policy/` |
 | `tests/fixtures/` | the snapshots that the NUnit tests read |
 
-`scripts/derive-openapi.mjs` cuts one document for each library from `openapi.json`, and `ng-openapi-gen` generates the
-library's `src/api/` from it.
+`src/ATR.Web.Client/scripts/derive-openapi.mjs` cuts one document for each library from `openapi.json`, and
+`ng-openapi-gen` generates the library's `src/api/` from it.
 
 ### ATR types stay in the reports feature and the host
 
@@ -155,7 +155,8 @@ library's `src/api/` from it.
 ### `libs/atr-bindings/` does not depend on this repository
 
 - It contains no type name and no path from the rest of the repository.
-- The reports feature maps the library's types to the API's types, in `Records/RecordMapping.cs`.
+- The reports feature maps the library's types to the API's types, in
+  `src/ATR.Web.ServiceInterface/Records/RecordMapping.cs`.
 - **Why:** A package is meant to replace the library. Its `README.md` lists what it still takes from the repository root.
 
 ### The web host contains no code that starts a process
@@ -281,8 +282,8 @@ clients. A rule's number is stable, and numbers may have gaps. Link a number whe
 - Use the platform's `ownValue` to look up a value that comes from a response or from the address. Do not index the
   record.
 - Show an unknown value as unknown, together with the value. The service can be newer than the client in an open tab.
-- Shared styles are only in `projects/platform/src/styles.css`: Tailwind and the base rules, such as the pointer over
-  a button. Each application's `styles.css` imports that file.
+- Shared styles are only in `src/ATR.Web.Client/projects/platform/src/styles.css`: Tailwind and the base rules, such
+  as the pointer over a button. Each application's `styles.css` imports that file.
 
 ## Commands
 
