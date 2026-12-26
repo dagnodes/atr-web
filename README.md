@@ -8,7 +8,7 @@ served over HTTPS on the local host. [Apps](#apps) lists them.
 dotnet run --project src/ATR.Web.Eye
 ```
 
-The first command builds and tests the backend and the client; the second serves ATR Eye on
+The first command builds and tests the backend and the client; the second serves ATR Web Eye on
 `https://atr-dev.localhost:38610`, the development name and port `src/ATR.Web.Eye/Properties/launchSettings.json` sets,
 once `CREDENTIALS_DIRECTORY` names a directory with an API key file, a session key and a development certificate
 ([docs/development.md](docs/development.md) creates all three). For client development, run
@@ -24,9 +24,9 @@ of its own.
 
 | App | Serves | Host project | Units | Address |
 |---|---|---|---|---|
-| ATR Eye | the security state ATR reports, read-only | `src/ATR.Web.Eye` | `atr-web-eye.socket`, `atr-web-eye.service` | `https://atr.localhost:28626` |
+| ATR Web Eye | the security state ATR reports, read-only | `src/ATR.Web.Eye` | `atr-web-eye.socket`, `atr-web-eye.service` | `https://atr.localhost:28626` |
 
-ATR Eye reads report snapshots that a root timer saves from ATR, so it runs as an unprivileged account, listens on
+ATR Web Eye reads report snapshots that a root timer saves from ATR, so it runs as an unprivileged account, listens on
 loopback with HTTPS alone, and does not run ATR itself. It answers a request for a report only with an API key or
 a browser session that a key started.
 
@@ -37,7 +37,7 @@ files.
 
 | Path | Holds |
 |---|---|
-| `src/ATR.Web.Eye` | ATR Eye's host: `Program.cs`, which composes the platform and the reports feature, and the snapshot settings |
+| `src/ATR.Web.Eye` | ATR Web Eye's host: `Program.cs`, which composes the platform and the reports feature, and the snapshot settings |
 | `src/ATR.Web.Platform` | what a host needs and no ATR report is part of: API keys, sessions and the access gate (`Access/`), the error pipeline (`Errors/`), the sign-in and sign-out endpoints, paging (`Paging/`), and `Configure/`, which sets up the listener with its limits, TLS, the check of `Host`, logging and the client's static files |
 | `src/ATR.Web.PlatformModel` | the API's envelope types and the session's request, result and response types |
 | `src/ATR.Web.ServiceInterface` | the reports feature: its endpoints, and the snapshot reader and the verdicts (`Records/`) |
@@ -50,7 +50,7 @@ files.
 
 ## Guides
 
-The guides describe ATR Eye as `packaging/install.sh` installs it: the `atr-web-eye` units and account,
+The guides describe ATR Web Eye as `packaging/install.sh` installs it: the `atr-web-eye` units and account,
 `/etc/atr-web/eye`, and port 28626.
 
 | Guide | Covers |

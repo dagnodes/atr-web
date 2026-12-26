@@ -93,7 +93,7 @@ check "install.sh exits 0 under --root and a umask of 077" first_run
 app="${root}/usr/local/lib/atr-web/eye"
 libexec="${root}/usr/local/libexec/atr-web"
 check "the application directory is 0755" mode_is 755 "${app}"
-check "the directory above it holds ATR Eye's build alone" test "$(ls -A "${root}/usr/local/lib/atr-web")" = eye
+check "the directory above it holds ATR Web Eye's build alone" test "$(ls -A "${root}/usr/local/lib/atr-web")" = eye
 check "the collector's directory is 0755" mode_is 755 "${libexec}"
 check "the backend is in place, 0644" mode_is 644 "${app}/ATR.Web.Eye.dll"
 check "the client is in place, 0644" mode_is 644 "${app}/wwwroot/media/logo.png"
@@ -263,9 +263,10 @@ check "the directory keeps its private mode" mode_is "${exposed_mode}" "${expose
 check "the refused run installed nothing and generated nothing" \
     test ! -e "${exposed}/usr" -a ! -e "${exposed}/etc/atr-web/eye/ws-certs.d"
 
-# /etc/atr-web, the directory above ATR Eye's, opens to 0755 as well. An entry beside ATR Eye's directory that is
-# private through a 0700 /etc/atr-web alone stops the run, and so does one inside an ATR Eye directory that is 0755
-# already; a directory of mode 0700 beside it, as another app's would be before its own install opens it, does not.
+# /etc/atr-web, the directory above ATR Web Eye's, opens to 0755 as well. An entry beside ATR Web Eye's directory that
+# is private through a 0700 /etc/atr-web alone stops the run, and so does one inside an ATR Web Eye directory that is
+# 0755 already; a directory of mode 0700 beside it, as another app's would be before its own install opens it, does
+# not.
 for case in beside inside sibling; do
     tree="${scratch}/shared-${case}"
     mkdir -p "${tree}/etc"
@@ -294,11 +295,11 @@ for case in beside inside sibling; do
     tree_mode="$(stat -c '%a' "${tree}/etc/atr-web")"
     install_under 022 --root "${tree}" --publish "${publish}" "${TLS[@]}" > "${scratch}/out" 2>&1 && status=0 || status=$?
     if [[ "${case}" == sibling ]]; then
-        check "a private directory beside ATR Eye's does not stop the run" test "${status}" = 0
+        check "a private directory beside ATR Web Eye's does not stop the run" test "${status}" = 0
         check "and it stays 0700 in a 0755 /etc/atr-web" \
             test "$(stat -c '%a' "${tree}/etc/atr-web" "${tree}/etc/atr-web/admin" | tr '\n' ' ')" = "755 700 "
     else
-        check "a readable file ${case} ATR Eye's directory, under a private /etc/atr-web, stops the run" \
+        check "a readable file ${case} ATR Web Eye's directory, under a private /etc/atr-web, stops the run" \
             test "${status}" != 0
         check "the ${case} refusal lists it" grep -q -- "private through its mode alone: .*${listed}" "${scratch}/out"
         check "the ${case} tree keeps /etc/atr-web private" mode_is "${tree_mode}" "${tree}/etc/atr-web"
@@ -341,7 +342,7 @@ for case in readable-key key-copy open-staging; do
 done
 
 # A path of this install that the host already has as a file or a symbolic link stops the run before the first
-# change. A file or a link named eye is the case the mode checks would pass unread: they visit ATR Eye's path as
+# change. A file or a link named eye is the case the mode checks would pass unread: they visit ATR Web Eye's path as
 # a directory, so the run would open a private /etc/atr-web and stop only then. The tree and what a link names are
 # listed before and after the run.
 mkdir "${scratch}/elsewhere"
@@ -454,7 +455,7 @@ held() {
         "$1"
     )
 }
-readonly ACCOUNTS=$'root:x:0:0:root:/root:/bin/bash\natr-web-eye:x:989:989:ATR Eye:/:/usr/sbin/nologin'
+readonly ACCOUNTS=$'root:x:0:0:root:/root:/bin/bash\natr-web-eye:x:989:989:ATR Web Eye:/:/usr/sbin/nologin'
 readonly WITH_CAROL="${ACCOUNTS}"$'\ncarol:x:1001:990::/home/carol:/bin/bash'
 # refusal <group lookup> <account lookup>: the refusal's text in ${scratch}/out, and its status as the result.
 refusal() { held snapshot_group_refusal "$@" > "${scratch}/out" 2>&1; }

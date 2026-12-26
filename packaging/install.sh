@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# install.sh: installs or updates ATR Eye, the read-only app of ATR Web, on an EL host from a checkout whose client and
+# install.sh: installs or updates ATR Web Eye, the read-only app of ATR Web, on an EL host from a checkout whose client and
 # backend are built (README.md). Run as root from the checkout:
 #
 #     sudo bash packaging/install.sh
@@ -233,7 +233,7 @@ port_type() {
         $2 == "tcp" { for (i = 3; i <= NF; i++) { item = $i; sub(",", "", item); if (item == port) print $1 } }'
 }
 
-# ETC_SHARED holds one directory per app; ETC is ATR Eye's. APP_SHARED holds one build per app; APP is ATR Eye's.
+# ETC_SHARED holds one directory per app, and APP_SHARED one build per app; ETC and APP are ATR Web Eye's.
 readonly ETC_SHARED="${root}/etc/atr-web"
 readonly ETC="${ETC_SHARED}/eye"
 readonly APP_SHARED="${root}/usr/local/lib/atr-web"
@@ -381,8 +381,8 @@ fi
 
 # Before the first change too: /etc/atr-web and /etc/atr-web/eye become 0755 below, the first as the path to each app's
 # directory, the second so that clients read the certificates in place. What either holds while it has another mode
-# may be private through that mode alone, so it is checked first: beside ATR Eye's directory an entry stays private
-# only by a mode of its own, a file's 0600 or a directory's 0700, and ATR Eye's directory is read entry by entry,
+# may be private through that mode alone, so it is checked first: beside ATR Web Eye's directory an entry stays private
+# only by a mode of its own, a file's 0600 or a directory's 0700, and ATR Web Eye's directory is read entry by entry,
 # also where its own mode is 0755 already and the mode above it is what kept others out.
 etc_opens=no
 if [[ -d "${ETC_SHARED}" && "$(stat -c '%a' -- "${ETC_SHARED}")" != 755 ]]; then
@@ -755,7 +755,7 @@ regroup_captures /var/lib/atr-web/snapshots atr-web-snapshots \
   atr-web-eye.service reads them through; the files, the units and the secrets are installed. Run install.sh again"
 
 # The directories the apps share take their own label alone, and the label goes down only into the paths this run
-# installs: what another app keeps beside ATR Eye's directory is not this run's to relabel.
+# installs: what another app keeps beside ATR Web Eye's directory is not this run's to relabel.
 restorecon -F -- "${APP_SHARED}" "${ETC_SHARED}" /var/lib/atr-web
 restorecon -RF -- "${APP}" "${LIBEXEC}" "${ETC}" /etc/sysusers.d/atr-web.conf /etc/tmpfiles.d/atr-web.conf \
     /var/lib/atr-web/snapshots

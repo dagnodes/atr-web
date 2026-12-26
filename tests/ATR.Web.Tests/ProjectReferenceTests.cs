@@ -21,8 +21,8 @@ namespace ATR.Web.Tests;
 /// </summary>
 /// <remarks>
 /// <para>The backend does not start a process, and the last tests hold the part of that rule a binary shows. No
-/// assembly of this repository that ATR Eye is published with references the assembly of <see cref="Process"/>,
-/// without which its code names neither that type nor <see cref="ProcessStartInfo"/>. And ATR Eye is published
+/// assembly of this repository that ATR Web Eye is published with references the assembly of <see cref="Process"/>,
+/// without which its code names neither that type nor <see cref="ProcessStartInfo"/>. And ATR Web Eye is published
 /// without the two libraries that start ATR's commands, whether it references them or a dependency does:
 /// <c>DagNodes.ATR.Bindings</c>, the typed command invocation, and the interoperability library under it.
 /// <c>DagNodes.ATR.Contracts</c> is the half of <c>libs/atr-bindings</c> a web host may reference.</para>
@@ -61,36 +61,36 @@ public sealed class ProjectReferenceTests
 
     private static bool IsIn(string directory, string assembly) => File.Exists(Path.Combine(directory, assembly + ".dll"));
 
-    /// <summary>The projects of this repository ATR Eye is published with, itself among them, as the dependency file
-    /// its build writes lists them, and the library's assemblies in either form. The file names a project the host
-    /// references even where no code uses it.</summary>
-    private static List<string> ProjectsOfAtrEye() =>
-        [.. LibrariesOfAtrEye("project").Concat(LibrariesOfAtrEye("package").Where(IsTheLibrarys)).Order(StringComparer.Ordinal)];
+    /// <summary>The projects of this repository ATR Web Eye is published with, itself among them, as the dependency
+    /// file its build writes lists them, and the library's assemblies in either form. The file names a project the
+    /// host references even where no code uses it.</summary>
+    private static List<string> ProjectsOfAtrWebEye() =>
+        [.. LibrariesOfAtrWebEye("project").Concat(LibrariesOfAtrWebEye("package").Where(IsTheLibrarys)).Order(StringComparer.Ordinal)];
 
-    /// <summary>True for an assembly of <c>libs/atr-bindings</c>. It is counted with the projects whether ATR Eye
+    /// <summary>True for an assembly of <c>libs/atr-bindings</c>. It is counted with the projects whether ATR Web Eye
     /// takes it as a project or, once a package replaces the directory, as a package of the same name, so the
-    /// tests over <see cref="ProjectsOfAtrEye"/> keep reading it after that change.</summary>
+    /// tests over <see cref="ProjectsOfAtrWebEye"/> keep reading it after that change.</summary>
     private static bool IsTheLibrarys(string library) => library.StartsWith("DagNodes.ATR.", StringComparison.Ordinal);
 
-    private static JsonDocument DependencyFileOfAtrEye() => JsonDocument.Parse(
+    private static JsonDocument DependencyFileOfAtrWebEye() => JsonDocument.Parse(
         File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, typeof(Program).Assembly.GetName().Name + ".deps.json")));
 
-    /// <summary>The libraries of one type, <c>project</c> or <c>package</c>, in ATR Eye's dependency file, which
+    /// <summary>The libraries of one type, <c>project</c> or <c>package</c>, in ATR Web Eye's dependency file, which
     /// lists what the host references and what each of those references in turn.</summary>
-    private static List<string> LibrariesOfAtrEye(string type)
+    private static List<string> LibrariesOfAtrWebEye(string type)
     {
-        using var document = DependencyFileOfAtrEye();
+        using var document = DependencyFileOfAtrWebEye();
         return [.. document.RootElement.GetProperty("libraries").EnumerateObject()
             .Where(library => library.Value.GetProperty("type").GetString() == type)
             .Select(library => library.Name[..library.Name.IndexOf('/', StringComparison.Ordinal)])
             .Order(StringComparer.Ordinal)];
     }
 
-    /// <summary>The assemblies ATR Eye is published with, by file name without <c>.dll</c>: the runtime assets of
+    /// <summary>The assemblies ATR Web Eye is published with, by file name without <c>.dll</c>: the runtime assets of
     /// every library in its dependency file. A package's name need not be the name of an assembly it carries.</summary>
-    private static List<string> RuntimeAssembliesOfAtrEye()
+    private static List<string> RuntimeAssembliesOfAtrWebEye()
     {
-        using var document = DependencyFileOfAtrEye();
+        using var document = DependencyFileOfAtrWebEye();
         return [.. document.RootElement.GetProperty("targets").EnumerateObject().Single().Value.EnumerateObject()
             .Where(library => library.Value.TryGetProperty("runtime", out _))
             .SelectMany(library => library.Value.GetProperty("runtime").EnumerateObject())
@@ -161,16 +161,16 @@ public sealed class ProjectReferenceTests
     }
 
     [Test]
-    public void AtrEyeIsPublishedWithTheseProjects()
+    public void AtrWebEyeIsPublishedWithTheseProjects()
     {
-        Assert.That(ProjectsOfAtrEye(), Is.EqualTo(new[]
+        Assert.That(ProjectsOfAtrWebEye(), Is.EqualTo(new[]
         {
             "ATR.Web.Eye", Platform, PlatformModel, "ATR.Web.ServiceInterface", ServiceModel, Contracts,
         }));
     }
 
     [Test]
-    public void NoAssemblyOfThisRepositoryThatAtrEyeLoadsReferencesTheAssemblyOfProcess()
+    public void NoAssemblyOfThisRepositoryThatAtrWebEyeLoadsReferencesTheAssemblyOfProcess()
     {
         // Named through the type, so this assembly references it and shows that the question finds a reference.
         var process = typeof(Process).Assembly.GetName().Name!;
@@ -178,7 +178,7 @@ public sealed class ProjectReferenceTests
         {
             Assert.That(process, Is.EqualTo("System.Diagnostics.Process"));
             Assert.That(References(typeof(ProjectReferenceTests).Assembly), Does.Contain(process));
-            foreach (var project in ProjectsOfAtrEye())
+            foreach (var project in ProjectsOfAtrWebEye())
             {
                 Assert.That(References(Assembly.Load(new AssemblyName(project))), Does.Not.Contain(process), project);
             }
@@ -200,18 +200,18 @@ public sealed class ProjectReferenceTests
     }
 
     [Test]
-    public void AtrEyeIsPublishedWithoutALibraryThatStartsCommands()
+    public void AtrWebEyeIsPublishedWithoutALibraryThatStartsCommands()
     {
-        var packages = LibrariesOfAtrEye("package");
-        var assemblies = RuntimeAssembliesOfAtrEye();
+        var packages = LibrariesOfAtrWebEye("package");
+        var assemblies = RuntimeAssembliesOfAtrWebEye();
         using (Assert.EnterMultipleScope())
         {
             // The file lists the packages a package brings in, so a dependency of a dependency is read here too,
             // and the assemblies each one carries, so a package of another name does not bring the bindings in.
             Assert.That(packages, Does.Contain("Serilog.AspNetCore").And.Contain("Serilog"));
             Assert.That(assemblies, Does.Contain("Serilog").And.Contain(Contracts).And.Contain(Platform));
-            Assert.That(packages.Concat(ProjectsOfAtrEye()).Concat(assemblies).Where(StartsCommands), Is.Empty);
-            foreach (var project in ProjectsOfAtrEye())
+            Assert.That(packages.Concat(ProjectsOfAtrWebEye()).Concat(assemblies).Where(StartsCommands), Is.Empty);
+            foreach (var project in ProjectsOfAtrWebEye())
             {
                 Assert.That(References(Assembly.Load(new AssemblyName(project))).Where(StartsCommands), Is.Empty, project);
             }

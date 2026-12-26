@@ -9,7 +9,7 @@ import {
 } from '@dagnodes/atr-web-platform';
 import { routes } from './app.routes';
 
-/** What the platform's pages say of ATR Eye: its name, its key, its unit and the snapshot it reads. */
+/** What the platform's pages say of ATR Web Eye: its name, its key, its unit and the snapshot it reads. */
 const TEXTS: PlatformTexts = {
   application: 'ATR Web Eye',
   keyPurpose: "The reports describe this host's security state, so reading them needs an API key.",

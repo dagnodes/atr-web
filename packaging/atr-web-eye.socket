@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# ATR Eye's listener. systemd opens 127.0.0.1:28626 in the host's network namespace and starts atr-web-eye.service on
+# ATR Web Eye's listener. systemd opens 127.0.0.1:28626 in the host's network namespace and starts atr-web-eye.service on
 # the first connection, passing it the open socket; the service runs with PrivateNetwork=yes and does not open
 # a socket of its own.
 #
@@ -8,7 +8,7 @@
 # nginx_upstream_port_t, which nginx may connect to and an ATR agent session may not; an unlabeled port in this range is
 # unreserved_port_t, which ATR's localipc group opens to agent sessions.
 [Unit]
-Description=ATR Eye: listener for the read-only web view of ATR's reports
+Description=ATR Web Eye: listener for the read-only web view of ATR's reports
 Documentation=https://github.com/dagnodes/atr-web
 
 [Socket]

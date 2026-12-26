@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# ATR Eye's backend: serves the saved snapshots and the SPA as the unprivileged atr-web-eye account, on the socket
+# ATR Web Eye's backend: serves the saved snapshots and the SPA as the unprivileged atr-web-eye account, on the socket
 # atr-web-eye.socket passes it.
 # It only reads /var/lib/atr-web/snapshots and its credentials; every other path is read-only or hidden.
 # Configuration overrides go in a drop-in as Environment= lines (README.md); the addresses are the socket unit's
@@ -14,7 +14,7 @@
 # MemoryDenyWriteExecute is not set: the .NET JIT creates executable mappings at run time, which that filter refuses.
 # ProcSubset=pid is not set: the runtime reads /proc/meminfo for the GC's memory figures.
 [Unit]
-Description=ATR Eye: read-only web view of ATR's reports
+Description=ATR Web Eye: read-only web view of ATR's reports
 Documentation=https://github.com/dagnodes/atr-web
 Requires=atr-web-eye.socket
 After=atr-web-eye.socket

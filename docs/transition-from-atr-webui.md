@@ -1,6 +1,6 @@
 # Move an install from the `atr-webui` names
 
-**Temporary.** This guide is for a host where ATR Eye was installed while its units, account and directories were
+**Temporary.** This guide is for a host where ATR Web Eye was installed while its units, account and directories were
 named `atr-webui`, and for a host where it was installed while the collector saved one run of every report,
 `snapshots/runs/<id>` with one `snapshots/current`, where it now saves one capture per report under
 `snapshots/reports/`. It, the transition block of `packaging/install.sh` and that block's checks in

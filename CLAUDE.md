@@ -149,7 +149,7 @@ library's `src/api/` from it.
 - `DagNodes.ATR.Bindings` will call ATR's commands. It and the interoperability library under it may reference
   `DagNodes.ATR.Contracts`, but not the other way round.
 - A web host is published without those two libraries, even if only a dependency would reference them.
-- No assembly of this repository in ATR Eye references `System.Diagnostics.Process`.
+- No assembly of this repository in ATR Web Eye references `System.Diagnostics.Process`.
 - The tests only keep the projects apart. The systemd unit's sandbox restricts the running service.
 - **Test:** `ProjectReferenceTests`
 
