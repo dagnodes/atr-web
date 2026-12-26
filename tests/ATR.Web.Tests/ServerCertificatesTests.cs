@@ -16,9 +16,12 @@ public sealed class ServerCertificatesTests
     private static readonly TlsHostPolicy Shipped = new(["atr.localhost"], "atr.localhost");
     private static readonly string[] AtrLocalhost = ["atr.localhost"];
 
+    // The host's sentence on where the TLS files come from, as a host other than the application's gives one.
+    private const string HostsSentence = "The test's unit passes them.";
+
     private static ServerCertificate Load(IReadOnlyDictionary<string, string> files, TlsHostPolicy? policy = null,
         bool development = false, DateTimeOffset? now = null) =>
-        ServerCertificates.Load(TestPki.TlsFilesOf(files), policy ?? Shipped, development, now ?? Now);
+        ServerCertificates.Load(TestPki.TlsFilesOf(files), policy ?? Shipped, development, now ?? Now, HostsSentence);
 
     private static void AssertRefused(IReadOnlyDictionary<string, string> files, string reason,
         TlsHostPolicy? policy = null, bool development = false, DateTimeOffset? now = null)
@@ -70,7 +73,8 @@ public sealed class ServerCertificatesTests
 
     [Test]
     public void NoTlsFileStopsTheStartOutsideDevelopment() =>
-        AssertRefused(new Dictionary<string, string>(), "No TLS certificate was passed");
+        AssertRefused(new Dictionary<string, string>(),
+            "No TLS certificate was passed: CREDENTIALS_DIRECTORY holds no tls_ file. The test's unit passes them.");
 
     [Test]
     public void NoTlsFileInDevelopmentDrawsACertificateForTheSessionHost()
@@ -588,7 +592,7 @@ public sealed class ServerCertificatesTests
         });
         try
         {
-            ServerCertificates.Load(tls, Shipped, development: false, Now).Dispose();
+            ServerCertificates.Load(tls, Shipped, development: false, Now, HostsSentence).Dispose();
             Assert.That(passes, Is.True);
         }
         catch (InvalidOperationException) when (!passes)

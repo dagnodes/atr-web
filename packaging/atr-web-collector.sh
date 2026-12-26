@@ -49,7 +49,7 @@
 # inspection, and the next run starts the report again. The single writer is a lock: the run holds flock(2) on
 # LOCK_FILE, in a directory of root's alone outside the snapshot tree (tmpfiles.d), which no unit that reads the
 # snapshots can open and so hold; a second run stops without writing while another holds it. install.sh and the move
-# of docs/install.md take the same lock.
+# of the install guide, "A report the collector refuses", take the same lock.
 #
 # Prune, per report, after the swap: `current` and the newest MIN_RETAINED_CAPTURES captures stay, and a replaced
 # capture stays until REPLACEMENT_GRACE_SECONDS after the start of the capture that replaced it, so a reader that
@@ -62,8 +62,8 @@
 # form, a missing setsid(1) or flock(1), or an unreadable /proc/uptime stops the script with exit 2 before it writes
 # anything.
 #
-# Timeouts (environment, whole seconds from 1 to 99999; docs/configuration.md has the rule they follow beside the
-# unit's TimeoutStartSec): ATR_WEB_TIMEOUT_LAYOUT, ATR_WEB_TIMEOUT_POST_UPGRADE, ATR_WEB_TIMEOUT_ASSETS,
+# Timeouts (environment, whole seconds from 1 to 99999; the guide "Configuration" has the rule they follow beside
+# the unit's TimeoutStartSec): ATR_WEB_TIMEOUT_LAYOUT, ATR_WEB_TIMEOUT_POST_UPGRADE, ATR_WEB_TIMEOUT_ASSETS,
 # ATR_WEB_TIMEOUT_STATUS, ATR_WEB_TIMEOUT_AUDIT, ATR_WEB_TIMEOUT_VERSION, and ATR_WEB_TIMEOUT_KILL_AFTER, the seconds
 # from SIGTERM to SIGKILL. DEFAULT_TIMEOUTS has the values that apply without them.
 #

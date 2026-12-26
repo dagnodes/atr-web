@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- How the applications of ATR Web are installed and run: the names of an installation and the sentences that
+       tell an operator where a missing thing comes from. References ATR.Web.Platform and no other project. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ATR.Web.Platform\ATR.Web.Platform.csproj" />
+  </ItemGroup>
+</Project>

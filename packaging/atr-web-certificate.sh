@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # atr-web-certificate.sh: ATR Web's certificate directory, /etc/atr-web/eye/ws-certs.d, which holds the certificates
-# the service may present, in Cockpit's form (README.md, "HTTPS and certificates"). install.sh installs this script
+# the service may present, in Cockpit's form (the guide "HTTPS and certificates"). install.sh installs this script
 # and calls it; as root on the installed tree:
 #
 #     sudo /usr/local/libexec/atr-web/atr-web-certificate.sh check
@@ -74,7 +74,7 @@
 # Options:
 #
 #   --root DIR          act on DIR/etc/atr-web/eye instead of /etc/atr-web/eye (tests/packaging)
-#   --credentials DIR   act on a development credentials directory (docs/development.md): the set is written as
+#   --credentials DIR   act on a development credentials directory (the development guide): the set is written as
 #                       tls_0-self-signed.cert, tls_0-self-signed.key and tls_0-self-signed-ca.pem, the names
 #                       systemd gives the files of LoadCredential=tls:<directory>, and is owned by the caller
 #   --lock-fd N         the caller (install.sh) holds the lock on descriptor N; without it the script takes the lock
@@ -1514,9 +1514,9 @@ fail() {
 # check_inventory: every entry of the directory the service does not use, and the hygiene of every stored file: a
 # key is 0600 and its writer's, one private key in PEM; a .cert and a -ca.pem hold certificates alone. An unsafe file
 # of a pair that is not selected fails as well, since the directory is readable. On the installed tree, clients read
-# the public files in place (README.md), so a directory or a public file that others cannot read is a warning naming
-# the mode to set: the service reads them either way, and the script does not change an operator's file. A development
-# credentials directory stays private.
+# the public files in place (the guide "HTTPS and certificates"), so a directory or a public file that others cannot
+# read is a warning naming the mode to set: the service reads them either way, and the script does not change an
+# operator's file. A development credentials directory stays private.
 check_inventory() {
     local path name kind labels mode owner expected_owner key_rule
     if [[ "${owned_by_root}" == yes ]]; then
@@ -1597,7 +1597,7 @@ cmd_check() {
     recover
     [[ -d "${CERT_DIR}" ]] || die "${CERT_DIR} does not exist: generate creates it, or the operator's pair goes there"
     select_pair || die "${CERT_DIR} holds no certificate: atr-web-certificate.sh generate writes one, or the
-  operator copies a pair there (README.md)"
+  operator copies a pair there (the guide \"HTTPS and certificates\", An operator's pair)"
     local cert key ca
     cert="${CERT_DIR}/${PREFIX}${selected_base}.cert" key="${CERT_DIR}/${PREFIX}${selected_base}.key"
     ca="${CERT_DIR}/${PREFIX}${selected_base}-ca.pem"

@@ -1,4 +1,5 @@
 using ATR.Web.Eye.Configure;
+using ATR.Web.Hosting;
 using ATR.Web.Platform.Configure;
 using ATR.Web.Platform.Endpoints;
 using ATR.Web.ServiceInterface.Endpoints;
@@ -51,10 +52,7 @@ public sealed class Program
         builder.AddOpenApiDocument();
         builder.AddErrors();
         builder.AddSnapshots();
-        builder.AddAccess();
-        builder.AddHostCheck();
-        builder.AddTls();
-        builder.AddListen();
+        builder.AddWebHosting(Installation.Eye);
 
         var app = builder.Build();
         app.UseSecurityHeaders();

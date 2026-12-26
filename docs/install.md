@@ -16,7 +16,7 @@ An update replaces the installed build in one step, so the service's path always
 `python3` where it does not (EL9). It stops before its first change on a host that has neither.
 
 `dotnet publish` adds to a directory and removes nothing from it, and `install.sh` installs all of `publish/`, so
-a directory that a build under another name filled (`ATR.WebUI.dll`) would carry its files onto the host.
+the `rm -rf` keeps a file that an earlier publish left there off the host.
 
 ```bash
 sudo bash packaging/install.sh --tls-org DagNodes --tls-unit PROD
@@ -58,14 +58,14 @@ carries the app's name:
 
 | Name | Holds |
 |---|---|
-| `atr-web-eye.socket`, `atr-web-eye.service` | ATR Eye's listener and backend, which runs as the account `atr-web-eye` |
+| `atr-web-eye.socket`, `atr-web-eye.service` | ATR Web Eye's listener and backend, which runs as the account `atr-web-eye` |
 | `atr-web-collector.timer`, `atr-web-collector.service` | the root collector that saves the snapshots |
 | `/var/lib/atr-web/snapshots` | the snapshots, which the collector writes and each app reads |
 | `/run/atr-web` | the collector's lock, `collector.lock`, root's alone and made again at boot |
-| `/etc/atr-web/eye` | ATR Eye's API keys, session key and certificate directory |
-| `/usr/local/lib/atr-web/eye` | ATR Eye's published build |
+| `/etc/atr-web/eye` | ATR Web Eye's API keys, session key and certificate directory |
+| `/usr/local/lib/atr-web/eye` | ATR Web Eye's published build |
 | `/usr/local/libexec/atr-web` | the collector and the certificate script |
-| `~/.config/atr-web/eye/api-key` | the operator's API key for ATR Eye |
+| `~/.config/atr-web/eye/api-key` | the operator's API key for ATR Web Eye |
 | `/etc/sysusers.d/atr-web.conf`, `/etc/tmpfiles.d/atr-web.conf` | the account, the group and the snapshot directory |
 
 ## The group that reads the snapshots

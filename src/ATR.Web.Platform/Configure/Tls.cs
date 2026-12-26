@@ -16,16 +16,19 @@ public static partial class Tls
     /// <see cref="TimeProvider"/>'s time (<see cref="ServerCertificates.Load"/>). It is loaded once, when the host
     /// starts: a hosted service resolves it, so a host without a usable certificate does not start, on the test
     /// server too, where Kestrel does not run. A test registers its own <see cref="TlsFiles"/> before
-    /// <c>Program.Build</c>, so its pairs never touch a disk.
+    /// <c>Program.Build</c>, so its pairs never touch a disk. <paramref name="missingCertificateHint"/> ends the
+    /// message of a start without a TLS file: the caller's sentence on where the files come from.
     /// </summary>
-    public static WebApplicationBuilder AddTls(this WebApplicationBuilder builder)
+    public static WebApplicationBuilder AddTls(this WebApplicationBuilder builder, string missingCertificateHint)
     {
+        ArgumentNullException.ThrowIfNull(missingCertificateHint);
         builder.Services.TryAddSingleton(services =>
             CredentialFiles.ListTlsFiles(services.GetRequiredService<IOptions<CredentialsOptions>>().Value.Directory));
         builder.Services.AddSingleton(services => ServerCertificates.Load(services.GetRequiredService<TlsFiles>(),
             services.GetRequiredService<TlsHostPolicy>(),
             services.GetRequiredService<IHostEnvironment>().IsDevelopment(),
-            services.GetRequiredService<TimeProvider>().GetUtcNow()));
+            services.GetRequiredService<TimeProvider>().GetUtcNow(),
+            missingCertificateHint));
         builder.Services.AddHostedService<CertificateAtStart>();
         builder.Services.AddHostedService<CertificateExpiryWatch>();
         return builder;
@@ -162,7 +165,7 @@ public static partial class Tls
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "Presenting a certificate drawn at start, {Subject}, SHA-256 "
             + "{Fingerprint}: no TLS file was passed, so no client can verify it and it changes at every start; "
-            + "docs/development.md generates a set that lasts")]
+            + "atr-web-certificate.sh generate --credentials writes a set that lasts")]
         private static partial void LogEphemeral(ILogger logger, string subject, string fingerprint);
     }
 }

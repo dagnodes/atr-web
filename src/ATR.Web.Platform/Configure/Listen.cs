@@ -27,7 +27,8 @@ internal sealed class ListenOptions
     public string Url { get; set; } = "";
 
     /// <summary>Accepts an address outside loopback in <see cref="Url"/>. Report bodies describe the host's security
-    /// posture, and such an address is the operator's to qualify (README.md), so this is off by default.</summary>
+    /// posture, and such an address is the operator's to qualify (docs/https-and-certificates.md), so this is off by
+    /// default.</summary>
     public bool AllowNonLoopback { get; set; }
 }
 
@@ -92,7 +93,7 @@ public static class Listen
     }
 
     /// <summary>
-    /// Makes Kestrel's endpoints every socket systemd passes (<c>atr-web-eye.socket</c>, with the addresses its drop-ins
+    /// Makes Kestrel's endpoints every socket systemd passes (the host's socket unit, with the addresses its drop-ins
     /// add), or, without one, the address <c>Listen:Url</c> names, which is validated on start either way. An endpoint
     /// configured through Kestrel itself would listen beside them without this check, so a <c>Kestrel:Endpoints</c>
     /// section fails validation; an endpoint configured in code replaces <c>Urls</c> and <c>ASPNETCORE_URLS</c>.
@@ -105,9 +106,14 @@ public static class Listen
     /// <c>ASPNETCORE_FORWARDEDHEADERS_ENABLED</c> is true, and with that switch from any client, since it drops its
     /// own limit to loopback proxies: a start with that setting is refused.
     /// </para>
+    /// <para><paramref name="unsupportedKestrelEndpointsHint"/> ends the message of a start with a
+    /// <c>Kestrel:Endpoints</c> section: the caller's sentence on how the installed service is given another
+    /// address.</para>
     /// </summary>
-    public static WebApplicationBuilder AddListen(this WebApplicationBuilder builder)
+    public static WebApplicationBuilder AddListen(this WebApplicationBuilder builder,
+        string unsupportedKestrelEndpointsHint)
     {
+        ArgumentNullException.ThrowIfNull(unsupportedKestrelEndpointsHint);
         var kestrelEndpoints = builder.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any();
         // preferHostingUrls makes Kestrel bind the hosting URLs (urls, ASPNETCORE_URLS) in place of the endpoints
         // configured below, without TLS. Kestrel reads "true" in any letter case, and "1".
@@ -122,7 +128,7 @@ public static class Listen
             .BindConfiguration(ListenOptions.Section)
             .ValidateDataAnnotations()
             .Validate(_ => !kestrelEndpoints,
-                "Kestrel:Endpoints is not supported; set Listen:Url, or add a ListenStream in a drop-in of atr-web-eye.socket.")
+                $"Kestrel:Endpoints is not supported: set Listen:Url. {unsupportedKestrelEndpointsHint}")
             .Validate(_ => !preferHostingUrls,
                 "preferHostingUrls is not supported: it would replace the HTTPS listeners with the hosting URLs.")
             .Validate(_ => !forwardedHeaders,

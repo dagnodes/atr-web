@@ -90,6 +90,12 @@
           "Serilog": "4.2.0"
         }
       },
+      "atr.web.hosting": {
+        "type": "Project",
+        "dependencies": {
+          "ATR.Web.Platform": "[1.0.0, )"
+        }
+      },
       "atr.web.platform": {
         "type": "Project",
         "dependencies": {

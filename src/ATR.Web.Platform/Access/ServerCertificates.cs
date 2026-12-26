@@ -105,7 +105,7 @@ public sealed class ServerCertificate : IDisposable
 
 /// <summary>
 /// The certificate directory in the form <c>packaging/atr-web-certificate.sh</c> writes and checks, read from the
-/// credentials systemd passes: <c>LoadCredential=tls:/etc/atr-web/eye/ws-certs.d</c> gives each file of the directory
+/// credentials systemd passes: <c>LoadCredential=tls:&lt;certificate directory&gt;</c> gives each file of the directory
 /// as <c>tls_&lt;file name&gt;</c>. A file counts when its name is <c>&lt;base&gt;.cert</c>, <c>&lt;base&gt;.key</c>
 /// or <c>&lt;base&gt;-ca.pem</c>, the base matching <c>[A-Za-z0-9][A-Za-z0-9.-]{0,63}</c>. systemd loads the directory
 /// recursively and names a file below it after its path, <c>/</c> turned into <c>_</c>, so a name with <c>_</c> never
@@ -200,8 +200,11 @@ public static partial class ServerCertificates
     /// (<see cref="CreateEphemeral"/>) and every other environment stops. Otherwise the selected pair is loaded and
     /// checked, in Development too: TLS files that do not make a pair, or a pair that fails a check, stop the start.
     /// Throws <see cref="InvalidOperationException"/>, whose message names the file and the check, and never a key.
+    /// <paramref name="missingCertificateHint"/> is the caller's sentence on where the TLS files come from, which ends
+    /// the message of a start without one.
     /// </summary>
-    public static ServerCertificate Load(TlsFiles files, TlsHostPolicy policy, bool development, DateTimeOffset now)
+    public static ServerCertificate Load(TlsFiles files, TlsHostPolicy policy, bool development, DateTimeOffset now,
+        string missingCertificateHint)
     {
         ArgumentNullException.ThrowIfNull(files);
         ArgumentNullException.ThrowIfNull(policy);
@@ -209,9 +212,8 @@ public static partial class ServerCertificates
         {
             return development
                 ? CreateEphemeral(policy, now)
-                : throw new InvalidOperationException("No TLS certificate was passed: CREDENTIALS_DIRECTORY holds no "
-                    + "tls_ file. atr-web-eye.service loads /etc/atr-web/eye/ws-certs.d with LoadCredential=tls:, where "
-                    + "install.sh or atr-web-certificate.sh generate puts the generated pair.");
+                : throw new InvalidOperationException(
+                    $"No TLS certificate was passed: CREDENTIALS_DIRECTORY holds no tls_ file. {missingCertificateHint}");
         }
 
         var selection = Select(files.Names) ?? throw new InvalidOperationException(

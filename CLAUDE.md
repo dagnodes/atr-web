@@ -50,7 +50,7 @@ ATR Web is a read-only local web UI. It shows the security state that Agent Tool
 - `Host` is checked against `AllowedHosts` before routing.
 - Forwarded headers are not used.
 - No `appsettings` key can loosen any of these.
-- **Code:** `Configure/Listen.cs` and `Configure/Hosts.cs` in `src/ATR.Web.Platform`
+- **Code:** `src/ATR.Web.Platform/Configure/Listen.cs` and `src/ATR.Web.Platform/Configure/Hosts.cs`
 
 ### No privilege change to make something work
 
@@ -70,7 +70,7 @@ ATR Web is a read-only local web UI. It shows the security state that Agent Tool
   |---|---|
   | API key | its prefix |
   | request path | the matched route, not the path |
-  | request method and headers | what `Access/LogText.cs` allows |
+  | request method and headers | what `src/ATR.Web.Platform/Access/LogText.cs` allows |
   | the framework's `RequestPath` | not logged |
   | ASP.NET Core events below Warning | dropped in code |
 
@@ -93,7 +93,8 @@ The solution is `ATR.Web.slnx`. A project's directory and namespace have the pro
 
 | Project | Purpose | References |
 |---|---|---|
-| `ATR.Web.Eye` | the host; `Program.cs` has an explicit `Main` | Platform, ServiceInterface, ServiceModel |
+| `ATR.Web.Eye` | the host; `Program.cs` has an explicit `Main` | Hosting, Platform, ServiceInterface, ServiceModel |
+| `ATR.Web.Hosting` | how every application is installed and run, without ATR types | Platform |
 | `ATR.Web.Platform` | what any host needs, without ATR types | PlatformModel |
 | `ATR.Web.PlatformModel` | shared envelope types; requests, results and responses of the session | none |
 | `ATR.Web.ServiceInterface` | the reports feature | Platform, PlatformModel, ServiceModel, `DagNodes.ATR.Contracts` |
@@ -107,7 +108,8 @@ Where to find things:
 
 | Path | Contents |
 |---|---|
-| `src/ATR.Web.Eye/` | composes the platform's `Configure/*` and the reports; `Configure/Snapshots.cs`, `appsettings*.json` |
+| `src/ATR.Web.Eye/` | composes the hosting, the platform's `Configure/*` and the reports; `Configure/Snapshots.cs`, `Configure/Installation.cs`, `appsettings*.json` |
+| `src/ATR.Web.Hosting/` | `WebInstallation`, the sentences that name an installation, `AddWebHosting` |
 | `src/ATR.Web.Eye/wwwroot/` | the client's build output; not committed |
 | `src/ATR.Web.Platform/Access/` | access gate, API keys, session tokens, request limit, host check, certificate checks |
 | `src/ATR.Web.Platform/Errors/` | the error writer and the exception mapping |
@@ -128,19 +130,43 @@ Where to find things:
 | `tests/packaging/` | shell tests of `packaging/` and `selinux/policy/` |
 | `tests/fixtures/` | the snapshots that the NUnit tests read |
 
-`scripts/derive-openapi.mjs` cuts one document for each library from `openapi.json`, and `ng-openapi-gen` generates the
-library's `src/api/` from it.
+`src/ATR.Web.Client/scripts/derive-openapi.mjs` cuts one document for each library from `openapi.json`, and
+`ng-openapi-gen` generates the library's `src/api/` from it.
 
 ### ATR types stay in the reports feature and the host
 
-- `ATR.Web.Platform` and `ATR.Web.PlatformModel` reference no project that contains an ATR type.
+- `ATR.Web.Platform`, `ATR.Web.PlatformModel` and `ATR.Web.Hosting` reference no project that contains an ATR type.
 - Only the reports feature and the host name a report, a snapshot or a record.
 - **Test:** `ProjectReferenceTests`
+
+### The platform and the hosting name no application
+
+- `ATR.Web.Platform`, `ATR.Web.PlatformModel`, `ATR.Web.Hosting` and the client's platform library do not name
+  ATR Web Eye, its units, its account or its directories.
+- An application states its units and its certificate directory in a `WebInstallation`. `ATR.Web.Hosting` writes the
+  sentences that name them, and each registration of the platform takes the one sentence it needs.
+- The client's platform library takes its texts from `PLATFORM_TEXTS`.
+- ATR Web Eye's names are in `src/ATR.Web.Eye/Configure/Installation.cs`, and its client texts in
+  `src/ATR.Web.Client/projects/eye/src/app/app.config.ts`.
+- **Test:** `ProjectReferenceTests.ThePlatformNamesNoApplication`
+
+### What holds a hard rule stays in the platform
+
+- `ATR.Web.Hosting` composes the platform's registrations and words the messages of an installation.
+- The listener, the sockets that systemd passes, the credentials and the access gate are the platform's code.
+- **Test:** `ProjectReferenceTests.TheHostingReferencesThePlatformAlone`
+
+### A file that reaches a host names a guide by its title
+
+- The units, the collector, the certificate script, `tmpfiles.d` and the backend's messages are read on a host that
+  has no checkout. They name a guide as `the guide "Configuration"` or say what to do, and do not cite `docs/`.
+- `packaging/install.sh` runs from the checkout, so it may cite a path.
 
 ### `libs/atr-bindings/` does not depend on this repository
 
 - It contains no type name and no path from the rest of the repository.
-- The reports feature maps the library's types to the API's types, in `Records/RecordMapping.cs`.
+- The reports feature maps the library's types to the API's types, in
+  `src/ATR.Web.ServiceInterface/Records/RecordMapping.cs`.
 - **Why:** A package is meant to replace the library. Its `README.md` lists what it still takes from the repository root.
 
 ### The web host contains no code that starts a process
@@ -149,7 +175,7 @@ library's `src/api/` from it.
 - `DagNodes.ATR.Bindings` will call ATR's commands. It and the interoperability library under it may reference
   `DagNodes.ATR.Contracts`, but not the other way round.
 - A web host is published without those two libraries, even if only a dependency would reference them.
-- No assembly of this repository in ATR Eye references `System.Diagnostics.Process`.
+- No assembly of this repository in ATR Web Eye references `System.Diagnostics.Process`.
 - The tests only keep the projects apart. The systemd unit's sandbox restricts the running service.
 - **Test:** `ProjectReferenceTests`
 
@@ -266,8 +292,8 @@ clients. A rule's number is stable, and numbers may have gaps. Link a number whe
 - Use the platform's `ownValue` to look up a value that comes from a response or from the address. Do not index the
   record.
 - Show an unknown value as unknown, together with the value. The service can be newer than the client in an open tab.
-- Shared styles are only in `projects/platform/src/styles.css`: Tailwind and the base rules, such as the pointer over
-  a button. Each application's `styles.css` imports that file.
+- Shared styles are only in `src/ATR.Web.Client/projects/platform/src/styles.css`: Tailwind and the base rules, such
+  as the pointer over a button. Each application's `styles.css` imports that file.
 
 ## Commands
 

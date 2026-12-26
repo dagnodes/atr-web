@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { ErrorList, ErrorPage, PLATFORM_TEXTS } from '@dagnodes/atr-web-platform';
 import { appConfig } from './app.config';
 
-/** ATR Eye's texts on the platform's error page, under the providers the application starts with. */
+/** ATR Web Eye's texts on the platform's error page, under the providers the application starts with. */
 describe('appConfig', () => {
   async function errorPage(code: string) {
     TestBed.configureTestingModule({ providers: appConfig.providers });

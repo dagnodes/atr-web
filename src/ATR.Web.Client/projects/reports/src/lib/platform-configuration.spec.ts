@@ -27,7 +27,7 @@ const TEXTS: PlatformTexts = {
 };
 
 /**
- * The platform as an application other than ATR Eye configures it: one base address for the session client and the
+ * The platform as an application other than ATR Web Eye configures it: one base address for the session client and the
  * reports client, routes and texts of its own, each other than the default.
  */
 describe('the platform configured by an application', () => {

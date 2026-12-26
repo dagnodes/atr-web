@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# install.sh: installs or updates ATR Eye, the read-only app of ATR Web, on an EL host from a checkout whose client and
-# backend are built (README.md). Run as root from the checkout:
+# install.sh: installs or updates ATR Web Eye, the read-only app of ATR Web, on an EL host from a checkout whose client
+# and backend are built (docs/install.md). Run as root from the checkout:
 #
 #     sudo bash packaging/install.sh
 #
@@ -22,12 +22,12 @@
 #     loads the module that declares it, selinux/policy/nginx_upstream.cil, where the host has no module of that
 #     name. Both are the first changes it makes: when either fails, the script stops before it installs a file
 #   - sets up the certificate directory, /etc/atr-web/eye/ws-certs.d, with packaging/atr-web-certificate.sh, which it
-#     installs beside the collector. Where the directory does not exist (a first install, or the upgrade from a
-#     build without HTTPS) the script generates a root and a leaf, and needs --tls-org and --tls-unit for their
-#     subjects; where it holds a pair, the pair stays and is checked; where it holds no pair, the run stops and says
-#     how to put one there. A pair that fails the check stops the run before the application directory is
-#     exchanged, so the previous build and units stay in place. /etc/atr-web/eye becomes 0755, so that clients read
-#     the public files in place, after a check that every entry it holds while still 0700 is private by its own mode
+#     installs beside the collector. Where the directory does not exist, as on a first install, the script generates
+#     a root and a leaf, and needs --tls-org and --tls-unit for their subjects; where it holds a pair, the pair stays
+#     and is checked; where it holds no pair, the run stops and says how to put one there. A pair that fails the
+#     check stops the run before the application directory is exchanged, so the previous build and units stay in
+#     place. /etc/atr-web/eye becomes 0755, so that clients read the public files in place, after a check that every
+#     entry it holds while still 0700 is private by its own mode
 #   - creates the service's two secrets where /etc/atr-web/eye lacks them, and never replaces one that is there:
 #       session-key  32 random bytes that sign the browser's session cookie. Replacing the file and restarting the
 #                    service signs every browser out.
@@ -186,9 +186,9 @@ if [[ -z "${root}" ]]; then
     done
 fi
 [[ -f "${publish}/ATR.Web.Eye.dll" ]] \
-    || die "${publish}/ATR.Web.Eye.dll not found; run dotnet publish first (README.md)"
+    || die "${publish}/ATR.Web.Eye.dll not found; run dotnet publish first (docs/install.md)"
 [[ -f "${publish}/wwwroot/index.html" ]] \
-    || die "${publish}/wwwroot/index.html not found; build the client before dotnet publish (README.md)"
+    || die "${publish}/wwwroot/index.html not found; build the client before dotnet publish (docs/install.md)"
 [[ -f "${CERT_SCRIPT}" ]] || die "${CERT_SCRIPT} not found; nothing was changed"
 
 # The operator an API key is for: the account that ran sudo, or root in a root shell. The name is the key's first
@@ -233,7 +233,7 @@ port_type() {
         $2 == "tcp" { for (i = 3; i <= NF; i++) { item = $i; sub(",", "", item); if (item == port) print $1 } }'
 }
 
-# ETC_SHARED holds one directory per app; ETC is ATR Eye's. APP_SHARED holds one build per app; APP is ATR Eye's.
+# ETC_SHARED holds one directory per app, and APP_SHARED one build per app; ETC and APP are ATR Web Eye's.
 readonly ETC_SHARED="${root}/etc/atr-web"
 readonly ETC="${ETC_SHARED}/eye"
 readonly APP_SHARED="${root}/usr/local/lib/atr-web"
@@ -381,8 +381,8 @@ fi
 
 # Before the first change too: /etc/atr-web and /etc/atr-web/eye become 0755 below, the first as the path to each app's
 # directory, the second so that clients read the certificates in place. What either holds while it has another mode
-# may be private through that mode alone, so it is checked first: beside ATR Eye's directory an entry stays private
-# only by a mode of its own, a file's 0600 or a directory's 0700, and ATR Eye's directory is read entry by entry,
+# may be private through that mode alone, so it is checked first: beside ATR Web Eye's directory an entry stays private
+# only by a mode of its own, a file's 0600 or a directory's 0700, and ATR Web Eye's directory is read entry by entry,
 # also where its own mode is 0755 already and the mode above it is what kept others out.
 etc_opens=no
 if [[ -d "${ETC_SHARED}" && "$(stat -c '%a' -- "${ETC_SHARED}")" != 755 ]]; then
@@ -463,11 +463,11 @@ case "${cert_state%%$'\n'*}" in
             die "an earlier first generation stopped, and its set is no longer intact or valid; nothing was changed.
   sudo bash ${CERT_SCRIPT} generate withdraws it and changes nothing else; then run install.sh again"
         fi
-        # A first install, or the upgrade from a build without HTTPS: the generated set, whose inputs and tools the
-        # dry run checks now.
+        # No certificate directory, as on a first install: the generated set, whose inputs and tools the dry run
+        # checks before the first change.
         certificate_step=generate
         dry_run="$(cert generate --dry-run "${tls_args[@]}" 2>&1)" || die "${dry_run}
-  Nothing was changed; a first install passes --tls-org and --tls-unit to name the root (README.md)"
+  Nothing was changed; a first install passes --tls-org and --tls-unit to name the root (docs/install.md)"
         ;;
     "pair "*)
         certificate_step=check
@@ -479,8 +479,8 @@ case "${cert_state%%$'\n'*}" in
     none)
         die "${CERT_DIR} holds no certificate. The directory is the record that TLS was set up, so its loss is not
   answered with a new root unasked: ${INSTALLED_CERT_SCRIPT} generate --tls-org ORG --tls-unit UNIT puts
-  a generated pair there, or the operator copies a pair there (README.md); then run install.sh again. Nothing was
-  changed"
+  a generated pair there, or the operator copies a pair there (docs/https-and-certificates.md); then run install.sh
+  again. Nothing was changed"
         ;;
     partial)
         die "${CERT_DIR} holds a key or a root of the generated set without its certificate, which is no pair: move
@@ -755,7 +755,7 @@ regroup_captures /var/lib/atr-web/snapshots atr-web-snapshots \
   atr-web-eye.service reads them through; the files, the units and the secrets are installed. Run install.sh again"
 
 # The directories the apps share take their own label alone, and the label goes down only into the paths this run
-# installs: what another app keeps beside ATR Eye's directory is not this run's to relabel.
+# installs: what another app keeps beside ATR Web Eye's directory is not this run's to relabel.
 restorecon -F -- "${APP_SHARED}" "${ETC_SHARED}" /var/lib/atr-web
 restorecon -RF -- "${APP}" "${LIBEXEC}" "${ETC}" /etc/sysusers.d/atr-web.conf /etc/tmpfiles.d/atr-web.conf \
     /var/lib/atr-web/snapshots
@@ -853,8 +853,8 @@ remaining_steps() {
         | sed -n 's/^ *DNS://p')
 
     # The operator pastes the lines below into a shell of their own account, so each command that needs root carries
-    # sudo, as README.md has it. journalctl is one of them: for an account outside the journal's groups it prints that
-    # account's entries alone, which reads as "no warning" when the units logged one.
+    # sudo, as docs/install.md has it. journalctl is one of them: for an account outside the journal's groups it
+    # prints that account's entries alone, which reads as "no warning" when the units logged one.
     # A report the collector refuses is named here, with the move that keeps its captures: flock(1) on the collector's
     # lock waits for a collection that holds it, and the date names a destination no earlier move took. The next
     # collection then starts the report again. The reports are judged under that lock, since a collection passes

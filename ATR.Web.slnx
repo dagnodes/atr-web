@@ -17,6 +17,7 @@
     <Project Path="libs/atr-bindings/tests/DagNodes.ATR.Contracts.Tests/DagNodes.ATR.Contracts.Tests.csproj" />
   </Folder>
   <Project Path="src/ATR.Web.Eye/ATR.Web.Eye.csproj" />
+  <Project Path="src/ATR.Web.Hosting/ATR.Web.Hosting.csproj" />
   <Project Path="src/ATR.Web.Platform/ATR.Web.Platform.csproj" />
   <Project Path="src/ATR.Web.PlatformModel/ATR.Web.PlatformModel.csproj" />
   <Project Path="src/ATR.Web.ServiceInterface/ATR.Web.ServiceInterface.csproj" />

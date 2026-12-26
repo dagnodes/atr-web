@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Derives the OpenAPI document of each library of this workspace from ATR Eye's `openapi.json`, which stays the one
+// Derives the OpenAPI document of each library of this workspace from ATR Web Eye's `openapi.json`, which stays the one
 // document the backend's snapshot test writes, into `tmp/openapi/<library>.json` for ng-openapi-gen (`npm run api`).
 //
 //   node scripts/derive-openapi.mjs

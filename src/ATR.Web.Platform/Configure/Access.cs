@@ -15,9 +15,13 @@ public static partial class Access
     /// directory <c>CREDENTIALS_DIRECTORY</c> names, where systemd puts the unit's <c>LoadCredential=</c> files.
     /// Both are read when the host starts, and the host does not start without the directory, with a key file that
     /// does not hold a key, or with a session key under 32 bytes.
+    /// <paramref name="missingCredentialsDirectoryHint"/> ends the message of a start without the variable: the
+    /// caller's sentence on what sets it.
     /// </summary>
-    public static WebApplicationBuilder AddAccess(this WebApplicationBuilder builder)
+    public static WebApplicationBuilder AddAccess(this WebApplicationBuilder builder,
+        string missingCredentialsDirectoryHint)
     {
+        ArgumentNullException.ThrowIfNull(missingCredentialsDirectoryHint);
         builder.Services.AddOptions<BrowserSessionOptions>()
             .BindConfiguration(BrowserSessionOptions.Section)
             .ValidateDataAnnotations()
@@ -31,6 +35,8 @@ public static partial class Access
             .Configure<IConfiguration>((options, configuration) =>
                 options.Directory = configuration["CREDENTIALS_DIRECTORY"] ?? "")
             .ValidateDataAnnotations()
+            .Validate(options => options.Directory.Length > 0,
+                $"CREDENTIALS_DIRECTORY is not set: {missingCredentialsDirectoryHint}")
             .Validate(options => options.Directory.Length == 0 || Path.IsPathFullyQualified(options.Directory),
                 "CREDENTIALS_DIRECTORY must be an absolute path.")
             .ValidateOnStart();
