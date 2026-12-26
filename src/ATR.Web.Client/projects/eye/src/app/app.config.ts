@@ -17,7 +17,7 @@ const TEXTS: PlatformTexts = {
   errors: {
     '0': 'No complete answer arrived from the service. Check that atr-web-eye is running.',
     '503':
-      'The report snapshot could not be read. Check the snapshot timer and the snapshot directory.',
+      'The report snapshot could not be read. Check atr-web-collector.timer and the snapshot directory.',
   },
   homeLink: 'Back to the overview',
 };

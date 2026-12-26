@@ -19,7 +19,7 @@ public enum AtrReportVerdict
     /// <summary>Exit 1 or any exit status not listed here.</summary>
     Failed = 5,
 
-    /// <summary>No snapshot holds this report.</summary>
+    /// <summary>The report has no capture.</summary>
     NotCollected = 6,
 
     /// <summary>The saved files break their contract; <c>snapshotErrorCode</c> names how.</summary>
