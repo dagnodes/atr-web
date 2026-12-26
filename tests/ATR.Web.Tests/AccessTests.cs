@@ -166,6 +166,7 @@ public sealed class AccessTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(anonymous.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(anonymous.Headers.WwwAuthenticate.ToString(), Is.EqualTo("ApiKey realm=\"atr-web\""));
             Assert.That(withKey.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         }
     }

@@ -31,7 +31,7 @@ public sealed class SessionTokens
     // 9999-12-31T23:59:59Z, the last second DateTimeOffset holds.
     private const long MaxUnixSeconds = 253_402_300_799;
 
-    private static readonly byte[] Label = "atr-webui session v1\n"u8.ToArray();
+    private static readonly byte[] Label = "atr-web session v1\n"u8.ToArray();
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {

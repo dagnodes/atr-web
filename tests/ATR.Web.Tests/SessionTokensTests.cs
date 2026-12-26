@@ -17,7 +17,7 @@ public sealed class SessionTokensTests
     private static string Sign(byte[] key, string json)
     {
         var payload = Encoding.UTF8.GetBytes(json);
-        byte[] labelled = [.. "atr-webui session v1\n"u8, .. payload];
+        byte[] labelled = [.. "atr-web session v1\n"u8, .. payload];
         return Base64Url.EncodeToString(payload) + "." + Base64Url.EncodeToString(HMACSHA256.HashData(key, labelled));
     }
 

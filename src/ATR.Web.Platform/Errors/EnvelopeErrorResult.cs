@@ -12,6 +12,10 @@ namespace ATR.Web.Platform.Errors;
 /// </summary>
 public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
 {
+    /// <summary>The challenge of a 401: the scheme and the realm a client reads, so the value is not changed once
+    /// published. The realm is the product's, which the applications share, and not one application's.</summary>
+    private const string ApiKeyChallenge = "ApiKey realm=\"atr-web\"";
+
     private readonly ResponseStatus _status;
     private readonly (string Name, string Value)? _header;
     private readonly LogLevel? _logLevel;
@@ -61,7 +65,7 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
     /// <summary>401 <c>Unauthorized</c>: no credential, or one that is not accepted. The challenge names the
     /// scheme a script answers with; a browser does not prompt for a scheme it does not know.</summary>
     public static EnvelopeErrorResult Unauthorized(string message) => FromStatus(StatusCodes.Status401Unauthorized, message,
-        ("WWW-Authenticate", "ApiKey realm=\"atr-webui\""));
+        ("WWW-Authenticate", ApiKeyChallenge));
 
     /// <summary>403 <c>Forbidden</c>: a request that is not a GET and did not come from the service's own
     /// pages.</summary>
