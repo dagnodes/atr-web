@@ -295,6 +295,13 @@ clients. A rule's number is stable, and numbers may have gaps. Link a number whe
 - Shared styles are only in `src/ATR.Web.Client/projects/platform/src/styles.css`: Tailwind and the base rules, such
   as the pointer over a button. Each application's `styles.css` imports that file.
 
+### A client file has one responsibility
+
+- Name the file after what it does. It may contain one small function.
+- Keep a helper in the file of its only consumer. When a second file uses it, move it to a file of its own, together
+  with the functions of the same concept.
+- Do not add a `utils.ts`, `helpers.ts` or `common.ts`.
+
 ## Commands
 
 | Command | What it does |
