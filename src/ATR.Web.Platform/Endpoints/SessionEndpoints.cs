@@ -46,7 +46,7 @@ public static class SessionEndpoints
             return gate.RefuseOtherHost(context.Request);
         }
 
-        var (key, refusal) = gate.CheckKey(request.ApiKey);
+        var (key, refusal) = gate.CheckKey(context, request.ApiKey);
         if (key is null)
         {
             return refusal!;

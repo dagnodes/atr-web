@@ -1,3 +1,4 @@
+using System.Net;
 using ATR.Web.Platform.Access;
 
 namespace ATR.Web.Tests;
@@ -47,6 +48,15 @@ public sealed class LogTextTests
     [TestCase("atr.localhost", "(not an origin)")]
     public void AnOriginIsLoggedWhenItsHostPasses(string value, string logged) =>
         Assert.That(LogText.Origin(value), Is.EqualTo(logged));
+
+    /// <summary>The address is logged as it is, and an IPv4 client of an IPv6 socket as the firewall names it.</summary>
+    [TestCase("203.0.113.7", "203.0.113.7")]
+    [TestCase("127.0.0.1", "127.0.0.1")]
+    [TestCase("::ffff:203.0.113.7", "203.0.113.7")]
+    [TestCase("2001:db8::7", "2001:db8::7")]
+    [TestCase(null, "(no address)")]
+    public void AClientsAddressIsLoggedAsItIs(string? address, string logged) =>
+        Assert.That(LogText.ClientAddress(address is null ? null : IPAddress.Parse(address)), Is.EqualTo(logged));
 
     [TestCase("GET", "GET")]
     [TestCase("DELETE", "DELETE")]

@@ -37,6 +37,8 @@ internal static class Probe
 
     public static void Map(WebApplication app)
     {
+        // Outside /api, so it answers without a credential.
+        app.MapGet("/probe/throw", IResult () => throw new InvalidOperationException("bug at " + LeakedPath));
         var probe = app.MapGroup("/api/probe");
         probe.MapGet("/ok", Ok<GetProbeResponse> () => TypedResults.Ok(new GetProbeResponse
         {

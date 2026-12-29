@@ -666,14 +666,14 @@ public sealed class AccessTests
             Options.Create(new BrowserSessionOptions()), _time, logger);
         for (var check = 0; check < FailedAttempts.Limit + 50; check++)
         {
-            gate.CheckKey("not a key");
+            gate.CheckKey(new DefaultHttpContext(), "not a key");
         }
 
         var stopped = logger.Lines.Count(line => line.Contains("are not checked", StringComparison.Ordinal));
         _time.Advance(FailedAttempts.Window);
         for (var check = 0; check < FailedAttempts.Limit + 50; check++)
         {
-            gate.CheckKey("not a key");
+            gate.CheckKey(new DefaultHttpContext(), "not a key");
         }
 
         using (Assert.EnterMultipleScope())
@@ -723,8 +723,8 @@ public sealed class AccessTests
             new RequestQuota(Options.Create(new RequestQuotaOptions()), _time),
             Options.Create(new BrowserSessionOptions()), _time, logger);
         var mistyped = TestCredentials.ApiKey[..^1] + (TestCredentials.ApiKey[^1] == 'A' ? 'B' : 'A');
-        var (key, refusal) = gate.CheckKey(mistyped);
-        var (none, malformed) = gate.CheckKey("secret that is not a key");
+        var (key, refusal) = gate.CheckKey(new DefaultHttpContext(), mistyped);
+        var (none, malformed) = gate.CheckKey(new DefaultHttpContext(), "secret that is not a key");
         using (Assert.EnterMultipleScope())
         {
             Assert.That(key, Is.Null);
