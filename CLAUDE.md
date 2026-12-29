@@ -19,10 +19,14 @@ ATR Web is a read-only local web UI. It shows the security state that Agent Tool
 
 ### The backend only reads
 
-- It does not start a process, write a file, or call ATR.
+- It does not start a process or call ATR.
+- It writes its own log files and no other file. They lie in the directory that `LogFile:Directory` names, which is the
+  one path the unit leaves writable. Without the setting it writes no file.
 - Reports come only from the snapshot directory. Root writes it, and the service can only read it.
 - Its credentials are the files that systemd passes in `CREDENTIALS_DIRECTORY`. It reads them once at start, and does
   not start without them.
+- **Code:** `src/ATR.Web.Platform/Configure/Logging.cs`. **Test:** `LogFileTests`, and `tests/packaging/units.sh` for the
+  unit
 
 ### No input is trusted
 
@@ -75,11 +79,22 @@ ATR Web is a read-only local web UI. It shows the security state that Agent Tool
   |---|---|
   | API key | its prefix |
   | request path | the matched route, not the path |
+  | client address | as it is |
   | request method and headers | what `src/ATR.Web.Platform/Access/LogText.cs` allows |
   | the framework's `RequestPath` | not logged |
   | ASP.NET Core events below Warning | dropped in code |
 
 - **Test:** `LogContentTests`
+
+### A client without a credential cannot fill the log
+
+- The log files are limited in number and size, so a line for each request would push out older events.
+- A line that a client can cause without an accepted credential has a limit for each minute. A new line of this kind
+  asks `RequestOutcome.ShouldLogRequest()` first.
+- A server error has a limit of its own, so a flood of refusals cannot hide it.
+- A request has one event, from `RequestLog`. The error writer and a handler do not log the answer again.
+- **Code:** `src/ATR.Web.Platform/Access/RequestLog.cs`, and `UnauthenticatedRequestLogLimiter.cs` beside it.
+  **Test:** `RequestLogTests`
 
 ### No copied code, and no new package without the operator
 
@@ -116,7 +131,7 @@ Where to find things:
 | `src/ATR.Web.Eye/` | composes the hosting, the platform's `Configure/*` and the reports; `Configure/Snapshots.cs`, `Configure/Installation.cs`, `appsettings*.json` |
 | `src/ATR.Web.Hosting/` | `WebInstallation`, the sentences that name an installation, `AddWebHosting` |
 | `src/ATR.Web.Eye/wwwroot/` | the client's build output; not committed |
-| `src/ATR.Web.Platform/Access/` | access gate, API keys, session tokens, request limit, host check, certificate checks |
+| `src/ATR.Web.Platform/Access/` | access gate, API keys, session tokens, request limit, host check, certificate checks, the log's event for a request |
 | `src/ATR.Web.Platform/Errors/` | the error writer and the exception mapping |
 | `src/ATR.Web.Platform/Configure/` | the extension methods that a host calls |
 | `src/ATR.Web.Platform/Endpoints/` | envelope conventions, session endpoints |

@@ -10,5 +10,6 @@ internal static class Installation
         ServiceUnit = "atr-web-eye.service",
         SocketUnit = "atr-web-eye.socket",
         CertificateDirectory = "/etc/atr-web/eye/ws-certs.d",
+        LogFileName = "atr-web-eye",
     };
 }

@@ -303,7 +303,7 @@ public sealed class WholeEnvelopeTests(bool kestrel)
         Assert.That(status.GetProperty("meta").GetProperty("traceId").GetString(), Is.Not.Empty);
     }
 
-    /// <summary>The 500 wrote the error writer's line with the exception, and no line holds what the log rules keep
+    /// <summary>The 500 is the request's event with the exception, and no line holds what the log rules keep
     /// out: the key, the request's path or query, a framework event below Warning.</summary>
     private static void AssertTheLogHoldsTheFailureWithinItsRules(string route)
     {

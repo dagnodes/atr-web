@@ -13,9 +13,10 @@
 #     one does not is gone, and the path never lacks a build. The swap is `mv --exchange` where mv has it (coreutils
 #     9.5, EL10) and the same system call through python3 where it does not (EL9)
 #   - installs the collector, the units, and the sysusers.d and tmpfiles.d files, then creates the atr-web-eye
-#     account, the group atr-web-snapshots and the snapshot directory from them. A host where that group exists and
-#     an account holds it, as a member or as its primary group, stops the run before the first change: a unit holds
-#     the group, and no account does
+#     account, the groups atr-web-snapshots and atr-web-logs, the snapshot directory and the log directory from them.
+#     A host where atr-web-snapshots exists and an account holds it, as a member or as its primary group, stops the run
+#     before the first change: a unit holds the group, and no account does. atr-web-logs may have members, which are
+#     the operator's: the accounts of programs that read the log files
 #   - gives TCP port 28626, the socket unit's ListenStream, the SELinux type nginx_upstream_port_t: nginx may connect
 #     to that type and an ATR agent session may not, where an unlabeled port in that range is unreserved_port_t,
 #     which ATR's localipc group opens to agent sessions. No Red Hat package defines the type, so the script first
@@ -46,7 +47,7 @@
 # remain for this host.
 #
 # What the apps of ATR Web share carries the product's name and what one app owns lies under it: /etc/atr-web/eye,
-# /usr/local/lib/atr-web/eye, /usr/local/libexec/atr-web, /var/lib/atr-web/snapshots.
+# /usr/local/lib/atr-web/eye, /usr/local/libexec/atr-web, /var/lib/atr-web/snapshots, /var/log/atr-web/eye.
 #
 # --root DIR installs the files under DIR and skips the steps that act on the running host (sysusers, tmpfiles,
 # semanage, restorecon, systemctl), so tests/packaging/install.sh runs it without root. --publish DIR names the
@@ -239,6 +240,7 @@ readonly ETC="${ETC_SHARED}/eye"
 readonly APP_SHARED="${root}/usr/local/lib/atr-web"
 readonly APP="${APP_SHARED}/eye"
 readonly LIBEXEC="${root}/usr/local/libexec/atr-web"
+readonly LOG_SHARED="${root}/var/log/atr-web"
 readonly SNAPSHOT_GROUP=atr-web-snapshots
 # The collector's lock (tmpfiles.d), which remaining_steps and the move it prints take too.
 readonly COLLECTOR_LOCK=/run/atr-web/collector.lock
@@ -332,7 +334,7 @@ exposed_by_the_move() {
 # link, a dangling one included. The mode checks below read /etc/atr-web/eye as a directory, so a file or a link of
 # that name would pass them unread and stop the run only after /etc/atr-web was opened; and a link would send the
 # modes, the owners and the exchange of the build to the path it names.
-for dir in "${ETC_SHARED}" "${ETC}" "${APP_SHARED}" "${APP}" "${LIBEXEC}"; do
+for dir in "${ETC_SHARED}" "${ETC}" "${APP_SHARED}" "${APP}" "${LIBEXEC}" "${LOG_SHARED}" "${LOG_SHARED}/eye"; do
     if [[ -L "${dir}" ]] || [[ -e "${dir}" && ! -d "${dir}" ]]; then
         die "${dir} is not a directory, or is a symbolic link; install.sh makes it a directory of its own, so move
   what is there out of the way. Nothing was changed"
@@ -756,7 +758,8 @@ regroup_captures /var/lib/atr-web/snapshots atr-web-snapshots \
 
 # The directories the apps share take their own label alone, and the label goes down only into the paths this run
 # installs: what another app keeps beside ATR Web Eye's directory is not this run's to relabel.
-restorecon -F -- "${APP_SHARED}" "${ETC_SHARED}" /var/lib/atr-web
+# The log directory is the service's, so root does not walk into it: a file takes its directory's type when it is created.
+restorecon -F -- "${APP_SHARED}" "${ETC_SHARED}" /var/lib/atr-web "${LOG_SHARED}" "${LOG_SHARED}/eye"
 restorecon -RF -- "${APP}" "${LIBEXEC}" "${ETC}" /etc/sysusers.d/atr-web.conf /etc/tmpfiles.d/atr-web.conf \
     /var/lib/atr-web/snapshots
 for unit in "${UNITS[@]}"; do
@@ -927,7 +930,9 @@ remaining_steps() {
         "${INSTALLED_CERT_SCRIPT}"
     printf '  systemd-analyze security atr-web-eye.service  # the exposure rating, about 0.6\n'
     printf '  sudo journalctl -b -p warning -u atr-web-eye.socket -u atr-web-eye.service -u atr-web-collector.service\n'
-    printf '                                                 # nothing at warning or above, no EPERM\n'
+    printf '                                                 # the requests that were refused, such as a 401, and no\n'
+    printf '                                                 # other line at warning or above, no EPERM\n'
+    printf '  sudo ls -l /var/log/atr-web/eye               # atr-web-eye-<date>.log, 0640 atr-web-eye:atr-web-logs\n'
     # The audit log also holds "granted" records, which an auditallow rule writes for an access it permits.
     printf '  sudo ausearch -m AVC -ts recent | grep denied  # no line that names dotnet or atr-web\n'
 }

@@ -62,8 +62,12 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
 
         if (!HttpMethods.IsGet(request.Method) && !IsSameOrigin(request))
         {
-            Log.OriginRefused(logger, LogText.Method(request.Method), LogText.Route(endpoint),
-                LogText.Origin(request.Headers.Origin.ToString()));
+            if (ShouldLogRequest(context))
+            {
+                Log.OriginRefused(logger, LogText.Method(request.Method), LogText.Route(endpoint),
+                    LogText.Origin(request.Headers.Origin.ToString()));
+            }
+
             return await RefuseAsync(context, EnvelopeErrorResult.Forbidden(
                 "A request that is not a GET needs this service's own origin in its Origin header.")).ConfigureAwait(false);
         }
@@ -77,7 +81,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         if (header.Count > 0)
         {
             // Two headers are not a key; the joined value fails the check as any other text does.
-            var (key, refusal) = CheckKey(header.ToString());
+            var (key, refusal) = CheckKey(context, header.ToString());
             return key is not null || await RefuseAsync(context, refusal!).ConfigureAwait(false);
         }
 
@@ -98,10 +102,16 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         {
             // The refusal leaves the cookie alone: a response to an older request can arrive after a new sign-in,
             // and a Set-Cookie on it would remove the cookie that sign-in set.
-            Log.SessionRefused(logger, reason, ticket?.KeyPrefix ?? "none");
+            if (ShouldLogRequest(context))
+            {
+                Log.SessionRefused(logger, reason, ticket?.KeyPrefix ?? "none");
+            }
+
             return await RefuseAsync(context, EnvelopeErrorResult.Unauthorized(
                 "The session has ended; enter the API key again.")).ConfigureAwait(false);
         }
+
+        RequestOutcome.Get(context)?.AlwaysLogRequest();
 
         // Before the renewal, so a request the budget refuses does not keep a session alive.
         if (Charge(sessionKey!) is { } throttled)
@@ -127,7 +137,8 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         return IsGated(context.Request, endpoint) && !AllowsAnonymousAccess(endpoint);
     }
 
-    private static bool IsGated(HttpRequest request, Endpoint? endpoint) =>
+    /// <summary>True for a request the gate decides about.</summary>
+    internal static bool IsGated(HttpRequest request, Endpoint? endpoint) =>
         request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
         || endpoint?.Metadata.GetMetadata<EnvelopeMetadata>() is not null;
 
@@ -138,9 +149,12 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     /// Checks a presented key and takes one request from its budget. Returns its entry, or the refusal to write: 429
     /// while failed checks have reached their limit, in which case the key is not looked at, 401 for a key the key
     /// file does not hold, and 429 <c>QuotaExceeded</c> for a key of the file whose budget holds no request.
+    /// A request whose key was looked at keeps its lines in the log: <see cref="FailedAttempts"/> bounds the number of
+    /// refused keys, and the budget the number of accepted ones.
     /// </summary>
-    public (ApiKeyEntry? Key, EnvelopeErrorResult? Refusal) CheckKey(string? presented)
+    public (ApiKeyEntry? Key, EnvelopeErrorResult? Refusal) CheckKey(HttpContext context, string? presented)
     {
+        ArgumentNullException.ThrowIfNull(context);
         if (!failures.TryBegin(out var attempt, out var wait))
         {
             if (Interlocked.Exchange(ref _limitLogged, 1) == 0)
@@ -153,6 +167,7 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         }
 
         Volatile.Write(ref _limitLogged, 0);
+        RequestOutcome.Get(context)?.AlwaysLogRequest();
 
         if (keys.Find(presented) is not { } key)
         {
@@ -197,7 +212,11 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
     public EnvelopeErrorResult RefuseOtherHost(HttpRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        Log.HostRefused(logger, LogText.Host(request.Host.Host), _sessionHost);
+        if (ShouldLogRequest(request.HttpContext))
+        {
+            Log.HostRefused(logger, LogText.Host(request.Host.Host), _sessionHost);
+        }
+
         return EnvelopeErrorResult.WrongSessionHost(_sessionHost);
     }
 
@@ -225,6 +244,11 @@ public sealed partial class AccessGate(ApiKeyStore keys, SessionTokens tokens, F
         ArgumentNullException.ThrowIfNull(context);
         context.Response.Cookies.Delete(SessionCookie, CookieAttributes());
     }
+
+    /// <summary>False for a request without an accepted credential once the log has its number of them
+    /// (<see cref="UnauthenticatedRequestLogLimiter"/>).</summary>
+    private static bool ShouldLogRequest(HttpContext context) =>
+        RequestOutcome.Get(context)?.ShouldLogRequest() ?? true;
 
     private bool IsLive(SessionTicket ticket, DateTimeOffset now) =>
         ticket.IssuedAt <= now + ClockSkew && now - ticket.IssuedAt < _idleTimeout && now - ticket.SignedInAt < _absoluteLifetime;

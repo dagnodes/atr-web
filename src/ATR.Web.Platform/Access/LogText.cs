@@ -11,7 +11,8 @@ namespace ATR.Web.Platform.Access;
 /// The parts of a request a log line may hold. A request's path, method and headers are the client's text, and
 /// a credential pasted into one of them would reach the journal with it, so a line takes each part through an
 /// allowlist: the route pattern of the endpoint a request matched, which is the service's own text; one of HTTP's own
-/// methods; a host name or an address. Anything else is logged as a fixed marker.
+/// methods; a host name or an address. Anything else is logged as a fixed marker. The address of the client is the
+/// connection's and not the client's text, and is logged as it is.
 /// </summary>
 internal static class LogText
 {
@@ -58,6 +59,15 @@ internal static class LogText
             : default;
         return value == "null" || IsHost(host) ? value : "(not an origin)";
     }
+
+    /// <summary>The address the client connected from, in the form a firewall logs it: an IPv4 client of an IPv6 socket
+    /// has its IPv4 address. A Unix socket's client has none.</summary>
+    public static string ClientAddress(IPAddress? address) => address switch
+    {
+        null => "(no address)",
+        { IsIPv4MappedToIPv6: true } => address.MapToIPv4().ToString(),
+        _ => address.ToString(),
+    };
 
     private static bool IsHost(ReadOnlySpan<char> value)
     {

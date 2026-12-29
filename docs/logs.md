@@ -1,0 +1,93 @@
+# The log
+
+The service writes each event to the systemd journal and to a file, and the two hold the same events:
+
+```bash
+sudo journalctl -u atr-web-eye.service -o cat -n 20
+sudo ls -l /var/log/atr-web/eye
+```
+
+An event is one line of JSON in both places:
+
+```json
+{"@t":"2026-12-29T22:07:13.2703445Z","@mt":"{Method} {Route} returned {StatusCode} {ErrorCode} in {ElapsedMs} ms to {ClientAddress}, trace {TraceId}","@l":"Warning","Method":"GET","Route":"/api/overview","StatusCode":401,"ErrorCode":"Unauthorized","ElapsedMs":9.1,"ClientAddress":"127.0.0.1", …}
+```
+
+The journal's form has the finished sentence in `@m` in place of the template in `@mt`. The journal also stores the
+event's priority, so `sudo journalctl -u atr-web-eye.service -p warning` lists warnings and errors alone.
+
+## Events
+
+A request has one event, written when it ends:
+
+| Request | Level |
+|---|---|
+| a status of 500 or more | `Error`, with the exception where there is one |
+| another refusal under `/api` | `Warning` |
+| a success under `/api` | `Information` |
+| `/up` and the client's files | `Debug`, which the default level leaves out |
+
+| Field | Holds |
+|---|---|
+| `@t` | the time, in UTC |
+| `@l` | the level; absent for `Information` |
+| `@x` | the exception's text, its line breaks escaped |
+| `@tr` | the id shared by every event of one request |
+| `Route` | the route the request matched, such as `/api/reports/{report}`, and not its path |
+| `ErrorCode`, `TraceId` | the `errorCode` and the `meta.traceId` the client received |
+| `ElapsedMs` | the milliseconds until the answer was written |
+| `ClientAddress` | the address the client connected from |
+
+`ClientAddress` is `127.0.0.1` for every client of the default address, one that comes through an SSH forward included.
+Under [another address](https-and-certificates.md#addresses-socket-drop-ins) it is the client's own, in the form a
+firewall logs it.
+
+Some requests have no event, at any level, so that a client cannot fill the log:
+
+- A request under a host name the service does not answer to, one past its key's budget, and one refused as
+  `ServiceBusy`. While they go on, a line of their own reports them once a minute.
+- A request without an accepted credential, after the first 60 of a minute. One warning says so, and the next warning
+  has the number left out.
+  - An answer of 500 or more has a limit of its own, also 60 a minute, so other requests cannot hide it.
+  - A sign-out counts as a request without a credential, since the service does not check its cookie.
+  - A refused API key keeps its event: the service refuses at most ten keys a minute and then checks none.
+
+The log does not hold an API key, a cookie, a request's path or query, or the content of a report. A key appears as its
+name and prefix.
+
+## The file
+
+The files are `/var/log/atr-web/eye/atr-web-eye-<yyyymmdd>.log`, a new one each day of the host's time. Each line is one
+event in [CLEF](https://clef-json.org), which Seq reads.
+
+| Bound | Default | Setting |
+|---|---|---|
+| size at which the day continues in `…_001.log` | 50 MiB | `LogFile:MaxFileMiB` |
+| files kept, the oldest removed first | 31 | `LogFile:RetainedFiles` |
+
+A file passes that size by its last event at the most, so the files take about 1.6 GB with the defaults. A request's
+event is about 600 bytes, so one API key that spends its whole budget all day fills two files a day, and 31 files then
+hold about two weeks.
+
+- The service removes its old files itself. A `logrotate` rule does not belong on this directory: a file that is moved
+  or deleted while the service writes it receives the events until the next day or the next restart.
+- When the service cannot open or write a file, it keeps running, and the journal has an error that starts with
+  `The log could not write an event`. Restart the service after the cause is gone.
+- A directory that is missing stops the start. `sudo systemd-tmpfiles --create /etc/tmpfiles.d/atr-web.conf` makes it.
+- A drop-in with `Environment=LogFile__Directory=` leaves the log to the journal alone.
+
+## A program that ships the log
+
+The directory is `atr-web-eye:atr-web-logs` 2750 and a file 0640, so root, the service and the group `atr-web-logs`
+read the log. The group has no member after an install. Add the account of the program that follows the files, and
+restart that program:
+
+```bash
+sudo usermod -aG atr-web-logs ACCOUNT
+```
+
+- Use the program's own account and not root. The service owns the directory, so a program that runs as root would
+  follow a link that a compromised service puts there.
+- Follow `/var/log/atr-web/eye/atr-web-eye-*.log`, parse each line as JSON, and take the time from `@t`.
+- To Seq, send the lines unchanged to `/ingest/clef`.
+- Client addresses, key names and key prefixes leave the host with the log.

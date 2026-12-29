@@ -1,7 +1,6 @@
 using ATR.Web.PlatformModel.Types;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
-using Microsoft.Extensions.Logging;
 
 namespace ATR.Web.Platform.Errors;
 
@@ -18,15 +17,15 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
 
     private readonly ResponseStatus _status;
     private readonly (string Name, string Value)? _header;
-    private readonly LogLevel? _logLevel;
+    private readonly bool _suppressRequestEvent;
 
     private EnvelopeErrorResult(int statusCode, ResponseStatus status, (string Name, string Value)? header = null,
-        LogLevel? logLevel = null)
+        bool suppressRequestEvent = false)
     {
         StatusCode = statusCode;
         _status = status;
         _header = header;
-        _logLevel = logLevel;
+        _suppressRequestEvent = suppressRequestEvent;
     }
 
     public int StatusCode { get; }
@@ -53,11 +52,11 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
     }
 
     /// <summary>400 <c>InvalidHost</c>: a request whose <c>Host</c> is not a name the service answers under. The
-    /// body does not list those names. The writer writes no line for it, at any level: the host check, which
+    /// body does not list those names. The request has no event in the log, at any level: the host check, which
     /// refuses without a credential, writes its own lines and bounds their number.</summary>
     public static EnvelopeErrorResult InvalidHost() => new(StatusCodes.Status400BadRequest,
         new ResponseStatus { ErrorCode = ErrorCodes.InvalidHost, Message = "The Host header does not name this service." },
-        logLevel: LogLevel.None);
+        suppressRequestEvent: true);
 
     /// <summary>404 <c>NotFound</c>.</summary>
     public static EnvelopeErrorResult NotFound(string message) => FromStatus(StatusCodes.Status404NotFound, message);
@@ -89,8 +88,8 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
 
     /// <summary>429 <c>QuotaExceeded</c> with <c>Retry-After</c> in whole seconds, rounded up: the API key is
     /// accepted and its budget of requests holds none until then. The code tells a client this answer from
-    /// <see cref="TooManyRequests"/>, which is about refused keys. The writer writes no line for it, at any level:
-    /// a script that runs past its budget would otherwise write one for each request, and the gate writes one
+    /// <see cref="TooManyRequests"/>, which is about refused keys. The request has no event in the log, at any level:
+    /// a script that runs past its budget would otherwise write one for each request, and the gate writes one line
     /// a minute for the key.</summary>
     public static EnvelopeErrorResult QuotaExceeded(TimeSpan retryAfter) => new(
         StatusCodes.Status429TooManyRequests,
@@ -98,11 +97,11 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
         {
             ErrorCode = ErrorCodes.QuotaExceeded,
             Message = "This API key's budget of requests holds none; the time in Retry-After is until its next one.",
-        }, RetryAfter(retryAfter), LogLevel.None);
+        }, RetryAfter(retryAfter), suppressRequestEvent: true);
 
     /// <summary>503 <c>ServiceBusy</c> with <c>Retry-After</c> in whole seconds, rounded up: the request waited
     /// for a place among the requests answered at one time and none came back. The code tells a client this answer
-    /// from a 503 of a handler, which is about what the request asked for. The writer writes no line for it, at
+    /// from a 503 of a handler, which is about what the request asked for. The request has no event in the log, at
     /// any level: a client that asks while the service is busy would otherwise write one for each request, and
     /// <c>ConcurrencyLimit</c> writes one a minute.</summary>
     public static EnvelopeErrorResult ServiceBusy(TimeSpan retryAfter) => new(
@@ -112,7 +111,7 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
             ErrorCode = ErrorCodes.ServiceBusy,
             Message = "The service is answering as many requests as it answers at one time; ask again after the "
                       + "time in Retry-After.",
-        }, RetryAfter(retryAfter), LogLevel.None);
+        }, RetryAfter(retryAfter), suppressRequestEvent: true);
 
     /// <summary>An error whose code is the name of its status, so that the two agree.</summary>
     private static EnvelopeErrorResult FromStatus(int statusCode, string message,
@@ -131,6 +130,6 @@ public sealed class EnvelopeErrorResult : IResult, IStatusCodeHttpResult
             httpContext.Response.Headers[name] = value;
         }
 
-        return EnvelopeErrorWriter.WriteAsync(httpContext, StatusCode, _status, null, _logLevel);
+        return EnvelopeErrorWriter.WriteAsync(httpContext, StatusCode, _status, null, _suppressRequestEvent);
     }
 }

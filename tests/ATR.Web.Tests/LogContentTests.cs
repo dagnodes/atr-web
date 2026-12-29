@@ -123,25 +123,25 @@ public sealed class LogContentTests
 
         var texts = RecordingSink.Instance.Texts;
         var hostLines = From(typeof(HostCheck).FullName!);
-        var writerLines = From("ATR.Web.Platform.Errors.EnvelopeErrorWriter");
+        var requestLines = From(typeof(RequestLog).FullName!);
         var gateLines = From(typeof(AccessGate).FullName!);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(texts, Has.None.Contains(Secret), string.Join("\n", texts));
             Assert.That(FrameworkDetail(), Is.Empty);
             Assert.That(hostLines, Has.Count.EqualTo(3));
-            Assert.That(hostLines[0], Does.Contain("A \"GET\" request was refused: its Host is \"attacker.example\""));
+            Assert.That(hostLines[0], Does.Contain("A \"GET\" request from \"(no address)\" was refused: its Host is \"attacker.example\""));
             Assert.That(hostLines[1], Does.Contain("its Host is \"(not a host name)\""));
-            Assert.That(hostLines[2], Does.Contain("A \"(another method)\" request"));
-            Assert.That(writerLines, Has.Some.Contains("\"GET\" \"/api/reports/{report}\" returned 404 \"NotFound\""));
-            Assert.That(writerLines, Has.Some.Contains("\"GET\" \"/api/{**path}\" returned 404 \"NotFound\""));
+            Assert.That(hostLines[2], Does.Contain("A \"(another method)\" request from"));
+            Assert.That(requestLines, Has.Some.Contains("\"GET\" \"/api/reports/{report}\" returned 404 \"NotFound\""));
+            Assert.That(requestLines, Has.Some.Contains("\"GET\" \"/api/{**path}\" returned 404 \"NotFound\""));
             Assert.That(gateLines, Has.Some.Contains("\"DELETE\" \"/api/session\" refused: its Origin is \"(not an origin)\""));
         }
     }
 
     /// <summary>At Verbose, a client that sends requests under another name, or past its key's budget, as fast as it
-    /// can writes the bounded lines of the host check and of the gate, and the error writer writes none for either
-    /// refusal: the number of lines does not follow the number of requests.</summary>
+    /// can writes the bounded lines of the host check and of the gate, and neither refusal has an event of its request:
+    /// the number of lines does not follow the number of requests.</summary>
     [Test]
     public async Task ABurstOfRefusalsWritesBoundedLinesAtAnyLevel()
     {
@@ -165,7 +165,7 @@ public sealed class LogContentTests
             Assert.That(answered, Is.EqualTo(10), "the budget of 10 a minute is spent, and 190 are refused");
             Assert.That(From(typeof(HostCheck).FullName!), Has.Count.EqualTo(1));
             Assert.That(From(typeof(AccessGate).FullName!), Has.Exactly(1).Contains("past its budget"));
-            Assert.That(From("ATR.Web.Platform.Errors.EnvelopeErrorWriter"), Is.Empty);
+            Assert.That(From(typeof(RequestLog).FullName!), Has.Count.EqualTo(10), "the requests the budget holds");
             Assert.That(FrameworkDetail(), Is.Empty);
             Assert.That(texts, Has.Count.LessThan(20), string.Join("\n", texts));
         }

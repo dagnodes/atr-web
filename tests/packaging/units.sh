@@ -4,7 +4,9 @@
 # directory and executable stubs at each ExecStart path: `systemd-analyze verify` over the units, beside a broken unit
 # it has to reject; `systemd-sysusers --dry-run` over sysusers.d; `systemd-tmpfiles --create` over tmpfiles.d, whose
 # modes it then reads back, with their owner when run as root. It also reads which unit holds the group of the
-# captures, atr-web-snapshots, and that no account is made a member of it. Changes nothing outside the scratch root.
+# captures, atr-web-snapshots, and that no account is made a member of it; and that the directory of the log files is the
+# one path the service may write, under the name the unit, its setting and tmpfiles.d all give it. Changes nothing
+# outside the scratch root.
 #
 #   tests/packaging/units.sh
 set -euo pipefail
@@ -14,6 +16,8 @@ readonly UNITS=(atr-web-collector.service atr-web-collector.timer atr-web-eye.so
 # The units that read the captures, and the group through which they do.
 readonly READERS=(atr-web-eye.service)
 readonly SNAPSHOT_GROUP=atr-web-snapshots
+# The directory of ATR Web Eye's log files, and the group that reads them.
+readonly LOG_DIR=/var/log/atr-web/eye LOG_GROUP=atr-web-logs
 root="$(mktemp -d)"
 readonly root
 trap 'rm -rf -- "${root}"' EXIT
@@ -127,11 +131,12 @@ check "atr-web-collector.service exposure is at most ${SNAPSHOT_CEILING}" \
 cp "${PACKAGING}/sysusers.d/atr-web.conf" "${root}/etc/sysusers.d/"
 check "systemd-sysusers creates the atr-web-eye account" sysusers_creates "Creating user 'atr-web-eye'"
 check "systemd-sysusers creates the group atr-web-snapshots" sysusers_creates "Creating group '${SNAPSHOT_GROUP}'"
+check "systemd-sysusers creates the group atr-web-logs" sysusers_creates "Creating group '${LOG_GROUP}'"
 # The dry run does not print a membership, so the file is read: the account, the group, and no other line. An m line
 # would give the account the group in every process, where the unit alone is meant to hold it.
-check "sysusers.d holds the account's line and the group's line, and no m line" test "$(settings \
+check "sysusers.d holds the account's line and the two groups' lines, and no m line" test "$(settings \
     "${PACKAGING}/sysusers.d/atr-web.conf" | tr -s ' ' | cut -d' ' -f1,2 | tr '\n' ';')" = \
-    "u atr-web-eye;g ${SNAPSHOT_GROUP};"
+    "u atr-web-eye;g ${SNAPSHOT_GROUP};g ${LOG_GROUP};"
 
 # The group's one grant is to read the captures, so one setting in one unit names it: SupplementaryGroups= of each
 # unit that reads them. No other setting of a unit or a socket does (Group=, SocketGroup=, a path's group), and the
@@ -157,34 +162,57 @@ for unit in "${UNITS[@]}"; do
     check "${unit} names the group in no setting" \
         test "$(settings "${PACKAGING}/${unit}" | grep -c -- "${SNAPSHOT_GROUP}")" = 0
 done
+# The service writes in one directory. The unit names it as the setting the backend reads and as the path the sandbox
+# leaves writable, where nothing is executable. The files are for the group of the directory, by the umask, and no unit
+# holds that group: LogsDirectory= would replace it at each start.
+check "atr-web-eye.service writes in ${LOG_DIR} alone" \
+    test "$(assigned atr-web-eye.service Service ReadWritePaths)" = "ReadWritePaths=${LOG_DIR}"
+check "atr-web-eye.service executes nothing there" \
+    test "$(assigned atr-web-eye.service Service NoExecPaths)" = "NoExecPaths=${LOG_DIR}"
+check "atr-web-eye.service gives the backend that directory" \
+    test "$(assigned atr-web-eye.service Service Environment | grep -c -- 'LogFile__')" = 1 -a \
+    "$(assigned atr-web-eye.service Service Environment | grep -- 'LogFile__')" = "Environment=LogFile__Directory=${LOG_DIR}"
+check "atr-web-eye.service creates files of 0640" \
+    test "$(assigned atr-web-eye.service Service UMask)" = "UMask=0027"
+check "atr-web-eye.service has no LogsDirectory=" test -z "$(assigned atr-web-eye.service Service LogsDirectory)"
+for unit in "${UNITS[@]}"; do
+    check "${unit} does not hold ${LOG_GROUP}" \
+        test "$(settings "${PACKAGING}/${unit}" | grep -c -- "${LOG_GROUP}")" = 0
+done
 # systemd 252 (EL9) ignores PrivateUsers=identity and runs the unit without a user namespace, so a unit both run
 # does not carry the value.
 check "no unit sets PrivateUsers=identity" \
     test -z "$(for unit in "${UNITS[@]}"; do settings "${PACKAGING}/${unit}"; done | grep -i '^PrivateUsers=identity' || true)"
 
-check "tmpfiles.d gives both directories to root and ${SNAPSHOT_GROUP}, and the lock's directory to root alone" \
+check "tmpfiles.d gives the snapshots to root and ${SNAPSHOT_GROUP}, the lock's directory to root alone, and the log to the service and ${LOG_GROUP}" \
     test "$(settings "${PACKAGING}/tmpfiles.d/atr-web.conf" | tr -s ' ' | tr '\n' ';')" = \
-    "d /var/lib/atr-web 0750 root ${SNAPSHOT_GROUP} -;d /var/lib/atr-web/snapshots 2750 root ${SNAPSHOT_GROUP} -;d /run/atr-web 0700 root root -;"
+    "d /var/lib/atr-web 0750 root ${SNAPSHOT_GROUP} -;d /var/lib/atr-web/snapshots 2750 root ${SNAPSHOT_GROUP} -;d /run/atr-web 0700 root root -;d /var/log/atr-web 0755 root root -;d ${LOG_DIR} 2750 atr-web-eye ${LOG_GROUP} -;"
 readonly TMPFILES="${root}/etc/tmpfiles.d/atr-web.conf"
 if ((EUID == 0)); then
     cp "${PACKAGING}/tmpfiles.d/atr-web.conf" "${TMPFILES}"
-    # tmpfiles resolves the group in the scratch root's own group file.
-    printf 'root:x:0:\n%s:x:990:\n' "${SNAPSHOT_GROUP}" > "${root}/etc/group"
+    # tmpfiles resolves the names in the scratch root's own files.
+    printf 'root:x:0:\n%s:x:990:\n%s:x:989:\natr-web-eye:x:988:\n' "${SNAPSHOT_GROUP}" "${LOG_GROUP}" > "${root}/etc/group"
+    printf 'root:x:0:0::/:/bin/sh\natr-web-eye:x:988:988::/:/usr/sbin/nologin\n' > "${root}/etc/passwd"
     systemd-tmpfiles --root="${root}" --create "${TMPFILES}"
     check "/var/lib/atr-web is 0750 root:${SNAPSHOT_GROUP}" \
         test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-web")" = "750 0:990"
     check "/var/lib/atr-web/snapshots is 2750 root:${SNAPSHOT_GROUP}" \
         test "$(stat -c '%a %u:%g' "${root}/var/lib/atr-web/snapshots")" = "2750 0:990"
     check "/run/atr-web is 0700 root:root" test "$(stat -c '%a %u:%g' "${root}/run/atr-web")" = "700 0:0"
+    check "/var/log/atr-web is 0755 root:root" test "$(stat -c '%a %u:%g' "${root}/var/log/atr-web")" = "755 0:0"
+    check "${LOG_DIR} is 2750 atr-web-eye:${LOG_GROUP}" \
+        test "$(stat -c '%a %u:%g' "${root}${LOG_DIR}")" = "2750 988:989"
 else
-    # Only root can give a directory to root:atr-web-snapshots. Without it the copy's owner and group become "-", the
+    # Only root can give a directory to another owner or group. Without it the copy's owner and group become "-", the
     # invoking user's, and the modes are checked alone.
     awk '$1 == "d" { $4 = "-"; $5 = "-" } { print }' "${PACKAGING}/tmpfiles.d/atr-web.conf" > "${TMPFILES}"
     systemd-tmpfiles --root="${root}" --create "${TMPFILES}"
     check "/var/lib/atr-web is 0750" test "$(stat -c '%a' "${root}/var/lib/atr-web")" = "750"
     check "/var/lib/atr-web/snapshots is 2750" test "$(stat -c '%a' "${root}/var/lib/atr-web/snapshots")" = "2750"
     check "/run/atr-web is 0700" test "$(stat -c '%a' "${root}/run/atr-web")" = "700"
-    printf 'skip  owner check (root:atr-web-snapshots) of the scratch directories: expected without root; sudo ./verify.sh packaging runs it\n'
+    check "/var/log/atr-web is 0755" test "$(stat -c '%a' "${root}/var/log/atr-web")" = "755"
+    check "${LOG_DIR} is 2750" test "$(stat -c '%a' "${root}${LOG_DIR}")" = "2750"
+    printf 'skip  owner check of the scratch directories: expected without root; sudo ./verify.sh packaging runs it\n'
 fi
 
 if ((failures > 0)); then

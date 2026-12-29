@@ -344,7 +344,7 @@ done
 # listed before and after the run.
 mkdir "${scratch}/elsewhere"
 printf 'kept\n' > "${scratch}/elsewhere/kept.txt"
-for case in file link dangling-link shared-link builds-link build-file scripts-link; do
+for case in file link dangling-link shared-link builds-link build-file scripts-link logs-link log-file; do
     tree="${scratch}/taken-${case}"
     mkdir -p "${tree}/etc" "${tree}/usr/local/lib" "${tree}/usr/local/libexec"
     mkdir -m 0700 "${tree}/etc/atr-web"
@@ -373,6 +373,16 @@ for case in file link dangling-link shared-link builds-link build-file scripts-l
         scripts-link)
             taken="${tree}/usr/local/libexec/atr-web"
             ln -s "${scratch}/elsewhere" "${taken}"
+            ;;
+        logs-link)
+            taken="${tree}/var/log/atr-web"
+            mkdir -p "${tree}/var/log"
+            ln -s "${scratch}/elsewhere" "${taken}"
+            ;;
+        log-file)
+            taken="${tree}/var/log/atr-web/eye"
+            mkdir -p "${tree}/var/log/atr-web"
+            printf 'notes\n' > "${taken}"
             ;;
     esac
     find "${tree}" "${scratch}/elsewhere" -printf '%p %y %m %l\n' | LC_ALL=C sort > "${scratch}/taken.before"
@@ -488,11 +498,11 @@ check "a host run stops on the refusal before its first change" test "$(line_of 
     "$(line_of '^        semodule -i ')"
 
 # The SELinux labels go down into the paths this run installs. A directory the apps share takes its own label alone,
-# so what another app keeps there is not relabelled. Each command is compared whole with the script's text,
-# variable names included.
+# so what another app keeps there is not relabelled; so does the log directory, which the service owns and whose content
+# root does not follow. Each command is compared whole with the script's text, variable names included.
 # shellcheck disable=SC2016
-check "the directories the apps share take their own label alone" \
-    grep -qx 'restorecon -F -- "${APP_SHARED}" "${ETC_SHARED}" /var/lib/atr-web' "${INSTALL}"
+check "the directories the apps share, and the log directory, take their own label alone" \
+    grep -qx 'restorecon -F -- "${APP_SHARED}" "${ETC_SHARED}" /var/lib/atr-web "${LOG_SHARED}" "${LOG_SHARED}/eye"' "${INSTALL}"
 # shellcheck disable=SC2016
 check "the label goes down into the paths this run installs, and no other" test "$(sed -n \
     '/^restorecon -RF /,/[^\\]$/p' "${INSTALL}" | tr -s ' \\\n' ' ')" = 'restorecon -RF -- "${APP}" "${LIBEXEC}" "${ETC}" /etc/sysusers.d/atr-web.conf /etc/tmpfiles.d/atr-web.conf /var/lib/atr-web/snapshots '

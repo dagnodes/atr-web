@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: MIT
 # ATR Web Eye's backend: serves the saved snapshots and the SPA as the unprivileged atr-web-eye account, on the socket
 # atr-web-eye.socket passes it.
-# It only reads /var/lib/atr-web/snapshots and its credentials; every other path is read-only or hidden.
+# It reads /var/lib/atr-web/snapshots and its credentials, and writes its log files in /var/log/atr-web/eye; every other
+# path is read-only or hidden.
 # Configuration overrides go in a drop-in as Environment= lines (the guide "Configuration"); the addresses are the
 # socket unit's ListenStream lines, every one of which the service serves with HTTPS.
 #
-# The sandbox keeps what the backend does: read files, answer on the passed socket, log to the journal. It does not
-# start a process, write a file, or open a connection, so the unit takes away every capability, kernel interface,
-# namespace and network: PrivateNetwork=yes leaves the service a loopback device of its own, and the passed socket,
-# opened by systemd in the host's namespace, is how a client reaches it. tests/packaging/units.sh holds the unit to
-# an exposure ceiling under `systemd-analyze security`.
+# The sandbox keeps what the backend does: read files, answer on the passed socket, log to the journal and to its log
+# files. It does not start a process, write another file, or open a connection, so the unit takes away every capability,
+# kernel interface, namespace and network: PrivateNetwork=yes leaves the service a loopback device of its own, and the
+# passed socket, opened by systemd in the host's namespace, is how a client reaches it. tests/packaging/units.sh holds
+# the unit to an exposure ceiling under `systemd-analyze security`.
 #
 # MemoryDenyWriteExecute is not set: the .NET JIT creates executable mappings at run time, which that filter refuses.
 # ProcSubset=pid is not set: the runtime reads /proc/meminfo for the GC's memory figures.
@@ -36,6 +37,9 @@ ExecStart=/usr/bin/dotnet /usr/local/lib/atr-web/eye/ATR.Web.Eye.dll
 # whose thread count does not grow with the host's cores, for MemoryMax and TasksMax.
 Environment=ASPNETCORE_ENVIRONMENT=Production DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_EnableDiagnostics=0
 Environment=DOTNET_gcServer=0
+# The log files (the guide "The log"), in the one directory ReadWritePaths= leaves writable below. A drop-in that sets
+# LogFile__Directory= to nothing leaves the log to the journal alone.
+Environment=LogFile__Directory=/var/log/atr-web/eye
 Restart=on-failure
 # The API keys' hashes and the key that signs session cookies, both root:root 0600 from install.sh. systemd copies
 # them into a directory this unit alone reads and names it in CREDENTIALS_DIRECTORY; the atr-web-eye account cannot
@@ -60,10 +64,16 @@ LimitCORE=0
 ProtectSystem=strict
 ProtectHome=yes
 ReadOnlyPaths=/var/lib/atr-web/snapshots
+# tmpfiles.d/atr-web.conf makes the directory, atr-web-eye:atr-web-logs 2750, and the unit does not start without it.
+# LogsDirectory= does not belong in this unit: at each start it would give the directory and every file in it to Group=,
+# and the log's readers hold atr-web-logs, which the service does not.
+ReadWritePaths=/var/log/atr-web/eye
+NoExecPaths=/var/log/atr-web/eye
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectProc=invisible
-UMask=0077
+# A log file is 0640, so the group of its directory reads it. The service writes no other file outside its private /tmp.
+UMask=0027
 RemoveIPC=yes
 
 # Kernel and host
