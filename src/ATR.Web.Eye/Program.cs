@@ -14,7 +14,7 @@ public sealed class Program
     public static async Task<int> Main(string[] args)
     {
         // The bootstrap logger reports a failure that happens before configuration is read.
-        Log.Logger = new LoggerConfiguration().WriteTo.Console().CreateBootstrapLogger();
+        Log.Logger = Logging.CreateBootstrapLogger();
         try
         {
             var app = Build(CreateBuilder(args));
@@ -47,7 +47,7 @@ public sealed class Program
     /// </summary>
     internal static WebApplication Build(WebApplicationBuilder builder, Action<WebApplication>? mapEndpoints = null)
     {
-        builder.AddLogging();
+        builder.AddLogging(Installation.Eye.LogFileName);
         builder.AddClock();
         builder.AddJson();
         builder.AddOpenApiDocument();

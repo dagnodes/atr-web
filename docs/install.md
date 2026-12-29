@@ -24,17 +24,17 @@ sudo bash packaging/install.sh --tls-org DagNodes --tls-unit PROD
 
 `--tls-org` and `--tls-unit` name the organisation and the unit in the subjects of the certificate the first install
 generates ([HTTPS and certificates](https-and-certificates.md)); a later run does not need them. `install.sh` decides
-every step before it changes the host, and stops with nothing changed when `publish/wwwroot/index.html` is missing
-(the client build did not run before `dotnet publish`), when a first install lacks `--tls-org` or `--tls-unit`, or
-when `/etc/atr-web` or `/etc/atr-web/eye` holds a file that its new mode would expose. It then loads the SELinux
-module `nginx_upstream` where the host lacks it and gives TCP port 28626 its type, `nginx_upstream_port_t`; generates
-the certificate, or checks the pair in place, before it touches the installed build, so a pair that fails the check
-leaves the previous build running; installs the backend in `/usr/local/lib/atr-web/eye`, the collector and the
-certificate script in `/usr/local/libexec/atr-web`, the units, and the `sysusers.d` and `tmpfiles.d` files; creates
-the `atr-web-eye` account, the group `atr-web-snapshots` and the snapshot directory; creates the session key and,
-for the operator who ran `sudo`, an API key ([API keys and sign-in](api-keys-and-sign-in.md)); restores the SELinux
-label of every path it installs; and reloads systemd. It runs again after every update and does not start a unit: it
-ends with the steps that remain, which on a first install are:
+every step before it changes the host, and stops with nothing changed when `publish/wwwroot/index.html` is missing (the
+client build did not run before `dotnet publish`), when a first install lacks `--tls-org` or `--tls-unit`, or when
+`/etc/atr-web` or `/etc/atr-web/eye` holds a file that its new mode would expose. It then loads the SELinux module
+`nginx_upstream` where the host lacks it and gives TCP port 28626 its type, `nginx_upstream_port_t`; generates the
+certificate, or checks the pair in place, before it touches the installed build, so a pair that fails the check leaves
+the previous build running; installs the backend in `/usr/local/lib/atr-web/eye`, the collector and the certificate
+script in `/usr/local/libexec/atr-web`, the units, and the `sysusers.d` and `tmpfiles.d` files; creates the
+`atr-web-eye` account, the groups `atr-web-snapshots` and `atr-web-logs`, and the snapshot and log directories; creates
+the session key and, for the operator who ran `sudo`, an API key ([API keys and sign-in](api-keys-and-sign-in.md));
+restores the SELinux label of every path it installs; and reloads systemd. It runs again after every update and does not
+start a unit: it ends with the steps that remain, which on a first install are:
 
 ```bash
 sudo systemctl enable --now atr-web-eye.socket atr-web-collector.timer
@@ -61,12 +61,13 @@ carries the app's name:
 | `atr-web-eye.socket`, `atr-web-eye.service` | ATR Web Eye's listener and backend, which runs as the account `atr-web-eye` |
 | `atr-web-collector.timer`, `atr-web-collector.service` | the root collector that saves the snapshots |
 | `/var/lib/atr-web/snapshots` | the snapshots, which the collector writes and each app reads |
+| `/var/log/atr-web/eye` | ATR Web Eye's log files, which the group `atr-web-logs` reads ([The log](logs.md)) |
 | `/run/atr-web` | the collector's lock, `collector.lock`, root's alone and made again at boot |
 | `/etc/atr-web/eye` | ATR Web Eye's API keys, session key and certificate directory |
 | `/usr/local/lib/atr-web/eye` | ATR Web Eye's published build |
 | `/usr/local/libexec/atr-web` | the collector and the certificate script |
 | `~/.config/atr-web/eye/api-key` | the operator's API key for ATR Web Eye |
-| `/etc/sysusers.d/atr-web.conf`, `/etc/tmpfiles.d/atr-web.conf` | the account, the group and the snapshot directory |
+| `/etc/sysusers.d/atr-web.conf`, `/etc/tmpfiles.d/atr-web.conf` | the account, the groups, and the snapshot and log directories |
 
 ## The group that reads the snapshots
 

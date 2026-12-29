@@ -19,7 +19,10 @@ as `Environment=` lines. The addresses the installed service answers on are the 
 | `Quota:RequestsPerMinute` | `120` | the requests under `/api` that come back to one API key's budget in a minute, and the most the budget holds, its sessions included; 10 to 10000 |
 | `Concurrency:MaxRequests` | from the memory limit | the requests under an API key or a session that are answered at one time; a further one waits up to 10 seconds for a place and is then a 503 `ServiceBusy`; 1 to 100. Without it the service infers the count when it starts: 2 under the unit's `MemoryMax=512M` ([memory](#memory-and-the-requests-answered-at-one-time)) |
 | `Download:MinKbitPerSecond` | `256` | the slowest a client may take an answer, in kbit/s (1000 bits a second); a connection that stays slower is closed; 16 to 100000 |
-| `Serilog:MinimumLevel:Default` | `Information` | log level; the log goes to the journal as compact JSON. A line names the route a request matched, not its path; ASP.NET Core's events below `Warning`, which write the URL, are dropped whatever `Serilog:MinimumLevel:Override` sets; and a request under another name or past its key's budget writes one line a minute at every level, `Debug` included |
+| `LogFile:Directory` | none; the unit sets `/var/log/atr-web/eye` | the directory of the [log files](logs.md#the-file), an absolute path that exists; empty for no file. The unit's `ReadWritePaths=` names the one directory the service can write, so a drop-in that changes one changes both |
+| `LogFile:RetainedFiles` | `31` | the log files kept; 1 to 3650 |
+| `LogFile:MaxFileMiB` | `50` | the size at which a day's log continues in another file; 1 to 1024 |
+| `Serilog:MinimumLevel:Default` | `Information` | the least level of an event in the [log](logs.md), the journal's and the file's. ASP.NET Core's events below `Warning`, which write the URL, are dropped whatever `Serilog:MinimumLevel:Override` sets |
 
 The TLS protocol (1.3) and HTTP/1.1 are fixed in the code, and no setting loosens them. So are the server's limits,
 sized to this API: 100 connections, a request line of 2048 bytes, 8192 bytes of request headers in 50 lines, a body
@@ -87,7 +90,7 @@ The journal has the outcome in one line at each start:
 sudo journalctl -b -u atr-web-eye.service -o cat --grep 'Memory limit:' | tail -n 1
 ```
 
-The line is compact JSON, and these are its fields:
+The line is JSON, and these are its fields:
 
 | Field | Under the shipped unit | Meaning |
 |---|---|---|

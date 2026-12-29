@@ -20,7 +20,7 @@ Do not put the details of a vulnerability into a public issue or pull request.
 
 A report helps most with the commit or version, the operating system and its SELinux mode, the steps that reproduce
 the defect, and what it exposes. A proof of concept is welcome and not required. Remove API keys, session cookies,
-private keys and report contents from logs before sending them: a report describes a host's posture.
+private keys, client addresses and report contents from logs before sending them: a report describes a host's posture.
 
 In scope, among others:
 
@@ -29,6 +29,7 @@ In scope, among others:
 - a connection the service accepts without TLS 1.3, under a certificate that fails the start checks, or under
   a `Host` or an `Origin` the access rules refuse;
 - a credential or a token in a log line, a response or an error page;
+- a client without a credential that fills the log, or pushes other events out of it;
 - the installer, the collector or the certificate script changing a path, a mode or a label beyond what
   the guides in `docs/` and their own headers state.
 

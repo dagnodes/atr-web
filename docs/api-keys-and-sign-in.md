@@ -48,9 +48,9 @@ operator's line in `api-keys`, so the previous key stops working at the restart;
 A second operator gets a key the same way. `install.sh` runs one at a time on a host, and a run that was stopped
 between the two files is finished by that operator's next run, which prints what it did.
 
-Once ten key checks of the last minute have failed, no key is checked until the oldest of them is a minute old
-(429 `TooManyRequests` with `Retry-After`); a browser that is signed in keeps working meanwhile. The service log
-names a key by its prefix, the second field of its line.
+Once ten key checks of the last minute have failed, no key is checked until the oldest of them is a minute old (429
+`TooManyRequests` with `Retry-After`); a browser that is signed in keeps working meanwhile. The [log](logs.md) names a
+key by its prefix, the second field of its line.
 
 Each key has a budget of requests under `/api` (`Quota:RequestsPerMinute`, 120), which its browser sessions spend
 too: it holds 120 requests and one comes back every half second. A key sustains 120 requests a minute, and one that
