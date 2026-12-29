@@ -84,7 +84,7 @@ two weeks.
 
 ## A program that ships the log
 
-The directory is `atr-web-eye:atr-web-logs` 2750 and a file 0640, so root, the
+The directory is `atr-web-eye:atr-web-logs` 2750 and a file 0640, without another account in their ACLs, so root, the
 service and the group `atr-web-logs` read the log. The group has no member after an install. Add the account of the
 program that follows the files, and restart that program:
 
@@ -95,6 +95,8 @@ sudo usermod -aG atr-web-logs ACCOUNT
 - Use the program's own account and not root. The service owns the directory, so a program that runs as root would
   follow a link that a compromised service puts there.
 - Let the program read regular files only, where it has a setting for symbolic links. The service writes none.
+- Give access through the group, and not with an ACL. `tmpfiles.d` states the directory's whole ACL again at each boot,
+  so that an ACL on `/var/log` for another log reader does not open these files.
 - Follow `/var/log/atr-web/eye/atr-web-eye-*.log`, parse each line as JSON, and take the time from `@t`.
 - To Seq, send the lines unchanged to `/ingest/clef`.
 - Client addresses, key names and key prefixes leave the host with the log.
