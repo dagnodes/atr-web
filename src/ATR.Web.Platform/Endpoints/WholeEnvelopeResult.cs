@@ -14,7 +14,7 @@ namespace ATR.Web.Platform.Endpoints;
 /// listener's minimum send rate gives each write its grace period at the least, counted from that write, so it
 /// closes the connection of a client that leaves one segment waiting longer, and not of one that takes each
 /// segment inside it, however long the whole answer then takes. The time the writes of the whole answer have is
-/// kept here: <see cref="Listen.GetResponseSendTimeout"/> of its length by the injected clock, after which the
+/// kept here: <see cref="DownloadRate.GetSendTimeout"/> of its length by the injected clock, after which the
 /// connection is closed and the request gives back the memory and the place it holds.</para>
 /// <para>That time ends with the last write the server accepts, not with the client's last read: the
 /// connection's buffers, the server's and the client's, take what they hold at once, so an answer that fits them
@@ -30,7 +30,7 @@ internal sealed partial class WholeEnvelopeResult(WholeEnvelopeBody body) : IRes
         response.ContentType = "application/json; charset=utf-8";
         response.ContentLength = body.Length;
         var services = httpContext.RequestServices;
-        var sendTimeout = Listen.GetResponseSendTimeout(body.Length);
+        var sendTimeout = services.GetRequiredService<DownloadRate>().GetSendTimeout(body.Length);
         var send = new Send(httpContext);
         using var timeoutSource = new CancellationTokenSource(sendTimeout, services.GetRequiredService<TimeProvider>());
         var abortRegistration = timeoutSource.Token.Register(static state => ((Send)state!).TimeOut(), send);

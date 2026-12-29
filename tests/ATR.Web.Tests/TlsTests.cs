@@ -60,6 +60,7 @@ public sealed class TlsTests
         builder.Configuration["CREDENTIALS_DIRECTORY"] = TestCredentials.Directory;
         builder.Configuration["Listen:Url"] = "https://127.0.0.1:0";
         builder.Services.AddSingleton(tls ?? Chain);
+        builder.Services.AddSingleton(MemoryLimit.None);
         configure?.Invoke(builder);
         var ports = new List<int>();
         if (sockets > 0)

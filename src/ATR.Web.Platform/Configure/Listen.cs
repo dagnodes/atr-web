@@ -72,26 +72,6 @@ public static class Listen
     /// without a new handshake, and is closed before a second tick.</summary>
     public static readonly TimeSpan KeepAliveTimeout = TimeSpan.FromSeconds(90);
 
-    /// <summary>The rate a client takes an answer at, or its connection is closed: a quarter of 1 Mbit/s, so
-    /// a mobile line at megabit speeds reads the largest answer, and a client that stopped reading does not keep
-    /// the answer in memory and its place among the requests answered at one time (<c>ConcurrencyLimit</c>).
-    /// Kestrel gives one write of n bytes the longer of n at this rate and
-    /// <see cref="MinResponseGracePeriod"/>; a success, which is written in parts, has
-    /// <see cref="GetResponseSendTimeout"/> of its whole length (<c>WholeEnvelopeResult</c>).</summary>
-    public const int MinResponseBytesPerSecond = 32 * 1024;
-
-    /// <summary>What an answer has at the least, whatever its size, which is the time of 960 KiB at the rate:
-    /// a line that loses its signal for some seconds keeps a shorter answer.</summary>
-    public static readonly TimeSpan MinResponseGracePeriod = TimeSpan.FromSeconds(30);
-
-    /// <summary>The time an answer of <paramref name="bytes"/> bytes has to be sent: its length at
-    /// <see cref="MinResponseBytesPerSecond"/>, and <see cref="MinResponseGracePeriod"/> at the least.</summary>
-    public static TimeSpan GetResponseSendTimeout(long bytes)
-    {
-        var transferDuration = TimeSpan.FromSeconds((double)bytes / MinResponseBytesPerSecond);
-        return transferDuration > MinResponseGracePeriod ? transferDuration : MinResponseGracePeriod;
-    }
-
     /// <summary>
     /// Makes Kestrel's endpoints every socket systemd passes (the host's socket unit, with the addresses its drop-ins
     /// add), or, without one, the address <c>Listen:Url</c> names, which is validated on start either way. An endpoint
@@ -99,7 +79,8 @@ public static class Listen
     /// section fails validation; an endpoint configured in code replaces <c>Urls</c> and <c>ASPNETCORE_URLS</c>.
     /// Every endpoint speaks HTTPS alone, with TLS 1.3 and HTTP/1.1: those are the code's, not settings, so no
     /// configuration loosens them. A request in clear text fails the TLS handshake; no listener redirects it.
-    /// The server's limits are the code's too (<see cref="SetLimits"/>).
+    /// The server's limits are the code's too (<see cref="SetLimits"/>), but for the minimum download speed, which
+    /// <c>Download:MinKbitPerSecond</c> sets within a range of the code's (<see cref="DownloadRate"/>).
     /// <para>
     /// No proxy stands in front of the service, so the client's address and the scheme are the connection's. The
     /// framework reads them from <c>X-Forwarded-For</c> and <c>X-Forwarded-Proto</c> instead when
@@ -136,12 +117,17 @@ public static class Listen
             .Validate(options => TryParse(options, out _, out _),
                 "Listen:Url must be https://<loopback address or localhost>:<port>, the port not 0 for localhost (https://127.0.0.1:0 takes any free port); a non-loopback address also needs Listen:AllowNonLoopback=true.")
             .ValidateOnStart();
+        builder.Services.AddOptions<DownloadOptions>()
+            .BindConfiguration(DownloadOptions.Section)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        builder.Services.AddSingleton<DownloadRate>();
         builder.Services.AddOptions<KestrelServerOptions>()
-            .Configure<IOptions<ListenOptions>, SystemdSockets, ServerCertificate>((kestrel, listen, sockets, certificate) =>
+            .Configure<IOptions<ListenOptions>, SystemdSockets, ServerCertificate, DownloadRate>((kestrel, listen, sockets, certificate, downloadRate) =>
             {
                 // A response does not name the server software.
                 kestrel.AddServerHeader = false;
-                SetLimits(kestrel.Limits);
+                SetLimits(kestrel.Limits, downloadRate);
                 // HTTP/1.1 serves a small REST API and leaves HTTP/2's surface out; Kestrel's Http1 takes 1.0 too.
                 kestrel.ConfigureEndpointDefaults(endpoint => endpoint.Protocols = HttpProtocols.Http1);
                 var https = HttpsOnly(certificate);
@@ -176,11 +162,12 @@ public static class Listen
 
     /// <summary>
     /// Sizes the server's limits to this API, in place of defaults sized for any application: they are what bounds
-    /// a request that carries no credential, the client's files and <c>/up</c>, which no quota counts. They are not
-    /// settings, and Kestrel binds no <c>Kestrel:Limits</c> section by itself. They bound what one client takes;
-    /// they do not keep the service available to another while a local process fills the connections.
+    /// a request that carries no credential, the client's files and <c>/up</c>, which no quota counts. Only
+    /// <paramref name="downloadRate"/> is a setting, and Kestrel binds no <c>Kestrel:Limits</c> section by itself. They
+    /// bound what one client takes; they do not keep the service available to another while a local process fills the
+    /// connections.
     /// </summary>
-    internal static void SetLimits(KestrelServerLimits limits)
+    internal static void SetLimits(KestrelServerLimits limits, DownloadRate downloadRate)
     {
         limits.MaxConcurrentConnections = MaxConnections;
         // The API has no WebSocket and no other upgrade.
@@ -193,7 +180,7 @@ public static class Listen
         limits.MaxRequestBufferSize = MaxRequestBufferBytes;
         limits.RequestHeadersTimeout = HeadersTimeout;
         limits.KeepAliveTimeout = KeepAliveTimeout;
-        limits.MinResponseDataRate = new MinDataRate(MinResponseBytesPerSecond, MinResponseGracePeriod);
+        limits.MinResponseDataRate = downloadRate.ToMinDataRate();
     }
 
     /// <summary>

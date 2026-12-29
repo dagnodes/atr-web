@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ATR.Web.Eye;
+using ATR.Web.Platform.Access;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http.Json;
@@ -13,7 +14,8 @@ namespace ATR.Web.Tests;
 /// service's shipped name, with probe endpoints mapped where the application's own endpoints go. <c>configure</c>
 /// runs before <c>Program.Build</c>, so a service a test registers there replaces one the application only adds when
 /// absent, such as the <c>TimeProvider</c> or the <c>TlsFiles</c>. The host reads the credentials of
-/// <see cref="TestCredentials"/> and presents its TLS pair, and <see cref="Client"/> sends their API key.</summary>
+/// <see cref="TestCredentials"/> and presents its TLS pair, and <see cref="Client"/> sends their API key. It has no
+/// memory limit, so the count of requests answered at one time does not depend on what runs the tests.</summary>
 internal sealed class TestHost : IAsyncDisposable
 {
     private readonly WebApplication _app;
@@ -54,6 +56,7 @@ internal sealed class TestHost : IAsyncDisposable
         builder.Configuration["Snapshots:Root"] = RepositoryPaths.Fixture("clean");
         builder.Configuration["CREDENTIALS_DIRECTORY"] = TestCredentials.Directory;
         builder.Services.AddSingleton(TestCredentials.Tls);
+        builder.Services.AddSingleton(MemoryLimit.None);
         configure?.Invoke(builder);
         return Program.Build(builder, mapEndpoints);
     }

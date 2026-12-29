@@ -48,23 +48,19 @@ public static partial class Access
             .BindConfiguration(RequestQuotaOptions.Section)
             .ValidateDataAnnotations()
             .ValidateOnStart();
-        builder.Services.AddOptions<ConcurrencyLimitOptions>()
-            .BindConfiguration(ConcurrencyLimitOptions.Section)
-            .ValidateDataAnnotations()
-            .ValidateOnStart();
         builder.Services.AddSingleton<FailedAttempts>();
         builder.Services.AddSingleton<RequestQuota>();
         builder.Services.AddSingleton<AccessGate>();
-        builder.Services.AddSingleton<ConcurrencyLimit>();
         builder.Services.AddHostedService<CredentialsAtStart>();
         return builder;
     }
 
     /// <summary>Puts the gate ahead of the static files and the endpoints, and behind the error handling, which
     /// writes its refusals. Routing has run by then, so the gate sees the endpoint a request matched. A request
-    /// the gate lets through under a credential then runs within <see cref="ConcurrencyLimit"/>, in the one
-    /// middleware, so no request waits for a place ahead of the gate. The rest of the pipeline runs inside the
-    /// place: a handler, the serialization of its answer and the write of the answer to the connection.</summary>
+    /// the gate lets through under a credential then runs within <see cref="ConcurrencyLimit"/>, which
+    /// <see cref="Concurrency.AddConcurrencyLimit"/> registers, in the one middleware, so no request waits for a place
+    /// ahead of the gate. The rest of the pipeline runs inside the place: a handler, the serialization of its answer
+    /// and the write of the answer to the connection.</summary>
     public static WebApplication UseApiAccess(this WebApplication app)
     {
         app.Use(async (context, next) =>
