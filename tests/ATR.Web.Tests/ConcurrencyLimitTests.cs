@@ -3,7 +3,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using ATR.Web.Platform.Access;
-using ATR.Web.Platform.Configure;
 using ATR.Web.Platform.Endpoints;
 using ATR.Web.ServiceModel.Types;
 using Microsoft.AspNetCore.Builder;
@@ -535,7 +534,8 @@ public sealed class ConcurrencyLimitTests
     }
 
     /// <summary>
-    /// An answer has its length at the listener's minimum rate to be taken, by the clock the test moves: one tick
+    /// An answer has its length at the minimum download speed to be taken, here twice the default, by the clock the
+    /// test moves: one tick
     /// before that the client that does not read still holds the place, and at it the connection is closed, the
     /// place goes to the request that waited, and the log has one line without the request's path.
     /// </summary>
@@ -551,6 +551,7 @@ public sealed class ConcurrencyLimitTests
             configure: builder =>
             {
                 builder.Configuration["Concurrency:MaxRequests"] = "1";
+                builder.Configuration["Download:MinKbitPerSecond"] = "512";
                 builder.Services.AddSingleton<TimeProvider>(time);
                 builder.Services.AddSingleton<ILogger<WholeEnvelopeResult>>(log);
             }).ConfigureAwait(false);
@@ -564,7 +565,7 @@ public sealed class ConcurrencyLimitTests
         using var large = await stalled.GetAsync(new Uri("api/probe/large/secret-name", UriKind.Relative),
             HttpCompletionOption.ResponseHeadersRead).WaitAsync(Patience).ConfigureAwait(false);
         var length = large.Content.Headers.ContentLength!.Value;
-        var allowed = Listen.GetResponseSendTimeout(length);
+        var allowed = TimeSpan.FromSeconds(length / 64_000.0);
         time.Advance(allowed - TimeSpan.FromTicks(1));
         var next = other.GetAsync(new Uri("api/reports", UriKind.Relative));
         await WaitUntilAsync(() => limit.QueuedRequestCount == 1).ConfigureAwait(false);
@@ -573,13 +574,13 @@ public sealed class ConcurrencyLimitTests
         time.Advance(TimeSpan.FromTicks(1));
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(allowed, Is.EqualTo(TimeSpan.FromSeconds(length / 32768.0)).And.GreaterThan(TimeSpan.FromMinutes(8)));
+            Assert.That(allowed, Is.GreaterThan(TimeSpan.FromMinutes(4)));
             Assert.That(await StatusOfAsync(next).ConfigureAwait(false), Is.EqualTo(HttpStatusCode.OK));
             Assert.That(async () => await large.Content.ReadAsByteArrayAsync().WaitAsync(Patience).ConfigureAwait(false),
                 Throws.InstanceOf<HttpRequestException>().Or.InstanceOf<IOException>());
             Assert.That(log.Lines, Has.Count.EqualTo(1));
             Assert.That(log.Lines[0].Text, Is.EqualTo("GET /api/probe/large/{name}: the client did not take an answer "
-                + $"of {length} bytes within 512 seconds, and its connection is closed"));
+                + $"of {length} bytes within 262 seconds, and its connection is closed"));
         }
     }
 

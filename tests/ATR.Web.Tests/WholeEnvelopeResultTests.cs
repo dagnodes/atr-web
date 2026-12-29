@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 
 namespace ATR.Web.Tests;
@@ -26,6 +27,7 @@ public sealed class WholeEnvelopeResultTests
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
     private WholeEnvelopeBody _body = null!;
+    private readonly DownloadRate _rate = new(Options.Create(new DownloadOptions()));
     private FakeTimeProvider _time = null!;
     private CapturingLogger<WholeEnvelopeResult> _log = null!;
     private ServiceProvider _services = null!;
@@ -53,6 +55,7 @@ public sealed class WholeEnvelopeResultTests
         _log = new CapturingLogger<WholeEnvelopeResult>();
         _services = new ServiceCollection()
             .AddSingleton<TimeProvider>(_time)
+            .AddSingleton(_rate)
             .AddSingleton<ILogger<WholeEnvelopeResult>>(_log)
             .BuildServiceProvider();
     }
@@ -80,7 +83,7 @@ public sealed class WholeEnvelopeResultTests
         await using var connection = new Connection(stalledWrite: waiting);
         var sending = SendAsync(connection);
         await connection.Stalled.WaitAsync(Patience).ConfigureAwait(false);
-        _time.Advance(Listen.GetResponseSendTimeout(_body.Length) - TimeSpan.FromTicks(1));
+        _time.Advance(_rate.GetSendTimeout(_body.Length) - TimeSpan.FromTicks(1));
         var closedEarly = connection.Closed;
         _time.Advance(TimeSpan.FromTicks(1));
         await sending.WaitAsync(Patience).ConfigureAwait(false);
@@ -105,7 +108,7 @@ public sealed class WholeEnvelopeResultTests
     {
         await using var connection = new Connection(stalledWrite: 0);
         await SendAsync(connection).WaitAsync(Patience).ConfigureAwait(false);
-        _time.Advance(Listen.GetResponseSendTimeout(_body.Length) + TimeSpan.FromMinutes(1));
+        _time.Advance(_rate.GetSendTimeout(_body.Length) + TimeSpan.FromMinutes(1));
 
         using (Assert.EnterMultipleScope())
         {
@@ -129,7 +132,7 @@ public sealed class WholeEnvelopeResultTests
 
         Assert.That(async () => await sending.WaitAsync(Patience).ConfigureAwait(false),
             Throws.InstanceOf<OperationCanceledException>());
-        _time.Advance(Listen.GetResponseSendTimeout(_body.Length) + TimeSpan.FromMinutes(1));
+        _time.Advance(_rate.GetSendTimeout(_body.Length) + TimeSpan.FromMinutes(1));
         using (Assert.EnterMultipleScope())
         {
             Assert.That(connection.Writes, Is.EqualTo(2));

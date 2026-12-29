@@ -18,17 +18,24 @@ as `Environment=` lines. The addresses the installed service answers on are the 
 | `Session:AbsoluteLifetimeDays` | `90` | a session ends this many days after its sign-in; 1 to 3650 |
 | `Quota:RequestsPerMinute` | `120` | the requests under `/api` that come back to one API key's budget in a minute, and the most the budget holds, its sessions included; 10 to 10000 |
 | `Concurrency:MaxRequests` | `2` | the requests under an API key or a session that are answered at one time; a further one waits up to 10 seconds for a place and is then a 503 `ServiceBusy`; 1 to 100. The default leaves room under the unit's `MemoryMax=512M` ([memory](#memory-and-the-requests-answered-at-one-time)) |
+| `Download:MinKbitPerSecond` | `256` | the slowest a client may take an answer, in kbit/s (1000 bits a second); a connection that stays slower is closed; 16 to 100000 |
 | `Serilog:MinimumLevel:Default` | `Information` | log level; the log goes to the journal as compact JSON. A line names the route a request matched, not its path; ASP.NET Core's events below `Warning`, which write the URL, are dropped whatever `Serilog:MinimumLevel:Override` sets; and a request under another name or past its key's budget writes one line a minute at every level, `Debug` included |
 
 The TLS protocol (1.3) and HTTP/1.1 are fixed in the code, and no setting loosens them. So are the server's limits,
 sized to this API: 100 connections, a request line of 2048 bytes, 8192 bytes of request headers in 50 lines, a body
 of 1024 bytes, 10 seconds for the TLS handshake and for a request's headers, and 90 seconds for an idle connection.
-The service's writes of an answer have the answer's length at 32 KiB a second, about 260 kbit/s, and 30 seconds at
-the least; a connection that has not accepted them by then is closed. The time runs until the server's last write
-returns, not until the client has read the answer: the buffers of a connection accept what they hold at once, so an
-answer of some hundred KiB can leave the service in a moment and reach a slow client later. A report's answer and
-a sign-in's have that time for the whole answer; the client's files and the answer of an error have the same rate
-for each write of theirs, with the 30 seconds.
+The one limit with a setting is the minimum download speed.
+
+The service's writes of an answer have the answer's length at `Download:MinKbitPerSecond`, and 30 seconds at the
+least; a connection that has not accepted them by then is closed. At the default of 256 kbit/s, 32,000 bytes a second,
+an answer of up to 960,000 bytes has the 30 seconds and the largest, about 12 MiB, has six and a half minutes. The time
+runs until the server's last write returns, not until the client has read the answer: the buffers of a connection
+accept what they hold at once, so an answer of some hundred KiB can leave the service in a moment and reach a slow
+client later. A report's answer and a sign-in's have that time for the whole answer; the client's files and the answer
+of an error have the same speed for each write of theirs, with the 30 seconds. A lower speed lets a slower line finish
+a long answer, and lets a client that reads slowly keep its place among the requests answered at one time for longer:
+at 16 kbit/s the largest answer has an hour and three quarters.
+
 No proxy stands in front of the service, so it reads no forwarding header, and
 `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` stops the start. The collector's paths are fixed:
 `/usr/local/libexec/ai-tools/ai-tools-admin` and `/usr/local/bin/ai-tools`.

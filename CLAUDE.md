@@ -49,8 +49,10 @@ ATR Web is a read-only local web UI. It shows the security state that Agent Tool
 - Kestrel's limits are set.
 - `Host` is checked against `AllowedHosts` before routing.
 - Forwarded headers are not used.
-- No `appsettings` key can loosen any of these.
-- **Code:** `src/ATR.Web.Platform/Configure/Listen.cs` and `src/ATR.Web.Platform/Configure/Hosts.cs`
+- No `appsettings` key can loosen any of these, with one exception: `Download:MinKbitPerSecond` sets the minimum
+  download speed. The code holds it to 16 to 100000 kbit/s.
+- **Code:** `src/ATR.Web.Platform/Configure/Listen.cs`, `src/ATR.Web.Platform/Configure/DownloadRate.cs` and
+  `src/ATR.Web.Platform/Configure/Hosts.cs`. **Test:** `ListenTests`
 
 ### No privilege change to make something work
 
@@ -246,7 +248,8 @@ clients. A rule's number is stable, and numbers may have gaps. Link a number whe
 - A request with an accepted credential takes one of `Concurrency:MaxRequests` places. It keeps the place until the
   last write of its response returns.
 - A success is stored in arrays of its own request, not in a shared pool.
-- Writing it has a time limit: the time its length takes at the listener's minimum rate.
+- Writing it has a time limit: the time its length takes at the minimum download speed, and 30 seconds at the least.
+  The listener has the same speed, from `DownloadRate`.
 - **Test:** `ConcurrencyLimitTests`, `WholeEnvelopeBodyTests`, `WholeEnvelopeResultTests`
 
 ## Coding conventions

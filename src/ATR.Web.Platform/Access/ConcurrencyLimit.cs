@@ -30,7 +30,7 @@ public sealed class ConcurrencyLimitOptions
 /// <see cref="MaxWait"/> at most, and is then a 503 <c>ServiceBusy</c> with <c>Retry-After</c>. A request keeps
 /// its place from before its handler runs until its answer is written to the connection, so the bytes of an
 /// answer that is being sent are counted too. An answer has the time of its length at the listener's minimum
-/// send rate (<see cref="Listen.GetResponseSendTimeout"/>); then its connection is closed, which gives the place back.
+/// send rate (<see cref="DownloadRate.GetSendTimeout"/>); then its connection is closed, which gives the place back.
 /// <para>The access gate runs first (<c>UseApiAccess</c>), and a request takes a place only where the gate let it
 /// through under an API key or a session: a request without a credential, which the gate refused or which needs
 /// none, neither waits nor makes another wait. A request that waits or is refused here has spent one request of
