@@ -80,11 +80,13 @@ ATR Web is a read-only local web UI. It shows the security state that Agent Tool
   | API key | its prefix |
   | request path | the matched route, not the path |
   | client address | as it is |
+  | exception | its type and its stack trace; a message only where the start failed |
   | request method and headers | what `src/ATR.Web.Platform/Access/LogText.cs` allows |
   | the framework's `RequestPath` | not logged |
   | ASP.NET Core events below Warning | dropped in code |
 
-- **Test:** `LogContentTests`
+- Every event passes `GuardedEventFormatter`, which leaves out an exception's message and holds an event to 32 KiB.
+- **Test:** `LogContentTests`, `GuardedEventFormatterTests`
 
 ### A client without a credential cannot fill the log
 

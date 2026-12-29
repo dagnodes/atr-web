@@ -14,7 +14,7 @@ namespace ATR.Web.Platform.Configure;
 /// </summary>
 internal sealed class JournalFormatter(bool writesPriority) : ITextFormatter
 {
-    private readonly RenderedCompactJsonFormatter _json = new();
+    private readonly GuardedEventFormatter _json = new(new RenderedCompactJsonFormatter());
 
     /// <summary>The formatter for this process's console.</summary>
     public static JournalFormatter ForThisProcess() => new(IsReadByTheJournal(

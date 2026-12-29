@@ -1,0 +1,61 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using Serilog.Events;
+using Serilog.Formatting;
+using Serilog.Parsing;
+
+namespace ATR.Web.Platform.Configure;
+
+/// <summary>
+/// What every event passes before it reaches the journal or the log file, whoever wrote it, the framework included:
+/// an exception is written as its <see cref="ExceptionSummary"/>, and an event has at most <see cref="MaxEventBytes"/>
+/// bytes. A longer one is replaced by an event of the same time, level and trace that states its length and its
+/// template, so each line stays one whole JSON object and none takes a file far past its size.
+/// </summary>
+internal sealed class GuardedEventFormatter(ITextFormatter json) : ITextFormatter
+{
+    /// <summary>Under the 48 KiB at which journald by default breaks a service's line in two (<c>LineMax=</c> of
+    /// <c>journald.conf(5)</c>), and about fifty times an ordinary event.</summary>
+    public const int MaxEventBytes = 32 * 1024;
+
+    private const int MaxTemplateLength = 500;
+
+    private static readonly MessageTemplate TooLong = new MessageTemplateParser().Parse(
+        "An event of {Bytes} bytes is left out, since the log holds at most {MaxBytes} for one; its template: {Template}");
+
+    public void Format(LogEvent logEvent, TextWriter output)
+    {
+        ArgumentNullException.ThrowIfNull(logEvent);
+        ArgumentNullException.ThrowIfNull(output);
+        var line = Render(logEvent.Exception is { } exception
+            ? Copy(logEvent, logEvent.MessageTemplate, logEvent.Properties.Select(pair => new LogEventProperty(pair.Key, pair.Value)),
+                ExceptionSummary.Of(exception, withMessages: logEvent.Level == LogEventLevel.Fatal))
+            : logEvent);
+        var bytes = Encoding.UTF8.GetByteCount(line);
+        output.Write(bytes <= MaxEventBytes ? line : Render(LeaveOut(logEvent, bytes)));
+    }
+
+    private string Render(LogEvent logEvent)
+    {
+        using var line = new StringWriter(CultureInfo.InvariantCulture);
+        json.Format(logEvent, line);
+        return line.ToString();
+    }
+
+    private static LogEvent LeaveOut(LogEvent logEvent, int bytes)
+    {
+        var template = logEvent.MessageTemplate.Text;
+        List<LogEventProperty> properties =
+        [
+            new("Bytes", new ScalarValue(bytes)),
+            new("MaxBytes", new ScalarValue(MaxEventBytes)),
+            new("Template", new ScalarValue(template.Length <= MaxTemplateLength ? template : template[..MaxTemplateLength])),
+        ];
+        return Copy(logEvent, TooLong, properties, exception: null);
+    }
+
+    private static LogEvent Copy(LogEvent logEvent, MessageTemplate template, IEnumerable<LogEventProperty> properties,
+        Exception? exception) => new(logEvent.Timestamp, logEvent.Level, exception, template, properties,
+        logEvent.TraceId ?? default(ActivityTraceId), logEvent.SpanId ?? default(ActivitySpanId));
+}

@@ -24,9 +24,11 @@ public static class Logging
     /// Serilog to the console, plain text in Development and <see cref="JournalFormatter"/> elsewhere, and to a file
     /// where <see cref="LogFileOptions.Directory"/> names a directory.
     /// <para>The file is <c><paramref name="fileName"/>-yyyyMMdd.log</c>, a new one each day of the host's time, and
-    /// every line of it is one event as a JSON object (CLEF), an exception's text included, so a program that follows
+    /// every line of it is one event as a JSON object (CLEF), an exception included, so a program that follows
     /// the file parses each line by itself. The message is stored as its template and values, by which a log server
     /// groups events. A file takes the group of its directory and its mode from the unit's umask.</para>
+    /// <para>Outside Development <see cref="GuardedEventFormatter"/> stands before both: it leaves out an exception's
+    /// message and holds an event to a length.</para>
     /// <para>No event carries the request's path or query, whatever the configuration sets: the framework's events
     /// below Warning are dropped (<see cref="IsFrameworkDetail"/>), and the request scope's path is taken off the
     /// others (<see cref="WithoutRequestPath"/>).</para>
@@ -64,9 +66,10 @@ public static class Logging
             var file = services.GetRequiredService<IOptions<LogFileOptions>>().Value;
             if (file.Directory.Length > 0)
             {
-                configuration.WriteTo.File(new CompactJsonFormatter(), Path.Combine(file.Directory, fileName + "-.log"),
-                    rollingInterval: RollingInterval.Day, rollOnFileSizeLimit: true,
-                    fileSizeLimitBytes: file.MaxFileMiB * MiB, retainedFileCountLimit: file.RetainedFiles);
+                configuration.WriteTo.File(new GuardedEventFormatter(new CompactJsonFormatter()),
+                    Path.Combine(file.Directory, fileName + "-.log"), rollingInterval: RollingInterval.Day,
+                    rollOnFileSizeLimit: true, fileSizeLimitBytes: file.MaxFileMiB * MiB,
+                    retainedFileCountLimit: file.RetainedFiles);
             }
         });
         return builder;

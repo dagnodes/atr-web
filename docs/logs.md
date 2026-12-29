@@ -31,7 +31,7 @@ A request has one event, written when it ends:
 |---|---|
 | `@t` | the time, in UTC |
 | `@l` | the level; absent for `Information` |
-| `@x` | the exception's text, its line breaks escaped |
+| `@x` | the exception: its type, the types of the exceptions inside it, and the methods they passed through |
 | `@tr` | the id shared by every event of one request |
 | `Route` | the route the request matched, such as `/api/reports/{report}`, and not its path |
 | `ErrorCode`, `TraceId` | the `errorCode` and the `meta.traceId` the client received |
@@ -55,6 +55,12 @@ Some requests have no event, at any level, so that a client cannot fill the log:
 The log does not hold an API key, a cookie, a request's path or query, or the content of a report. A key appears as its
 name and prefix.
 
+- An exception's message is left out, since it can quote a request or a report. A start that failed keeps the message,
+  which names the setting or the file.
+- A refused `Host` or `Origin` is written where it has the form of a host name, so that the log names the site a request
+  came for. A client chooses that name.
+- An event has at most 32 KiB. A longer one is replaced by an event that states its length and its template.
+
 ## The file
 
 The files are `/var/log/atr-web/eye/atr-web-eye-<yyyymmdd>.log`, a new one each day of the host's time. Each line is one
@@ -65,9 +71,9 @@ event in [CLEF](https://clef-json.org), which Seq reads.
 | size at which the day continues in `…_001.log` | 50 MiB | `LogFile:MaxFileMiB` |
 | files kept, the oldest removed first | 31 | `LogFile:RetainedFiles` |
 
-A file passes that size by its last event at the most, so the files take about 1.6 GB with the defaults. A request's
-event is about 600 bytes, so one API key that spends its whole budget all day fills two files a day, and 31 files then
-hold about two weeks.
+A file passes that size by one event at the most, so the files take about 1.6 GB with the defaults. A request's event is
+about 600 bytes, so one API key that spends its whole budget all day fills two files a day, and 31 files then hold about
+two weeks.
 
 - The service removes its old files itself. A `logrotate` rule does not belong on this directory: a file that is moved
   or deleted while the service writes it receives the events until the next day or the next restart.
@@ -78,9 +84,9 @@ hold about two weeks.
 
 ## A program that ships the log
 
-The directory is `atr-web-eye:atr-web-logs` 2750 and a file 0640, so root, the service and the group `atr-web-logs`
-read the log. The group has no member after an install. Add the account of the program that follows the files, and
-restart that program:
+The directory is `atr-web-eye:atr-web-logs` 2750 and a file 0640, so root, the
+service and the group `atr-web-logs` read the log. The group has no member after an install. Add the account of the
+program that follows the files, and restart that program:
 
 ```bash
 sudo usermod -aG atr-web-logs ACCOUNT
@@ -88,6 +94,7 @@ sudo usermod -aG atr-web-logs ACCOUNT
 
 - Use the program's own account and not root. The service owns the directory, so a program that runs as root would
   follow a link that a compromised service puts there.
+- Let the program read regular files only, where it has a setting for symbolic links. The service writes none.
 - Follow `/var/log/atr-web/eye/atr-web-eye-*.log`, parse each line as JSON, and take the time from `@t`.
 - To Seq, send the lines unchanged to `/ingest/clef`.
 - Client addresses, key names and key prefixes leave the host with the log.

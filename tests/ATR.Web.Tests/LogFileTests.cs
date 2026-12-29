@@ -59,6 +59,7 @@ public sealed class LogFileTests
             Assert.That(requests[0].TryGetProperty("@l", out _), Is.False, "Information is left out of the format");
             Assert.That(requests[1].GetProperty("@l").GetString(), Is.EqualTo("Error"));
             Assert.That(requests[1].GetProperty("@x").GetString(), Does.Contain("InvalidOperationException").And.Contain("\n"));
+            Assert.That(text, Does.Not.Contain(Probe.LeakedPath), "the exception's message quotes it");
             Assert.That(requests[2].GetProperty("StatusCode").GetInt32(), Is.EqualTo(404));
             Assert.That(text, Does.Not.Contain(TestCredentials.ApiKey[13..]).And.Not.Contain("RequestPath"));
         }
@@ -72,8 +73,8 @@ public sealed class LogFileTests
         await using (var host = await StartAsync(("LogFile:MaxFileMiB", "1"), ("LogFile:RetainedFiles", "2")).ConfigureAwait(false))
         {
             var logger = host.Server.Services.GetRequiredService<ILoggerFactory>().CreateLogger("filler");
-            var filler = new string('x', 100_000);
-            for (var line = 0; line < 40; line++)
+            var filler = new string('x', 30_000);
+            for (var line = 0; line < 130; line++)
             {
 #pragma warning disable CA1848, CA1873 // a test's own line
                 logger.LogInformation("{Line} {Filler}", line, filler);
@@ -81,8 +82,7 @@ public sealed class LogFileTests
             }
         }
 
-        // A line holds the filler and less than 1000 characters around it.
-        const int longestEvent = 101_000;
+        const int longestEvent = 32 * 1024;
         var lengths = Files().Select(name => new FileInfo(Path.Combine(_directory, name)).Length).ToList();
         using (Assert.EnterMultipleScope())
         {

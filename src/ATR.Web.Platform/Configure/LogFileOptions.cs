@@ -18,7 +18,8 @@ internal sealed class LogFileOptions
     public int RetainedFiles { get; set; } = 31;
 
     /// <summary>The size at which a day's file continues in another. It is a threshold: the sink looks at the size before
-    /// it writes an event, so a file passes it by its last event at the most.</summary>
+    /// it writes an event, so a file passes it by its last event at the most
+    /// (<see cref="GuardedEventFormatter.MaxEventBytes"/>).</summary>
     [Range(1, 1024)]
     public int MaxFileMiB { get; set; } = 50;
 }
