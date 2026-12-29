@@ -124,11 +124,11 @@ the runtime lets its heap grow to three quarters of the limit, so 4 requests at 
 384 MiB it has under 512, the same kinds of request ended as 500s for lack of memory and the process ended. With streams
 of 42 KiB, the largest capture of that host, 100 requests at once peak at 142 MiB resident at a count of 4.
 
-The measures are of that host and those captures; a count under a limit over 1024 MiB, or under 512 MiB, is the
-estimate's alone. They do not give the memory of one place either: the service's memory also holds its connections, the
-runtime's own allocations and pools, and the requests that wait. A capture's shape counts as its size does: a records
-report whose rows carry hundreds of item components had the reader hold about three times what rows without components
-do, at the same 1 MiB.
+The measures are of that host and those captures; a count under a limit over 1024 MiB is the estimate's alone, and 256
+MiB has [measures of its own](#one-reader-on-a-host-with-little-memory). They do not give the memory of one place
+either: the service's memory also holds its connections, the runtime's own allocations and pools, and the requests that
+wait. A capture's shape counts as its size does: a records report whose rows carry hundreds of item components had the
+reader hold about three times what rows without components do, at the same 1 MiB.
 
 A host with more readers raises the memory limit, and the count follows at the restart. Check the pair under the host's
 own load before relying on it, by the peak and the restarts `systemctl show atr-web-eye -p MemoryPeak -p NRestarts`
@@ -144,6 +144,42 @@ A line such as `Environment=Concurrency__MaxRequests=3` in the same drop-in sets
 take less or more than the estimate. A count raised without the memory gives up the room the estimate leaves: at
 4 under 512 MiB the measure passed with 6 MiB to spare. Past the limit requests end as 500s, or the kernel ends the
 process at `MemoryMax` and the socket starts it again on the next connection.
+
+### One reader on a host with little memory
+
+A small device, such as a Raspberry Pi, can serve one reader at a time under 256 MiB:
+
+```ini
+# sudo systemctl edit atr-web-eye.service
+[Service]
+MemoryMax=256M
+```
+
+The service then infers a count of 1. A second reader is served too, in turn: a request waits while another is
+answered, which takes milliseconds with ordinary reports. One that has waited 10 seconds is the 503 `ServiceBusy`, and
+a page keeps what it shows and tries again.
+
+The measures under 256 MiB are of the same host and kind as [the ones for the other
+limits](#the-count-and-the-memory-limit). A browser opens at most six connections to one host, so six requests in flight
+are one reader at the most:
+
+| Every stream of every report | Requests in flight | Answers | Peak the kernel counted | Left under the limit |
+|---|---|---|---|---|
+| 42 KiB, the largest capture of that host | 6 | each of 3,000 whole | 77 MiB | 179 MiB |
+| 1 MiB, the collector's bound | 6 | each of 3,000 whole | 214 MiB | 42 MiB |
+| 1 MiB, the collector's bound | 100 | each of 3,000 whole | 253 MiB | 3 MiB |
+
+- The installed service of that host, under `MemoryMax=256M` and over the host's own reports, peaked at 55 MiB. One
+  client read the overview, every report and, for the three reports with records, their first page, twelve times over,
+  one request after another.
+- The size of the reports decides how low a limit can be, and ATR's findings decide the size. 256 MiB leave room for
+  reports that grow to the collector's bound. Under a lower limit the service starts and writes a Warning: ordinary
+  reports take a third of the 256 MiB, and one report at the bound can end in a 500 or in the kernel ending the process.
+- Where the service states `none` as its `MemoryLimit` at start, the kernel does not hold it to `MemoryMax=`, as on
+  a kernel without the memory controller, and the count is 2. `Environment=Concurrency__MaxRequests=1` in the drop-in
+  sets it to one reader.
+- The measures are of an x86-64 host with 20 processors, and none was made on an ARM device.
+  `systemctl show atr-web-eye.service -p MemoryPeak -p NRestarts` gives the peak and the restarts of a host of its own.
 
 ## The collector's timeouts
 
