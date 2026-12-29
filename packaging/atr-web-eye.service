@@ -92,7 +92,8 @@ RestrictAddressFamilies=AF_UNIX
 IPAddressDeny=any
 IPAddressAllow=localhost
 
-# Resources: the backend reads each report file whole per request and answers Concurrency:MaxRequests requests at
-# one time, which MemoryMax is sized for: a drop-in raises the two together (the guide "Configuration").
+# Resources: the backend reads each report file whole per request, so its memory grows with the requests it answers
+# at one time. It infers that count from MemoryMax when it starts, one for each 256M. A drop-in that raises MemoryMax
+# raises the count, and Concurrency:MaxRequests replaces it (the guide "Configuration").
 MemoryMax=512M
 TasksMax=256

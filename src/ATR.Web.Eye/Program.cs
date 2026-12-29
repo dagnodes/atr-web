@@ -3,6 +3,7 @@ using ATR.Web.Hosting;
 using ATR.Web.Platform.Configure;
 using ATR.Web.Platform.Endpoints;
 using ATR.Web.ServiceInterface.Endpoints;
+using ATR.Web.ServiceInterface.Records;
 using Serilog;
 
 namespace ATR.Web.Eye;
@@ -52,7 +53,7 @@ public sealed class Program
         builder.AddOpenApiDocument();
         builder.AddErrors();
         builder.AddSnapshots();
-        builder.AddWebHosting(Installation.Eye);
+        builder.AddWebHosting(Installation.Eye, SnapshotReader.MaxStreamBytes);
 
         var app = builder.Build();
         app.UseSecurityHeaders();

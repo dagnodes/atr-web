@@ -194,8 +194,8 @@ public sealed class ConcurrencyLimitTests
     /// <summary>The limit by itself, with one place: what runs is counted, and a context's response shows
     /// whether a refusal was written to it.</summary>
     private static ConcurrencyLimit OnePlace() => new(
-        Options.Create(new ConcurrencyLimitOptions { MaxRequests = 1 }), new FakeTimeProvider(Start),
-        NullLogger<ConcurrencyLimit>.Instance);
+        new RequestCapacity(Options.Create(new ConcurrencyLimitOptions { MaxRequests = 1 }), MemoryLimit.None),
+        new FakeTimeProvider(Start), NullLogger<ConcurrencyLimit>.Instance);
 
     private static DefaultHttpContext RequestOf(CancellationToken requestAborted) => new()
     {
@@ -468,10 +468,6 @@ public sealed class ConcurrencyLimitTests
             Assert.That(_log.Lines.Select(line => line.Text), Has.None.Contains("probe").And.None.Contains("unheard"));
         }
     }
-
-    [Test]
-    public void TheShippedCountIsTwo() =>
-        Assert.That(new ConcurrencyLimitOptions().MaxRequests, Is.EqualTo(2));
 
     /// <summary>The count is at least one request and at most the listener's connections.</summary>
     [TestCase("1", true)]

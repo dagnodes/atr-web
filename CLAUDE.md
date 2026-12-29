@@ -32,10 +32,13 @@ ATR Web is a read-only local web UI. It shows the security state that Agent Tool
   |---|---|
   | snapshot file | a size limit, then its exact form; records go through the strict decoder of `ai-tools-records(5)` |
   | link in the snapshot directory | only `current` may be one, and it must name a snapshot id |
+  | cgroup file, for the memory limit | a size limit, then its exact form; `memory.max` holds digits or `max` |
   | request parameter | validated, and a wrong one is a 400 ([ERR-6](.claude/rules/errors.rule.md#err-6)) |
 
 - A snapshot file that breaks its form makes the report `Malformed`. It is not an exception.
-- **Test:** `SnapshotReaderTests`, `EndpointTests`
+- A cgroup file that breaks its form or cannot be read leaves the memory limit not known, and the service's line at
+  start says why. The service then answers 2 requests at one time, unless `Concurrency:MaxRequests` is set.
+- **Test:** `SnapshotReaderTests`, `EndpointTests`, `MemoryLimitTests`
 
 ### Every `/api` endpoint needs a credential
 
@@ -245,12 +248,15 @@ clients. A rule's number is stable, and numbers may have gaps. Link a number whe
 
 ### The number of requests at one time limits the backend's memory
 
-- A request with an accepted credential takes one of `Concurrency:MaxRequests` places. It keeps the place until the
-  last write of its response returns.
+- A request with an accepted credential takes one of a fixed number of places. It keeps the place until the last write
+  of its response returns.
+- The number of places is `Concurrency:MaxRequests`. Without that setting it is inferred at start from the memory limit
+  of the service's cgroup. The estimate is in `src/ATR.Web.Platform/Access/RequestCapacity.cs`.
+- A number that the memory limit does not cover by that estimate is a Warning, not a refused start.
 - A success is stored in arrays of its own request, not in a shared pool.
 - Writing it has a time limit: the time its length takes at the minimum download speed, and 30 seconds at the least.
   The listener has the same speed, from `DownloadRate`.
-- **Test:** `ConcurrencyLimitTests`, `WholeEnvelopeBodyTests`, `WholeEnvelopeResultTests`
+- **Test:** `ConcurrencyLimitTests`, `RequestCapacityTests`, `WholeEnvelopeBodyTests`, `WholeEnvelopeResultTests`
 
 ## Coding conventions
 

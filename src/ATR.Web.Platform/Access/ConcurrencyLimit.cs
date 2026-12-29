@@ -1,36 +1,19 @@
-using System.ComponentModel.DataAnnotations;
 using System.Threading.RateLimiting;
 using ATR.Web.Platform.Configure;
 using ATR.Web.Platform.Errors;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace ATR.Web.Platform.Access;
 
-/// <summary>Configuration section <c>Concurrency</c>.</summary>
-public sealed class ConcurrencyLimitOptions
-{
-    public const string Section = "Concurrency";
-
-    /// <summary>
-    /// The requests under a credential that are answered at one time. A request holds what its handler read and
-    /// its serialized answer until the answer is sent, so the memory the service needs grows with this count, and
-    /// the default leaves a third of the unit's <c>MemoryMax=512M</c> free in the measure of
-    /// <c>docs/configuration.md</c>, where 4 left a hundredth: a host that raises one raises the other. The upper bound is the listener's connections, each of which
-    /// carries one request at a time.
-    /// </summary>
-    [Range(1, Listen.MaxConnections)]
-    public int MaxRequests { get; set; } = 2;
-}
-
 /// <summary>
 /// Bounds the requests answered at one time, which bounds the memory their handlers and answers hold together:
-/// <see cref="Limit"/> requests have a place, and a further one waits for a place in the order it arrived, for
-/// <see cref="MaxWait"/> at most, and is then a 503 <c>ServiceBusy</c> with <c>Retry-After</c>. A request keeps
-/// its place from before its handler runs until its answer is written to the connection, so the bytes of an
-/// answer that is being sent are counted too. An answer has the time of its length at the listener's minimum
-/// send rate (<see cref="DownloadRate.GetSendTimeout"/>); then its connection is closed, which gives the place back.
+/// <see cref="Limit"/> requests have a place (<see cref="RequestCapacity"/>), and a further one waits for a place in
+/// the order it arrived, for <see cref="MaxWait"/> at most, and is then a 503 <c>ServiceBusy</c> with
+/// <c>Retry-After</c>. A request keeps its place from before its handler runs until its answer is written to the
+/// connection, so the bytes of an answer that is being sent are counted too. An answer has the time of its length at
+/// the listener's minimum send rate (<see cref="DownloadRate.GetSendTimeout"/>); then its connection is closed, which
+/// gives the place back.
 /// <para>The access gate runs first (<c>UseApiAccess</c>), and a request takes a place only where the gate let it
 /// through under an API key or a session: a request without a credential, which the gate refused or which needs
 /// none, neither waits nor makes another wait. A request that waits or is refused here has spent one request of
@@ -55,12 +38,11 @@ public sealed partial class ConcurrencyLimit : IDisposable
     private readonly Lock _logLock = new();
     private TimeSpan? _refusalLoggedAt;
 
-    public ConcurrencyLimit(IOptions<ConcurrencyLimitOptions> options, TimeProvider time,
-        ILogger<ConcurrencyLimit> logger)
+    public ConcurrencyLimit(RequestCapacity capacity, TimeProvider time, ILogger<ConcurrencyLimit> logger)
     {
-        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(capacity);
         ArgumentNullException.ThrowIfNull(time);
-        Limit = options.Value.MaxRequests;
+        Limit = capacity.MaxRequests;
         _time = time;
         _logger = logger;
         _origin = time.GetTimestamp();
