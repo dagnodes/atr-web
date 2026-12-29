@@ -12,8 +12,11 @@ namespace ATR.Web.Platform.Configure;
 /// an exception is written as its <see cref="ExceptionSummary"/>, and an event has at most <see cref="MaxEventBytes"/>
 /// bytes. A longer one is replaced by an event of the same time, level and trace that states its length and its
 /// template, so each line stays one whole JSON object and none takes a file far past its size.
+/// <para>With <paramref name="machineName"/> every event has that name as <c>MachineName</c>, a replaced one too, so the
+/// events of several hosts stay apart where a program collects their files. The journal has the host's name of its
+/// own.</para>
 /// </summary>
-internal sealed class GuardedEventFormatter(ITextFormatter json) : ITextFormatter
+internal sealed class GuardedEventFormatter(ITextFormatter json, string? machineName = null) : ITextFormatter
 {
     /// <summary>Under the 48 KiB at which journald by default breaks a service's line in two (<c>LineMax=</c> of
     /// <c>journald.conf(5)</c>), and about fifty times an ordinary event.</summary>
@@ -28,10 +31,11 @@ internal sealed class GuardedEventFormatter(ITextFormatter json) : ITextFormatte
     {
         ArgumentNullException.ThrowIfNull(logEvent);
         ArgumentNullException.ThrowIfNull(output);
-        var line = Render(logEvent.Exception is { } exception
-            ? Copy(logEvent, logEvent.MessageTemplate, logEvent.Properties.Select(pair => new LogEventProperty(pair.Key, pair.Value)),
-                ExceptionSummary.Of(exception, withMessages: logEvent.Level == LogEventLevel.Fatal))
-            : logEvent);
+        var exception = logEvent.Exception is { } thrown
+            ? ExceptionSummary.Of(thrown, withMessages: logEvent.Level == LogEventLevel.Fatal)
+            : null;
+        var line = Render(Copy(logEvent, logEvent.MessageTemplate,
+            logEvent.Properties.Select(pair => new LogEventProperty(pair.Key, pair.Value)), exception));
         var bytes = Encoding.UTF8.GetByteCount(line);
         output.Write(bytes <= MaxEventBytes ? line : Render(LeaveOut(logEvent, bytes)));
     }
@@ -43,7 +47,7 @@ internal sealed class GuardedEventFormatter(ITextFormatter json) : ITextFormatte
         return line.ToString();
     }
 
-    private static LogEvent LeaveOut(LogEvent logEvent, int bytes)
+    private LogEvent LeaveOut(LogEvent logEvent, int bytes)
     {
         var template = logEvent.MessageTemplate.Text;
         List<LogEventProperty> properties =
@@ -55,7 +59,16 @@ internal sealed class GuardedEventFormatter(ITextFormatter json) : ITextFormatte
         return Copy(logEvent, TooLong, properties, exception: null);
     }
 
-    private static LogEvent Copy(LogEvent logEvent, MessageTemplate template, IEnumerable<LogEventProperty> properties,
-        Exception? exception) => new(logEvent.Timestamp, logEvent.Level, exception, template, properties,
-        logEvent.TraceId ?? default(ActivityTraceId), logEvent.SpanId ?? default(ActivitySpanId));
+    private LogEvent Copy(LogEvent logEvent, MessageTemplate template, IEnumerable<LogEventProperty> properties,
+        Exception? exception)
+    {
+        var copy = new LogEvent(logEvent.Timestamp, logEvent.Level, exception, template, properties,
+            logEvent.TraceId ?? default(ActivityTraceId), logEvent.SpanId ?? default(ActivitySpanId));
+        if (machineName is not null)
+        {
+            copy.AddOrUpdateProperty(new LogEventProperty("MachineName", new ScalarValue(machineName)));
+        }
+
+        return copy;
+    }
 }

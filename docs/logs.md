@@ -32,6 +32,7 @@ A request has one event, written when it ends:
 | `@t` | the time, in UTC |
 | `@l` | the level; absent for `Information` |
 | `@x` | the exception: its type, the types of the exceptions inside it, and the methods they passed through |
+| `MachineName` | the host's short name, read when the service starts; in the file alone, since the journal has its own `_HOSTNAME` |
 | `@tr` | the id shared by every event of one request |
 | `Route` | the route the request matched, such as `/api/reports/{report}`, and not its path |
 | `ErrorCode`, `TraceId` | the `errorCode` and the `meta.traceId` the client received |
@@ -55,8 +56,10 @@ Some requests have no event, at any level, so that a client cannot fill the log:
 The log does not hold an API key, a cookie, a request's path or query, or the content of a report. A key appears as its
 name and prefix.
 
-- An exception's message is left out, since it can quote a request or a report. A start that failed keeps the message,
-  which names the setting or the file.
+- An exception's message is left out, since it can quote a value of a request or a report. Two kinds are kept:
+  - an error of a file, such as `Access to the path '…' is denied`: its path is one the service builds from its
+    settings, a report's name and a capture's id
+  - every message of a start that failed, which names the setting or the file
 - A refused `Host` or `Origin` is written where it has the form of a host name, so that the log names the site a request
   came for. A client chooses that name.
 - An event has at most 32 KiB. A longer one is replaced by an event that states its length and its template.
@@ -98,5 +101,5 @@ sudo usermod -aG atr-web-logs ACCOUNT
 - Give access through the group, and not with an ACL. `tmpfiles.d` states the directory's whole ACL again at each boot,
   so that an ACL on `/var/log` for another log reader does not open these files.
 - Follow `/var/log/atr-web/eye/atr-web-eye-*.log`, parse each line as JSON, and take the time from `@t`.
-- To Seq, send the lines unchanged to `/ingest/clef`.
-- Client addresses, key names and key prefixes leave the host with the log.
+- To Seq, send the lines unchanged to `/ingest/clef`. `MachineName` tells the hosts apart.
+- The host's name, client addresses, key names and key prefixes leave the host with the log.

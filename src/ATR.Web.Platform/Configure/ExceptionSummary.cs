@@ -5,9 +5,12 @@ namespace ATR.Web.Platform.Configure;
 
 /// <summary>
 /// Stands in for an exception in the log, with a text of its own: the type and the <see cref="Exception.HResult"/> of
-/// the exception and of each one inside it, and the methods each passed through. A message is left out. Any code can
-/// throw one, and it may quote a request's value or a line of a report, which the log does not hold; the type and the
-/// methods are the program's own names. The text has at most <see cref="MaxLength"/> characters.
+/// the exception and of each one inside it, and the methods each passed through. The text has at most
+/// <see cref="MaxLength"/> characters.
+/// <para>A message is written for an error of a file alone (<see cref="IsFileError"/>), where the path tells one fault
+/// of the host from another, and the service builds that path from its own settings and names. Another message is left
+/// out: .NET quotes the value it could not parse or find, which may be a request's or a report's, and the log holds
+/// neither.</para>
 /// </summary>
 internal sealed class ExceptionSummary : Exception
 {
@@ -21,7 +24,7 @@ internal sealed class ExceptionSummary : Exception
 
     private ExceptionSummary(string text) => _text = text;
 
-    /// <summary>Summarizes <paramref name="exception"/>. <paramref name="withMessages"/> keeps the messages, for
+    /// <summary>Summarizes <paramref name="exception"/>. <paramref name="withMessages"/> keeps every message, for
     /// a start that failed: they tell the operator which setting or file stopped it, and a start does not deal with
     /// a request.</summary>
     public static ExceptionSummary Of(Exception exception, bool withMessages)
@@ -33,7 +36,7 @@ internal sealed class ExceptionSummary : Exception
         {
             text.Append(depth == 0 ? "" : "\n ---> ");
             text.Append(CultureInfo.InvariantCulture, $"{current.GetType()} (0x{current.HResult:X8})");
-            if (withMessages)
+            if (withMessages || IsFileError(current))
             {
                 text.Append(": ").Append(Shorten(current.Message, MaxMessageLength));
             }
@@ -51,6 +54,14 @@ internal sealed class ExceptionSummary : Exception
 
         return new ExceptionSummary(Shorten(text.ToString(), MaxLength));
     }
+
+    /// <summary>True for the exceptions the file system's calls throw, by their exact types: other exceptions derive
+    /// from <see cref="IOException"/>, among them the one of a request that could not be read.</summary>
+    private static bool IsFileError(Exception exception) =>
+        exception.GetType() == typeof(IOException)
+        || exception.GetType() == typeof(FileNotFoundException)
+        || exception.GetType() == typeof(DirectoryNotFoundException)
+        || exception.GetType() == typeof(UnauthorizedAccessException);
 
     /// <summary>What a formatter writes for the exception.</summary>
     public override string ToString() => _text;

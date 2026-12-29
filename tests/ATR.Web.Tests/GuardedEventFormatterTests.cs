@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using ATR.Web.Platform.Configure;
+using Microsoft.AspNetCore.Http;
 using Serilog.Events;
 using Serilog.Formatting.Compact;
 using Serilog.Parsing;
@@ -50,7 +51,7 @@ public sealed class GuardedEventFormatterTests
     [TestCase(LogEventLevel.Information)]
     public void NoMessageOfAnExceptionIsWrittenWhateverItsDepth(LogEventLevel level)
     {
-        var exception = Thrown("outer " + Secret, Thrown("middle " + Secret, new IOException("inner " + Secret, 28)));
+        var exception = Thrown("outer " + Secret, Thrown("middle " + Secret, new FormatException("inner " + Secret)));
         var (line, json) = Format(Event(level, exception, ("Method", "GET"), ("Route", "/api/overview")));
         var text = json.GetProperty("@x").GetString()!;
         using (Assert.EnterMultipleScope())
@@ -58,11 +59,43 @@ public sealed class GuardedEventFormatterTests
             Assert.That(line, Does.Not.Contain(Secret).And.Not.Contain("outer").And.Not.Contain("inner "));
             Assert.That(text, Does.StartWith("System.InvalidOperationException (0x80131509)\n   at "));
             Assert.That(text, Does.Contain(nameof(Thrown)), "the methods it passed through");
-            Assert.That(text, Does.EndWith("\n ---> System.IO.IOException (0x0000001C)"), "the error of the system, ENOSPC");
+            Assert.That(text, Does.EndWith("\n ---> System.FormatException (0x80131537)"));
             Assert.That(json.GetProperty("@mt").GetString(), Is.EqualTo("{Method} {Route} failed"));
             Assert.That(json.GetProperty("Route").GetString(), Is.EqualTo("/api/overview"));
             Assert.That(json.GetProperty("@tr").GetString(), Is.EqualTo("0af7651916cd43dd8448eb211c80319c"));
             Assert.That(json.GetProperty("@sp").GetString(), Is.EqualTo("b7ad6b7169203331"));
+        }
+    }
+
+    /// <summary>The path in the message of a file's error tells one fault of the host from another. An exception
+    /// derived from one of these types is another kind: <see cref="BadHttpRequestException"/> is an
+    /// <see cref="IOException"/>, and its message can quote the request.</summary>
+    [Test]
+    public void AFileErrorKeepsItsMessageAndNoOtherDoes()
+    {
+        Exception[] kept =
+        [
+            new IOException("No space left on device", 28), new FileNotFoundException("the path"),
+            new DirectoryNotFoundException("the path"), new UnauthorizedAccessException("the path"),
+        ];
+        Exception[] leftOut =
+        [
+            new BadHttpRequestException(Secret), new KeyNotFoundException(Secret), new FormatException(Secret),
+            new ArgumentException(Secret), new JsonException(Secret), new EndOfStreamException(Secret),
+        ];
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var exception in kept)
+            {
+                var (_, json) = Format(Event(LogEventLevel.Error, Thrown(Secret, exception)));
+                Assert.That(json.GetProperty("@x").GetString(), Does.EndWith($" ---> {exception.GetType()} (0x{exception.HResult:X8}): {exception.Message}")
+                    .And.Not.Contain(Secret), "inside an exception whose own message is left out");
+            }
+
+            foreach (var exception in leftOut)
+            {
+                Assert.That(Format(Event(LogEventLevel.Error, exception)).Line, Does.Not.Contain(Secret), exception.GetType().Name);
+            }
         }
     }
 
@@ -173,7 +206,29 @@ public sealed class GuardedEventFormatterTests
         }
     }
 
-    /// <summary>An ordinary event is written as Serilog's formatter writes it.</summary>
+    /// <summary>With a machine's name every event has it, a replaced one too, and it stands in place of a value an event
+    /// brings under that name.</summary>
+    [Test]
+    public void EveryEventHasTheMachinesName()
+    {
+        var formatter = new GuardedEventFormatter(new CompactJsonFormatter(), "host-1");
+        string NameIn(params (string Name, string Value)[] properties)
+        {
+            using var output = new StringWriter(CultureInfo.InvariantCulture);
+            formatter.Format(Event(LogEventLevel.Warning, null, properties), output);
+            using var document = JsonDocument.Parse(output.ToString());
+            return document.RootElement.GetProperty("MachineName").GetString()!;
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(NameIn(("Method", "GET")), Is.EqualTo("host-1"));
+            Assert.That(NameIn(("Method", new string('a', 40_000))), Is.EqualTo("host-1"), "a replaced event");
+            Assert.That(NameIn(("MachineName", "another")), Is.EqualTo("host-1"));
+        }
+    }
+
+    /// <summary>Without a machine's name an ordinary event is written as Serilog's formatter writes it.</summary>
     [Test]
     public void AnOrdinaryEventIsUnchanged()
     {

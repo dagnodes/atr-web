@@ -8,8 +8,8 @@ namespace ATR.Web.Platform.Errors;
 /// Maps an exception that reached the pipeline to a status and a <see cref="ResponseStatus"/>. An exception that
 /// declares <see cref="IHasStatusCode"/> keeps its own message, which is written for the client; a framework
 /// <see cref="BadHttpRequestException"/> keeps its status; every other exception is a bug and maps to 500, whose
-/// message outside Development is generic, since it may hold a path or a value. The log does not have the message
-/// either, and has the exception's type and stack trace (<see cref="ExceptionSummary"/>).
+/// message outside Development is generic, since it may hold a path or a value. The log has the exception's type
+/// and stack trace, and the message of a file's error alone (<see cref="ExceptionSummary"/>).
 /// </summary>
 public static class ExceptionMapper
 {
