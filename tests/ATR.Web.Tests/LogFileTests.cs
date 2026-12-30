@@ -38,7 +38,7 @@ public sealed class LogFileTests
     {
         await using (var host = await StartAsync().ConfigureAwait(false))
         {
-            foreach (var path in new[] { "/api/overview", "/api/probe/throw", "/api/" + TestCredentials.ApiKey })
+            foreach (var path in new[] { "/api/overview", "/api/probe/throw", "/api/" + TestCredentials.ApiKey, "/api/probe/unavailable" })
             {
                 using var response = await host.Client.GetAsync(new Uri(path, UriKind.Relative)).ConfigureAwait(false);
             }
@@ -52,13 +52,17 @@ public sealed class LogFileTests
             Assert.That(Files().Single(), Does.Match(@"\Aatr-web-eye-[0-9]{8}\.log\z"));
             Assert.That(events.Select(entry => entry.ValueKind), Is.All.EqualTo(JsonValueKind.Object));
             Assert.That(events.Select(entry => entry.TryGetProperty("@t", out _) && entry.TryGetProperty("@mt", out _)), Is.All.True);
-            Assert.That(requests, Has.Count.EqualTo(3));
+            Assert.That(requests, Has.Count.EqualTo(4));
+            Assert.That(events.Select(entry => entry.GetProperty("MachineName").GetString()), Is.All.EqualTo(Environment.MachineName));
             Assert.That(requests[0].GetProperty("@mt").GetString(),
                 Is.EqualTo("{Method} {Route} returned {StatusCode} in {ElapsedMs} ms to {ClientAddress}"));
             Assert.That(requests[0].GetProperty("Route").GetString(), Is.EqualTo("/api/overview"));
             Assert.That(requests[0].TryGetProperty("@l", out _), Is.False, "Information is left out of the format");
             Assert.That(requests[1].GetProperty("@l").GetString(), Is.EqualTo("Error"));
             Assert.That(requests[1].GetProperty("@x").GetString(), Does.Contain("InvalidOperationException").And.Contain("\n"));
+            Assert.That(requests[1].GetProperty("@x").GetString(), Does.Not.Contain(Probe.LeakedPath), "a message of the code's own");
+            Assert.That(requests[3].GetProperty("@x").GetString(),
+                Does.Contain("System.IO.DirectoryNotFoundException (0x80070003): " + Probe.LeakedPath), "the message of a file's error");
             Assert.That(requests[2].GetProperty("StatusCode").GetInt32(), Is.EqualTo(404));
             Assert.That(text, Does.Not.Contain(TestCredentials.ApiKey[13..]).And.Not.Contain("RequestPath"));
         }
@@ -72,8 +76,8 @@ public sealed class LogFileTests
         await using (var host = await StartAsync(("LogFile:MaxFileMiB", "1"), ("LogFile:RetainedFiles", "2")).ConfigureAwait(false))
         {
             var logger = host.Server.Services.GetRequiredService<ILoggerFactory>().CreateLogger("filler");
-            var filler = new string('x', 100_000);
-            for (var line = 0; line < 40; line++)
+            var filler = new string('x', 30_000);
+            for (var line = 0; line < 130; line++)
             {
 #pragma warning disable CA1848, CA1873 // a test's own line
                 logger.LogInformation("{Line} {Filler}", line, filler);
@@ -81,8 +85,7 @@ public sealed class LogFileTests
             }
         }
 
-        // A line holds the filler and less than 1000 characters around it.
-        const int longestEvent = 101_000;
+        const int longestEvent = 32 * 1024;
         var lengths = Files().Select(name => new FileInfo(Path.Combine(_directory, name)).Length).ToList();
         using (Assert.EnterMultipleScope())
         {

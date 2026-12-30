@@ -35,7 +35,9 @@ public sealed class JournalFormatterTests
             Assert.That(line.TrimEnd('\n'), Does.Not.Contain("\n"), "a value's line break does not start a line");
             Assert.That(document.RootElement.GetProperty("@m").GetString(), Does.StartWith("Memory limit: \"512 MiB"));
             Assert.That(document.RootElement.GetProperty("MemoryLimit").GetString(), Is.EqualTo("512 MiB\n<0>forged"));
-            Assert.That(document.RootElement.GetProperty("@x").GetString(), Does.Contain("first line\nsecond line"));
+            Assert.That(document.RootElement.GetProperty("@x").GetString(), level == LogEventLevel.Fatal
+                ? Does.Contain("first line\nsecond line")
+                : Does.Not.Contain("first line"), "GuardedEventFormatter leaves the message out");
         }
     }
 

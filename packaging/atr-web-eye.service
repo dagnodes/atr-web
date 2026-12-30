@@ -72,7 +72,8 @@ NoExecPaths=/var/log/atr-web/eye
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectProc=invisible
-# A log file is 0640, so the group of its directory reads it. The service writes no other file outside its private /tmp.
+# A log file is 0640, so the group of its directory reads it, by the directory's default ACL (tmpfiles.d/atr-web.conf)
+# and by this umask where the directory has none. The service writes no other file outside its private /tmp.
 UMask=0027
 RemoveIPC=yes
 

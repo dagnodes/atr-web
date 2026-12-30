@@ -184,10 +184,20 @@ done
 check "no unit sets PrivateUsers=identity" \
     test -z "$(for unit in "${UNITS[@]}"; do settings "${PACKAGING}/${unit}"; done | grep -i '^PrivateUsers=identity' || true)"
 
+readonly LOG_ACL=u::rwx,g::r-x,o::---,d:u::rwx,d:g::r-x,d:o::---
 check "tmpfiles.d gives the snapshots to root and ${SNAPSHOT_GROUP}, the lock's directory to root alone, and the log to the service and ${LOG_GROUP}" \
     test "$(settings "${PACKAGING}/tmpfiles.d/atr-web.conf" | tr -s ' ' | tr '\n' ';')" = \
-    "d /var/lib/atr-web 0750 root ${SNAPSHOT_GROUP} -;d /var/lib/atr-web/snapshots 2750 root ${SNAPSHOT_GROUP} -;d /run/atr-web 0700 root root -;d /var/log/atr-web 0755 root root -;d ${LOG_DIR} 2750 atr-web-eye ${LOG_GROUP} -;"
+    "d /var/lib/atr-web 0750 root ${SNAPSHOT_GROUP} -;d /var/lib/atr-web/snapshots 2750 root ${SNAPSHOT_GROUP} -;d /run/atr-web 0700 root root -;d /var/log/atr-web 0755 root root -;d ${LOG_DIR} 2750 atr-web-eye ${LOG_GROUP} -;a ${LOG_DIR} - - - - ${LOG_ACL};"
 readonly TMPFILES="${root}/etc/tmpfiles.d/atr-web.conf"
+# What an administrator can put on /var/log for a log reader: a default ACL, which a directory made there takes with
+# every file in it, and by which a file takes its mode in place of the umask.
+mkdir -p "${root}/var/log"
+if command -v setfacl > /dev/null && command -v getfacl > /dev/null; then
+    setfacl -d -m u::rwx,u:65534:rwx,g::rwx,o::rwx "${root}/var/log"
+    acl_checked=yes
+else
+    acl_checked=no
+fi
 if ((EUID == 0)); then
     cp "${PACKAGING}/tmpfiles.d/atr-web.conf" "${TMPFILES}"
     # tmpfiles resolves the names in the scratch root's own files.
@@ -213,6 +223,24 @@ else
     check "/var/log/atr-web is 0755" test "$(stat -c '%a' "${root}/var/log/atr-web")" = "755"
     check "${LOG_DIR} is 2750" test "$(stat -c '%a' "${root}${LOG_DIR}")" = "2750"
     printf 'skip  owner check of the scratch directories: expected without root; sudo ./verify.sh packaging runs it\n'
+fi
+
+# acl_of <path>: its ACL without the file's name, on one line, the default entries included.
+acl_of() { getfacl --absolute-names --omit-header --numeric -- "$1" | sed '/^$/d' | tr '\n' ','; }
+# A control first, or a file system without ACLs would pass the checks: a directory made beside the log's takes the
+# named account.
+if [[ "${acl_checked}" == yes ]]; then
+    mkdir "${root}/var/log/control"
+    check "control: a directory made in /var/log takes its default ACL" \
+        grep -q '^user:65534:rwx,\|,user:65534:rwx,' <<< "$(acl_of "${root}/var/log/control")"
+    check "${LOG_DIR} has the ACL of tmpfiles.d alone" test "$(acl_of "${root}${LOG_DIR}")" = \
+        "user::rwx,group::r-x,other::---,default:user::rwx,default:group::r-x,default:other::---,"
+    (umask 0; : > "${root}${LOG_DIR}/file.log")
+    check "a file there is 0640 under a umask of 0, for no other account" \
+        test "$(stat -c '%a' "${root}${LOG_DIR}/file.log") $(acl_of "${root}${LOG_DIR}/file.log")" = \
+        "640 user::rw-,group::r--,other::---,"
+else
+    printf 'skip  the ACL of %s: setfacl or getfacl is missing\n' "${LOG_DIR}"
 fi
 
 if ((failures > 0)); then
