@@ -111,7 +111,7 @@ public sealed class LogContentTests
                 Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(await SendAsync(HttpMethod.Delete, "/api/session", origin: "https://" + Key).ConfigureAwait(false),
                 Is.EqualTo(HttpStatusCode.Forbidden));
-            Assert.That(await SendRawAsync(Key, "/api/session", "atr.localhost").ConfigureAwait(false),
+            Assert.That(await SendRawAsync(Key, "/api/session", "atr-eye.localhost").ConfigureAwait(false),
                 Is.Not.EqualTo(200));
             Assert.That(await SendAsync(HttpMethod.Get, "/api/overview?key=" + Key).ConfigureAwait(false),
                 Is.EqualTo(HttpStatusCode.OK));

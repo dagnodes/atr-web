@@ -817,8 +817,9 @@ closing() {
         eval "$(sed -n -e '/^get_unusable_parent() {$/,/^}$/p' -e '/^get_collection_state() {$/,/^}$/p' \
             -e '/^remaining_steps() {$/,/^}$/p' "${INSTALL}")"
         # Transition: remaining_steps calls the step that names the units of an install under the atr-webui names.
-        eval "$(sed -n -e '/^earlier_units() {$/,/^}$/p' -e '/^earlier_units_step() {$/,/^}$/p' "${INSTALL}")"
-        eval "$(grep -E '^readonly (EARLIER_UNITS|TRANSITION_DOC)=' "${INSTALL}")"
+        eval "$(sed -n -e '/^earlier_units() {$/,/^}$/p' -e '/^earlier_units_step() {$/,/^}$/p' \
+            -e '/^replaced_name_step() {$/,/^}$/p' "${INSTALL}")"
+        eval "$(grep -E '^readonly (EARLIER_UNITS|TRANSITION_DOC|REPLACED_NAME)=' "${INSTALL}")"
         PORT=28626 ETC=/etc/atr-web/eye CERT_DIR="$1" label_port="$5" UNIT_DIR="${closing_units}" \
             INSTALLED_CERT_SCRIPT=/usr/local/libexec/atr-web/atr-web-certificate.sh \
             COLLECTOR_LOCK="${closing_lock}"
@@ -850,7 +851,7 @@ check "every command line begins with sudo, or runs as the operator" \
     fails grep -Ev '^  (sudo |curl -s |systemd-analyze security )' <(grep '^  [^ ]' "${scratch}/closing")
 check "the closing lines print for a host that answers otherwise" closing "${certs}" "${GEN}.cert" no no no
 check "a name that does not resolve is named with its pair" \
-    grep -qx "install.sh: atr.localhost, a name of ${GEN}.cert, does not resolve on this host" "${scratch}/closing"
+    grep -qx "install.sh: atr-eye.localhost, a name of ${GEN}.cert, does not resolve on this host" "${scratch}/closing"
 check "a service that is not active is not restarted" fails grep -q 'systemctl restart' "${scratch}/closing"
 check "an unlabelled port is noted, its command with sudo" \
     grep -q '^  (tcp/28626 was not labelled: sudo semanage port -l | grep -w 28626 ' "${scratch}/closing"
@@ -1149,6 +1150,35 @@ else
         cmp -s "${scratch}/beside.before" <(beside_state)
     check "a group the host does not have fails the re-group" fails regroup "${captures}" atr-web-no-such-group
 fi
+# A pair under the replaced name atr.localhost: the closing lines give the command that puts the present name in its
+# place, ahead of the line that starts the service, and keep the pair's other names.
+check "a pair with the present name draws no line about the name" \
+    fails grep -q 'atr-web-certificate.sh generate' <(closing "${certs}" "${GEN}.cert" yes yes yes; cat "${scratch}/closing")
+# named_pair <directory> <.cert> <subjectAltName>: a certificate with those names alone.
+named_pair() {
+    mkdir -p "$1"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$1/unused" -subj /CN=pair -days 3 \
+        -addext "subjectAltName=$3" -out "$1/$2" 2> /dev/null
+}
+renamed="${scratch}/renamed"
+named_pair "${renamed}" "${GEN}.cert" DNS:atr.localhost,DNS:atr.example.org,IP:127.0.0.1
+check "the closing lines print for a pair under the replaced name" closing "${renamed}" "${GEN}.cert" yes yes yes
+readonly GENERATE_LINE='  sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace'
+check "the present name takes the place of the replaced one, beside the pair's other name" \
+    grep -qxF -- "${GENERATE_LINE} --tls-host atr-eye.localhost --tls-host atr.example.org" "${scratch}/closing"
+check "the line stands before the ones that start the service" test \
+    "$(grep -n -- 'generate --replace' "${scratch}/closing" | cut -d: -f1)" -lt \
+    "$(grep -n 'systemctl enable --now atr-web-eye.socket' "${scratch}/closing" | cut -d: -f1)"
+named_pair "${renamed}" 50-site.cert DNS:atr.localhost
+check "the closing lines print for an operator's pair under that name" closing "${renamed}" 50-site.cert yes yes yes
+check "the pair is named, and no command replaces it" test "$(grep -c '^  (50-site.cert names atr.localhost' \
+    "${scratch}/closing")$(grep -c 'generate --replace' "${scratch}/closing" || true)" = 10
+named_pair "${renamed}" 60-both.cert DNS:atr.localhost,DNS:atr-eye.localhost
+named_pair "${renamed}" 70-own.cert DNS:atr.example.org
+for pair in 60-both.cert 70-own.cert; do
+    check "the closing lines print for ${pair}" closing "${renamed}" "${pair}" yes yes yes
+    check "${pair} draws no line about the name" fails grep -q "${pair} names" "${scratch}/closing"
+done
 # --- End of the transition checks -------------------------------------------------------------------------------------
 
 if ((failures > 0)); then

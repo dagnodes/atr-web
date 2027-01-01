@@ -3,13 +3,15 @@
 **Temporary.** This guide is for a host where ATR Web Eye was installed while its units, account and directories were
 named `atr-webui`, and for a host where it was installed while the collector saved one run of every report,
 `snapshots/runs/<id>` with one `snapshots/current`, where it now saves one capture per report under
-`snapshots/reports/`. It, the transition block of `packaging/install.sh` and that block's checks in
+`snapshots/reports/`. It is also for a host where ATR Web Eye answered to `atr.localhost`, in place of
+`atr-eye.localhost`. It, the transition block of `packaging/install.sh` and that block's checks in
 `tests/packaging/install.sh` are removed before the first tagged release. [Install](install.md#installed-names)
 lists the present names.
 
 Run the blocks in order from a checkout that is built as [Install](install.md) describes, and stop at the first
 line that fails. A host under the present names that holds `/var/lib/atr-web/snapshots/runs` starts at
-[An install under the present names](#an-install-under-the-present-names).
+[An install under the present names](#an-install-under-the-present-names), and one that lacks the name
+`atr-eye.localhost` alone at [The name `atr-eye.localhost`](#the-name-atr-eyelocalhost).
 
 ## 1. Stop the earlier units
 
@@ -61,6 +63,7 @@ takes the present name by hand.
 npm ci --prefix src/ATR.Web.Client && npm run --prefix src/ATR.Web.Client build
 rm -rf publish && dotnet publish src/ATR.Web.Eye -c Release -o publish
 sudo bash packaging/install.sh
+sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace --tls-host atr-eye.localhost
 sudo systemctl start atr-web-eye.socket
 ```
 
@@ -68,7 +71,9 @@ sudo systemctl start atr-web-eye.socket
 names reads its snapshots from `/var/lib/atr-webui`, and `install.sh` refuses it.
 
 `install.sh` finds the certificate pair, the key file and the session key in place: it checks the pair and keeps the
-secrets, so the root that clients trust and each browser session stay valid. It gives the entries of
+secrets. The line after it generates a pair for the present name, whose new root each client imports
+([The name `atr-eye.localhost`](#the-name-atr-eyelocalhost)); the API keys stay valid, and each browser signs in
+again under that name. It gives the entries of
 `/var/lib/atr-web/snapshots` the group `atr-web-snapshots`, which `atr-web-eye.service` reads them through, and
 prints one line that says so; it changes the group of each entry, the `current` link itself included, and does not
 change a mode or remove an entry. It reloads systemd, which reads the moved drop-ins.
@@ -77,7 +82,7 @@ change a mode or remove an entry. It reloads systemd, which reads the moved drop
 
 ```bash
 curl -sf --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
-    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/overview \
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr-eye.localhost:28626/api/overview \
     | grep -o '"verdict":"[^"]*"'
 ```
 
@@ -95,7 +100,7 @@ sudo mv -T /var/lib/atr-web/snapshots/runs /var/lib/atr-web/unused-earlier-runs
 sudo rm /var/lib/atr-web/snapshots/current
 sudo systemctl start atr-web-collector.service
 curl -sf --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
-    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/overview \
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr-eye.localhost:28626/api/overview \
     | grep -o '"snapshotId":"[^"]*"'
 sudo systemctl enable --now atr-web-eye.socket atr-web-collector.timer
 ```
@@ -122,18 +127,52 @@ sudo systemctl stop atr-web-collector.timer atr-web-collector.service
 npm ci --prefix src/ATR.Web.Client && npm run --prefix src/ATR.Web.Client build
 rm -rf publish && dotnet publish src/ATR.Web.Eye -c Release -o publish
 sudo bash packaging/install.sh
+sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace --tls-host atr-eye.localhost
 sudo mv -T /var/lib/atr-web/snapshots/runs /var/lib/atr-web/unused-earlier-runs
 sudo rm /var/lib/atr-web/snapshots/current
 sudo systemctl restart atr-web-eye.service
 sudo systemctl start atr-web-collector.service
 curl -sf --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
-    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/overview \
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr-eye.localhost:28626/api/overview \
     | grep -o '"snapshotId":"[^"]*"'
 sudo systemctl start atr-web-collector.timer
 ```
 
 The `curl` line prints five `"snapshotId":"<id>"` lines, one per report, from the captures the collector saved.
 `sudo rm -r /var/lib/atr-web/unused-earlier-runs` then removes the earlier runs.
+
+## The name `atr-eye.localhost`
+
+ATR Web Eye answered to `atr.localhost`. It answers to `atr-eye.localhost` now, and does not start with a pair that
+lacks that name. Install the build, generate the pair again and restart:
+
+```bash
+npm ci --prefix src/ATR.Web.Client && npm run --prefix src/ATR.Web.Client build
+rm -rf publish && dotnet publish src/ATR.Web.Eye -c Release -o publish
+sudo bash packaging/install.sh
+sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace --tls-host atr-eye.localhost
+sudo systemctl restart atr-web-eye.service
+curl -sf --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr-eye.localhost:28626/up
+```
+
+The last line prints `up`. The running service keeps the earlier build and the earlier pair until the restart.
+
+- **The generated set has a new root.** Each client imports it
+  ([Trust](https-and-certificates.md#trust)) and then removes the old one, which no service presents any more.
+- **A pair with more names.** `--tls-host` states every DNS name of the pair, so a pair that also holds a name of the
+  host's own takes that name in the same line. The closing lines of `install.sh` print the command with the names the
+  installed pair has.
+- **A root kept with `--tls-keep-root`** does not permit the new name: the generation needs a new root, which
+  `--tls-keep-root` keeps again.
+- **An operator's pair** takes the new name from its own CA, before the restart.
+- **A drop-in of `atr-web-eye.service`** that sets `AllowedHosts` or `Session__Host` to `atr.localhost` takes
+  `atr-eye.localhost` by hand, and so does a line of `/etc/hosts`. The service does not start while `Session:Host` is
+  not among `AllowedHosts`.
+- **Browsers** open `https://atr-eye.localhost:28626` and sign in again, since a session belongs to one host name. API
+  keys do not change.
+
+To go back to an earlier build, run `sudo /usr/local/libexec/atr-web/atr-web-certificate.sh restore`, which returns to
+the pair under `atr.localhost`, install that build and restart the service.
 
 ## What `install.sh` does on such a host
 
@@ -154,14 +193,16 @@ the file's path, and a root kept from here on is named `atr-web-eye-root_<node>_
 
 ## Go back
 
-Until the earlier install is removed, its build, units, account and group are on the host, and it returns with
-the moves of block 2 reversed. The earlier units start last, after their state and their drop-ins are back. Their
-service reads `snapshots/current`, which block 5 removed, so its overview has no `snapshotId` until their collector,
-which the last line below enables, saves its first run; the check before that line reads the verdicts.
+Until the earlier install is removed, its build, units, account and group are on the host, and it returns with the
+pair under `atr.localhost`, which `restore` puts back, and the moves of block 2 reversed. The earlier units start
+last, after their state and their drop-ins are back. Their service reads `snapshots/current`, which block 5 removed,
+so its overview has no `snapshotId` until their collector, which the last line below enables, saves its first run;
+the check before that line reads the verdicts.
 
 ```bash
 sudo systemctl disable --now atr-web-eye.socket atr-web-eye.service atr-web-collector.timer
 sudo systemctl stop atr-web-collector.service
+sudo /usr/local/libexec/atr-web/atr-web-certificate.sh restore
 [ ! -d /var/lib/atr-webui ] || sudo rmdir /var/lib/atr-webui/snapshots /var/lib/atr-webui
 sudo mv -T /etc/atr-web/eye /etc/atr-webui
 sudo mv -T /var/lib/atr-web /var/lib/atr-webui
@@ -169,7 +210,7 @@ sudo chgrp -hR atr-webui /var/lib/atr-webui
 mv -T ~/.config/atr-web/eye ~/.config/atr-webui
 ```
 
-The third line is for a host that was restarted after block 2: `/etc/tmpfiles.d/atr-webui.conf` is still
+The fourth line is for a host that was restarted after block 2: `/etc/tmpfiles.d/atr-webui.conf` is still
 installed, and at boot it creates `/var/lib/atr-webui` and its `snapshots` directory again, empty, which the move
 does not replace. `rmdir` removes the two only while they are empty. The `chgrp` line returns the snapshot tree to
 the group `atr-webui.service` reads it through. Each operator who moved an API key runs the last line.

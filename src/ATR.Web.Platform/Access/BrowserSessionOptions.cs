@@ -13,10 +13,10 @@ public sealed class BrowserSessionOptions
     /// to a host name and not to a port, so a cookie set for <c>localhost</c> or <c>127.0.0.1</c> would be sent to
     /// every other program that listens on that name; a name of the service's own is sent to this service and to
     /// a listener someone opens under that same name. An API key in <c>X-Api-Key</c> is accepted on every allowed
-    /// host.
+    /// host. The application states the name in its settings: without one the service does not start.
     /// </summary>
     [Required]
-    public string Host { get; set; } = "atr.localhost";
+    public string Host { get; set; } = "";
 
     /// <summary>A session no request used for this many days has ended. A request in the second half of the
     /// timeout renews the cookie, so a browser in use stays signed in.</summary>

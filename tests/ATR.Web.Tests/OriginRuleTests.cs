@@ -9,9 +9,9 @@ namespace ATR.Web.Tests;
 /// page's <c>Host</c>. In each, the page's own origin signs in and out, and no other origin does: not the other
 /// name, not the same name on another port, not the same name over HTTP.
 /// </summary>
-[TestFixture("atr.localhost", 28626)]
-[TestFixture("atr-dev.localhost", 38610)]
-[TestFixture("atr-dev.localhost", 4200)]
+[TestFixture("atr-eye.localhost", 28626)]
+[TestFixture("atr-eye-dev.localhost", 38610)]
+[TestFixture("atr-eye-dev.localhost", 4200)]
 public sealed class OriginRuleTests(string name, int port)
 {
     private TestHost _host = null!;
@@ -72,7 +72,7 @@ public sealed class OriginRuleTests(string name, int port)
     [Test]
     public async Task NoOtherOriginSignsInOrOut()
     {
-        var other = name == "atr.localhost" ? "atr-dev.localhost:38610" : "atr.localhost:28626";
+        var other = name == "atr-eye.localhost" ? "atr-eye-dev.localhost:38610" : "atr-eye.localhost:28626";
         var origins = new (string? Origin, string? FetchSite)[]
         {
             (null, null),

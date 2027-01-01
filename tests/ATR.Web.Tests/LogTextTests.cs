@@ -10,16 +10,16 @@ public sealed class LogTextTests
 {
     private static readonly string Key = TestCredentials.ApiKey;
 
-    [TestCase("atr.localhost", "atr.localhost")]
-    [TestCase("ATR.localhost:28626", "ATR.localhost:28626")]
+    [TestCase("atr-eye.localhost", "atr-eye.localhost")]
+    [TestCase("ATR-EYE.localhost:28626", "ATR-EYE.localhost:28626")]
     [TestCase("127.0.0.1:443", "127.0.0.1:443")]
     [TestCase("[::1]", "[::1]")]
     [TestCase("[::1]:28626", "[::1]:28626")]
     [TestCase("", "(none)")]
-    [TestCase("atr.localhost:", "(not a host name)")]
-    [TestCase("atr.localhost:65536", "(not a host name)")]
-    [TestCase("atr.localhost:+1", "(not a host name)")]
-    [TestCase("atr..localhost", "(not a host name)")]
+    [TestCase("atr-eye.localhost:", "(not a host name)")]
+    [TestCase("atr-eye.localhost:65536", "(not a host name)")]
+    [TestCase("atr-eye.localhost:+1", "(not a host name)")]
+    [TestCase("atr-eye..localhost", "(not a host name)")]
     [TestCase("atr_dev.localhost", "(not a host name)")]
     [TestCase("[::1", "(not a host name)")]
     [TestCase("[127.0.0.1]", "(not a host name)")]
@@ -39,13 +39,13 @@ public sealed class LogTextTests
         }
     }
 
-    [TestCase("https://atr.localhost", "https://atr.localhost")]
+    [TestCase("https://atr-eye.localhost", "https://atr-eye.localhost")]
     [TestCase("http://127.0.0.1:4200", "http://127.0.0.1:4200")]
     [TestCase("null", "null")]
     [TestCase("", "(none)")]
-    [TestCase("https://atr.localhost/path", "(not an origin)")]
-    [TestCase("ftp://atr.localhost", "(not an origin)")]
-    [TestCase("atr.localhost", "(not an origin)")]
+    [TestCase("https://atr-eye.localhost/path", "(not an origin)")]
+    [TestCase("ftp://atr-eye.localhost", "(not an origin)")]
+    [TestCase("atr-eye.localhost", "(not an origin)")]
     public void AnOriginIsLoggedWhenItsHostPasses(string value, string logged) =>
         Assert.That(LogText.Origin(value), Is.EqualTo(logged));
 

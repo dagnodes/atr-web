@@ -28,10 +28,10 @@ namespace ATR.Web.Tests;
 [TestFixture]
 public sealed class TlsTests
 {
-    private static readonly string[] AtrLocalhost = ["atr.localhost"];
+    private static readonly string[] EyeLocalhost = ["atr-eye.localhost"];
     private static readonly TestPair Root = TestPki.Root("ATR Web TLS Test Root");
     private static readonly TestPair Intermediate = TestPki.Intermediate(Root, "ATR Web TLS Test Intermediate");
-    private static readonly TestPair Leaf = TestPki.Leaf(Intermediate, AtrLocalhost);
+    private static readonly TestPair Leaf = TestPki.Leaf(Intermediate, EyeLocalhost);
     private static readonly TlsFiles Chain = TestPki.TlsFilesOf(TestPki.Files("50-operator", Leaf, [Intermediate], Root));
 
     internal sealed record Listener(WebApplication App, IReadOnlyList<int> Ports) : IAsyncDisposable
@@ -101,7 +101,7 @@ public sealed class TlsTests
     }
 
     /// <summary>A client that trusts <see cref="Root"/> alone, with no network, that reaches
-    /// <c>https://atr.localhost:&lt;port&gt;</c> on the loopback address. <paramref name="configureSocket"/> runs
+    /// <c>https://atr-eye.localhost:&lt;port&gt;</c> on the loopback address. <paramref name="configureSocket"/> runs
     /// on each connection's socket before it connects.</summary>
     internal static HttpClient ClientFor(int port, Action<Socket>? configureSocket = null)
     {
@@ -124,7 +124,7 @@ public sealed class TlsTests
             },
             SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = TrustingTheRootAlone() },
         };
-        return new HttpClient(handler) { BaseAddress = new Uri($"https://atr.localhost:{port}/"), Timeout = Wait };
+        return new HttpClient(handler) { BaseAddress = new Uri($"https://atr-eye.localhost:{port}/"), Timeout = Wait };
     }
 
     /// <summary>The validation of a client that trusts <see cref="Root"/> alone and has no network.</summary>
@@ -148,7 +148,7 @@ public sealed class TlsTests
         List<X509Certificate2> sent = [];
         await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
         {
-            TargetHost = "atr.localhost",
+            TargetHost = "atr-eye.localhost",
             EnabledSslProtocols = protocols,
             ApplicationProtocols = applications,
             CertificateChainPolicy = TrustingTheRootAlone(),
@@ -171,7 +171,7 @@ public sealed class TlsTests
         await using var ssl = new SslStream(tcp.GetStream());
         await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
         {
-            TargetHost = "atr.localhost",
+            TargetHost = "atr-eye.localhost",
             CertificateChainPolicy = TrustingTheRootAlone(),
         }).WaitAsync(Wait).ConfigureAwait(false);
         await ssl.WriteAsync(Encoding.ASCII.GetBytes(request)).ConfigureAwait(false);
@@ -221,7 +221,7 @@ public sealed class TlsTests
         await Assert.ThrowsAsync<AuthenticationException>(() => HandshakeAsync(listener.Ports[0], SslProtocols.Tls12))
             .ConfigureAwait(false);
 
-        using var certificate = ServerCertificates.Load(Chain, new TlsHostPolicy(AtrLocalhost, "atr.localhost"),
+        using var certificate = ServerCertificates.Load(Chain, new TlsHostPolicy(EyeLocalhost, "atr-eye.localhost"),
             development: false, new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero), missingCertificateHint: "");
         var control = new TcpListener(IPAddress.Loopback, 0);
         control.Start();
@@ -262,7 +262,7 @@ public sealed class TlsTests
     public async Task Http10IsServedWithAHostAlone()
     {
         await using var listener = await StartAsync().ConfigureAwait(false);
-        var withHost = await RawAsync(listener.Ports[0], "GET /up HTTP/1.0\r\nHost: atr.localhost\r\n\r\n").ConfigureAwait(false);
+        var withHost = await RawAsync(listener.Ports[0], "GET /up HTTP/1.0\r\nHost: atr-eye.localhost\r\n\r\n").ConfigureAwait(false);
         var withoutHost = await RawAsync(listener.Ports[0], "GET /up HTTP/1.0\r\n\r\n").ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
@@ -305,7 +305,7 @@ public sealed class TlsTests
         static string Request(int length)
         {
             var line = "GET /up?x= HTTP/1.1\r\n";
-            return line.Insert(10, new string('a', length - line.Length)) + "Host: atr.localhost\r\nConnection: close\r\n\r\n";
+            return line.Insert(10, new string('a', length - line.Length)) + "Host: atr-eye.localhost\r\nConnection: close\r\n\r\n";
         }
 
         var within = await RawAsync(listener.Ports[0], Request(2048)).ConfigureAwait(false);
@@ -324,7 +324,7 @@ public sealed class TlsTests
     {
         await using var listener = await StartAsync().ConfigureAwait(false);
         static string Request(string headers) =>
-            "GET /up HTTP/1.1\r\nHost: atr.localhost\r\nConnection: close\r\n" + headers + "\r\n";
+            "GET /up HTTP/1.1\r\nHost: atr-eye.localhost\r\nConnection: close\r\n" + headers + "\r\n";
         static string Lines(int count) =>
             string.Concat(Enumerable.Range(0, count).Select(index => $"X-Fill-{index}: a\r\n"));
 
@@ -362,7 +362,7 @@ public sealed class TlsTests
             {
                 Content = new StringContent(new string('a', length), Encoding.ASCII, "text/plain"),
             };
-            request.Headers.Add("Origin", $"https://atr.localhost:{port}");
+            request.Headers.Add("Origin", $"https://atr-eye.localhost:{port}");
             request.Headers.Add("X-Api-Key", TestCredentials.ApiKey);
             using var response = await client.SendAsync(request).ConfigureAwait(false);
             return response.StatusCode;
@@ -431,7 +431,7 @@ public sealed class TlsTests
                 var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
                 await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                 {
-                    TargetHost = "atr.localhost",
+                    TargetHost = "atr-eye.localhost",
                     CertificateChainPolicy = TrustingTheRootAlone(),
                 }).WaitAsync(Wait).ConfigureAwait(false);
                 return ssl;
@@ -460,7 +460,7 @@ public sealed class TlsTests
         request.Headers.Add("X-Forwarded-Host", "attacker.example");
         request.Headers.Add("Forwarded", "for=203.0.113.7;proto=http;host=attacker.example");
         using var response = await client.SendAsync(request).ConfigureAwait(false);
-        Assert.That(await response.Content.ReadAsStringAsync().ConfigureAwait(false), Is.EqualTo("127.0.0.1|https|atr.localhost"));
+        Assert.That(await response.Content.ReadAsStringAsync().ConfigureAwait(false), Is.EqualTo("127.0.0.1|https|atr-eye.localhost"));
     }
 
     /// <summary>The start refuses <c>ASPNETCORE_FORWARDEDHEADERS_ENABLED</c> where the framework reads it as on,
@@ -497,7 +497,7 @@ public sealed class TlsTests
             request.Headers.Add("X-Forwarded-Host", "attacker.example");
             using var response = await client.SendAsync(request).ConfigureAwait(false);
             Assert.That(await response.Content.ReadAsStringAsync().ConfigureAwait(false),
-                Is.EqualTo("127.0.0.1|https|atr.localhost"));
+                Is.EqualTo("127.0.0.1|https|atr-eye.localhost"));
         }
     }
 
@@ -509,7 +509,7 @@ public sealed class TlsTests
         using var tcp = new TcpClient();
         await tcp.ConnectAsync(IPAddress.Loopback, listener.Ports[0]).ConfigureAwait(false);
         var stream = tcp.GetStream();
-        await stream.WriteAsync("GET /up HTTP/1.1\r\nHost: atr.localhost\r\n\r\n"u8.ToArray()).ConfigureAwait(false);
+        await stream.WriteAsync("GET /up HTTP/1.1\r\nHost: atr-eye.localhost\r\n\r\n"u8.ToArray()).ConfigureAwait(false);
         var received = new MemoryStream();
         try
         {
@@ -539,7 +539,7 @@ public sealed class TlsTests
             {
                 Content = new StringContent(body, Encoding.ASCII, "application/json"),
             };
-            request.Headers.Add("Origin", $"https://atr.localhost:{port}");
+            request.Headers.Add("Origin", $"https://atr-eye.localhost:{port}");
             using var response = await client.SendAsync(request).ConfigureAwait(false);
             using var answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
             return (response.StatusCode,

@@ -49,7 +49,7 @@ public sealed class ProjectReferenceTests
     /// <summary>The names of ATR Web Eye and of its installation: its units and account, its directories, its
     /// project.</summary>
     private static readonly string[] NamesOfAnApplication =
-        ["ATR Web Eye", "ATR.Web.Eye", "atr-web-eye", "atr-web/eye"];
+        ["ATR Web Eye", "ATR.Web.Eye", "atr-web-eye", "atr-web/eye", "atr-eye"];
 
     /// <summary>The sources a person writes in a platform directory: not a build's output, and not the client the
     /// OpenAPI document generates.</summary>

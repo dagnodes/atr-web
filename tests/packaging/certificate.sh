@@ -134,7 +134,7 @@ check "the root's subject names the organisation, the unit, the node and the tim
     <(name_of "${ca}" subject)
 check "the root signed itself" test "$(name_of "${ca}" issuer)" = "$(name_of "${ca}" subject)"
 check "the leaf's subject is the organisation, the unit and its first DNS name" \
-    test "$(name_of "${leaf}" subject)" = "O=DagNodes, OU=PROD, CN=atr.localhost"
+    test "$(name_of "${leaf}" subject)" = "O=DagNodes, OU=PROD, CN=atr-eye.localhost"
 check "the leaf's issuer is the root" test "$(name_of "${leaf}" issuer)" = "$(name_of "${ca}" subject)"
 stamp="$(name_of "${ca}" subject | grep -Eo '[0-9]{8}T[0-9]{6}Z$')"
 check "the time in the root's name is the generation's" \
@@ -142,10 +142,10 @@ check "the time in the root's name is the generation's" \
 check "the root is a CA for one level below it, critical" test "$(ext_of "${ca}" basicConstraints)" = "CA:TRUE, pathlen:0;"
 check "the root signs certificates alone, critical" test "$(ext_of "${ca}" keyUsage)" = "Certificate Sign;"
 check "the root has a subject key identifier" test -n "$(ext_of "${ca}" subjectKeyIdentifier)"
-check "the root permits the leaf's DNS name alone" test "$(ext_of "${ca}" nameConstraints)" = "Permitted:;DNS:atr.localhost;"
+check "the root permits the leaf's DNS name alone" test "$(ext_of "${ca}" nameConstraints)" = "Permitted:;DNS:atr-eye.localhost;"
 check "the root's name constraints are critical" \
     grep -q 'Name Constraints: critical' <(openssl x509 -in "${ca}" -noout -ext nameConstraints)
-check "the leaf names atr.localhost and no address" test "$(ext_of "${leaf}" subjectAltName)" = "DNS:atr.localhost;"
+check "the leaf names atr-eye.localhost and no address" test "$(ext_of "${leaf}" subjectAltName)" = "DNS:atr-eye.localhost;"
 check "the leaf is not a CA, critical" \
     grep -q 'Basic Constraints: critical' <(openssl x509 -in "${leaf}" -noout -ext basicConstraints)
 check "the leaf's basic constraints say CA:FALSE" test "$(ext_of "${leaf}" basicConstraints)" = "CA:FALSE;"
@@ -160,8 +160,8 @@ check "the set lasts 397 days" test $((end - start)) = $((397 * 86400))
 check "the leaf is ECDSA P-384, signed with SHA-384" \
     test "$(openssl x509 -in "${leaf}" -noout -text | grep -E -c 'NIST CURVE: P-384|Signature Algorithm: ecdsa-with-SHA384')" = 3
 check "check passes on the generated set" cert "${root}" check
-check "check prints the s_client line for atr.localhost on 28626" \
-    said "openssl s_client -connect 127.0.0.1:28626 -servername atr.localhost -verify_hostname atr.localhost -verify_return_error -CAfile ${ca} -tls1_3 -brief"
+check "check prints the s_client line for atr-eye.localhost on 28626" \
+    said "openssl s_client -connect 127.0.0.1:28626 -servername atr-eye.localhost -verify_hostname atr-eye.localhost -verify_return_error -CAfile ${ca} -tls1_3 -brief"
 check "state reports the generated pair" state_is "${root}" "pair ${GEN}.cert"
 
 # --- The refusals and the names contract -------------------------------------------------------------------------
@@ -173,7 +173,7 @@ check "that refusal names --replace" said -- '--replace'
 check "the refused run changed no file" same "${leaf}" "${scratch}/leaf.first"
 names="${scratch}/names"
 mkdir -p "${names}/etc/atr-web/eye"
-for bad in ATR.localhost '*.localhost' atr.localhost. 127.0.0.1 -atr.localhost 'atr_web.localhost'; do
+for bad in ATR-EYE.localhost '*.localhost' atr-eye.localhost. 127.0.0.1 -atr-eye.localhost 'atr_web.localhost'; do
     check "--tls-host ${bad} is refused" fails cert "${names}" generate --dry-run --tls-org A --tls-unit B --tls-host "${bad}"
 done
 for bad in '[::1]' 127.1 256.0.0.1 ::1::2 localhost 1.2.3.04 2001:db8::1: 1:2:3:4:5:6:7:8: :1::2; do
@@ -191,15 +191,15 @@ check "that refusal says which parts to shorten" said 'shorten --tls-org, --tls-
 check "the refused inputs wrote nothing" absent "$(certs "${names}")"
 long_name="$(printf 'a%.0s' {1..60}).localhost"
 check "names, addresses and their repetitions" cert "${names}" generate --tls-org Dag --tls-unit DEV --tls-node n1 \
-    --tls-host "${long_name}" --tls-host atr.localhost --tls-host "${long_name}" \
+    --tls-host "${long_name}" --tls-host atr-eye.localhost --tls-host "${long_name}" \
     --tls-ip 127.0.0.1 --tls-ip ::1 --tls-ip 0:0:0:0:0:0:0:1 --tls-ip 2001:DB8::1
 nleaf="$(certs "${names}")/${GEN}.cert" nca="$(certs "${names}")/${GEN}-ca.pem"
 check "each name once, in the order given, each address once" test "$(ext_of "${nleaf}" subjectAltName)" = \
-    "DNS:${long_name}, DNS:atr.localhost, IP Address:127.0.0.1, IP Address:0:0:0:0:0:0:0:1, IP Address:2001:DB8:0:0:0:0:0:1;"
+    "DNS:${long_name}, DNS:atr-eye.localhost, IP Address:127.0.0.1, IP Address:0:0:0:0:0:0:0:1, IP Address:2001:DB8:0:0:0:0:0:1;"
 check "a first DNS name over 64 characters leaves the leaf the node's label" \
     test "$(name_of "${nleaf}" subject)" = "O=Dag, OU=DEV, CN=n1"
 check "the root permits each name, and each address as a single address" test "$(ext_of "${nca}" nameConstraints)" = \
-    "Permitted:;DNS:${long_name};DNS:atr.localhost;IP:127.0.0.1/255.255.255.255;IP:0:0:0:0:0:0:0:1/FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF;IP:2001:DB8:0:0:0:0:0:1/FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF;"
+    "Permitted:;DNS:${long_name};DNS:atr-eye.localhost;IP:127.0.0.1/255.255.255.255;IP:0:0:0:0:0:0:0:1/FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF;IP:2001:DB8:0:0:0:0:0:1/FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF;"
 check "the set with addresses holds together" set_holds "$(certs "${names}")" ""
 
 # --- A regeneration keeps what the set had, under umask 077 ------------------------------------------------------
@@ -218,7 +218,7 @@ check "the modes hold under umask 077" \
     test "$(stat -c '%a' "$(certs "${names}")" "${nleaf}" "$(certs "${names}")/${GEN}.key" "${nca}" "${names}/etc/atr-web/eye/ws-certs.previous" | tr '\n' ' ')" = "755 644 600 644 700 "
 
 check "a regeneration of the first set exits 0" cert "${root}" generate --replace
-check "it keeps the names" test "$(ext_of "${leaf}" subjectAltName)" = "DNS:atr.localhost;"
+check "it keeps the names" test "$(ext_of "${leaf}" subjectAltName)" = "DNS:atr-eye.localhost;"
 check "it keeps the algorithm" grep -q 'NIST CURVE: P-384' <(openssl x509 -in "${leaf}" -noout -text)
 check "it keeps the organisation, the unit and the label" \
     grep -Eqx 'O=DagNodes, OU=PROD, CN=DagNodes PROD \(node-a\) ATR Web Root CA [0-9]{8}T[0-9]{6}Z' <(name_of "${ca}" subject)
@@ -249,7 +249,7 @@ check "a second restore returns to the second set" cert "${root}" restore
 check "the second set is in place again" same "${leaf}" "${scratch}/leaf.second"
 
 # --- An operator's pair, and the selection ------------------------------------------------------------------------
-# make_chain <dir> <base> [leaf extension...]: a root, an intermediate and a leaf for atr.localhost, written as an
+# make_chain <dir> <base> [leaf extension...]: a root, an intermediate and a leaf for atr-eye.localhost, written as an
 # operator's pair: <base>.cert (the leaf, then the intermediate), <base>.key and <base>-ca.pem.
 make_chain() {
     local where="$1" base="$2" work
@@ -267,9 +267,9 @@ make_chain() {
                 subjectKeyIdentifier=hash authorityKeyIdentifier=keyid) \
             -out "${work}/int.pem" 2> /dev/null
     openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${where}/${base}.key" \
-        -subj /CN=atr.localhost 2> /dev/null \
+        -subj /CN=atr-eye.localhost 2> /dev/null \
         | openssl x509 -req -in /dev/stdin -CA "${work}/int.pem" -CAkey "${work}/int.key" -days 30 \
-            -extfile <(printf '%s\n' subjectAltName=DNS:atr.localhost basicConstraints=critical,CA:FALSE \
+            -extfile <(printf '%s\n' subjectAltName=DNS:atr-eye.localhost basicConstraints=critical,CA:FALSE \
                 keyUsage=critical,digitalSignature extendedKeyUsage=serverAuth authorityKeyIdentifier=keyid "$@") \
             -out "${work}/leaf.pem" 2> /dev/null
     cat "${work}/leaf.pem" "${work}/int.pem" > "${where}/${base}.cert"
@@ -401,7 +401,7 @@ client_only() { rm "${X}.cert" "${X}.key"; make_chain "$(dirname "${X}")" 50-x e
 finding "a leaf without serverAuth fails" 'lacks serverAuth' client_only
 ca_leaf() { rm "${X}.cert" "${X}.key"; make_chain "$(dirname "${X}")" 50-x basicConstraints=critical,CA:TRUE; }
 finding "a leaf that is a CA fails" 'the leaf is a CA certificate' ca_leaf
-weak_rsa() { openssl req -x509 -newkey rsa:2048 -nodes -keyout "${X}.key" -subj /CN=atr.localhost -days 3 -addext basicConstraints=critical,CA:FALSE -out "${X}.cert" 2> /dev/null; chmod 0600 "${X}.key"; rm "${X}-ca.pem"; }
+weak_rsa() { openssl req -x509 -newkey rsa:2048 -nodes -keyout "${X}.key" -subj /CN=atr-eye.localhost -days 3 -addext basicConstraints=critical,CA:FALSE -out "${X}.cert" 2> /dev/null; chmod 0600 "${X}.key"; rm "${X}-ca.pem"; }
 finding "an RSA key of 2048 bits fails" 'RSA of 3072 bits or more' weak_rsa
 repeated() { cat "${X}.int" >> "${X}.cert"; }
 finding "a repeated intermediate fails" 'certificate 2 of 50-x.cert repeats certificate 1' repeated
@@ -584,7 +584,7 @@ for algorithm in ml-dsa-65 ml-dsa-87; do
     check "${algorithm}: the root's subject" grep -Eqx \
         'O=DagNodes, OU=PROD, CN=DagNodes PROD \(node-a\) ATR Web Root CA [0-9]{8}T[0-9]{6}Z' <(name_of "${mdir}/${GEN}-ca.pem" subject)
     check "${algorithm}: the root's constraints" test "$(ext_of "${mdir}/${GEN}-ca.pem" nameConstraints)" = \
-        "Permitted:;DNS:atr.localhost;IP:127.0.0.1/255.255.255.255;"
+        "Permitted:;DNS:atr-eye.localhost;IP:127.0.0.1/255.255.255.255;"
     check "${algorithm}: the set holds together" set_holds "${mdir}" ""
     check "${algorithm}: check passes" cert "${tree}" check
     check "${algorithm}: a regeneration keeps the algorithm" cert "${tree}" generate --replace
@@ -600,16 +600,16 @@ head -c 32 /dev/urandom > "${creds}/session-key"
 cp -- "${creds}/api-keys" "${scratch}/api-keys.dev"
 dev() { bash "${SCRIPT}" "$1" --credentials "${creds}" "${@:2}" > "${scratch}/out" 2>&1; }
 check "--credentials needs an absolute directory" fails bash "${SCRIPT}" check --credentials credentials
-check "generate --credentials exits 0" dev generate --tls-org Dev --tls-unit DEV --tls-host atr-dev.localhost
+check "generate --credentials exits 0" dev generate --tls-org Dev --tls-unit DEV --tls-host atr-eye-dev.localhost
 check "the set carries systemd's prefix" \
     test -e "${creds}/tls_${GEN}.cert" -a -e "${creds}/tls_${GEN}.key" -a -e "${creds}/tls_${GEN}-ca.pem"
 check "the set holds together" set_holds "${creds}" tls_
 check "the development key is 0600" mode_is 600 "${creds}/tls_${GEN}.key"
-check "the development leaf names atr-dev.localhost" test "$(ext_of "${creds}/tls_${GEN}.cert" subjectAltName)" = "DNS:atr-dev.localhost;"
+check "the development leaf names atr-eye-dev.localhost" test "$(ext_of "${creds}/tls_${GEN}.cert" subjectAltName)" = "DNS:atr-eye-dev.localhost;"
 check "the other credentials are untouched" same "${creds}/api-keys" "${scratch}/api-keys.dev"
 check "check --credentials passes" dev check
 check "a private credentials directory is not warned about" fails said 'cannot read'
-check "it prints the development address" said 'openssl s_client -connect 127.0.0.1:38610 -servername atr-dev.localhost'
+check "it prints the development address" said 'openssl s_client -connect 127.0.0.1:38610 -servername atr-eye-dev.localhost'
 check "a second generate --credentials is refused" fails dev generate --tls-org Dev --tls-unit DEV
 check "generate --credentials --replace exits 0" dev generate --replace
 check "the replaced development set is kept beside the directory" test -e "${creds}/ws-certs.previous/${GEN}.cert"
@@ -747,7 +747,7 @@ check "check runs under a temporary directory whose name holds a space and an ap
 check "and leaves that directory empty" test -z "$(ls -A "${odd_tmp}")"
 spaced="${scratch}/dev creds"
 mkdir -m 0700 "${spaced}"
-bash "${SCRIPT}" generate --credentials "${spaced}" --tls-org Dev --tls-unit DEV --tls-host atr-dev.localhost > /dev/null
+bash "${SCRIPT}" generate --credentials "${spaced}" --tls-org Dev --tls-unit DEV --tls-host atr-eye-dev.localhost > /dev/null
 bash "${SCRIPT}" check --credentials "${spaced}" > "${scratch}/out" 2>&1 || true
 check "the printed command quotes the root's path for the shell" \
     said_exactly "-CAfile $(printf '%q' "${spaced}/tls_${GEN}-ca.pem") -tls1_3 -brief"
@@ -1051,7 +1051,7 @@ else
     check "the refusal says a new name needs a new root" said 'a leaf for a new name needs a new root'
     check "after a name outside the constraints nothing changed" unchanged
     check "a name below a permitted one stays inside them" \
-        bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-key "${kept_key}" --tls-host x.atr.localhost
+        bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-key "${kept_key}" --tls-host x.atr-eye.localhost
     check "another organisation than the kept root's is refused" \
         fails bash "${SCRIPT}" generate --dry-run --root "${tree}" --replace --tls-root-key "${kept_key}" --tls-org Other
     check "another algorithm than the kept root's is refused" \

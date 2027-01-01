@@ -49,8 +49,8 @@ service's at start.
 
 ## The generated set
 
-The first install generates `0-self-signed.cert`, `0-self-signed.key` and `0-self-signed-ca.pem`: a root and a leaf
-for `atr.localhost`, ECDSA P-384, valid for 397 days. The root's subject names the organisation, the unit, the node and
+The first install generates `0-self-signed.cert`, `0-self-signed.key` and `0-self-signed-ca.pem`: a root and a leaf for
+`atr-eye.localhost`, ECDSA P-384, valid for 397 days. The root's subject names the organisation, the unit, the node and
 the time (`DagNodes PROD (node-a) ATR Web Root CA 20261213T150207Z`), so it stands beside the organisation's other
 roots in a trust list, and its name constraints permit the leaf's names alone. The script draws the root's key in
 memory, signs the leaf, and drops the key: nothing signs under that root again, so every new leaf comes with a new
@@ -73,7 +73,7 @@ The yearly replacement, in this order:
 2. import the new root on every client, keeping the old one, which the running service's leaf still needs;
 3. `systemctl restart atr-web-eye.service`, which presents the new leaf from then on;
 4. verify the service under the new root alone, with the `openssl s_client` line that `check` prints or
-   `curl --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr.localhost:28626/up`;
+   `curl --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr-eye.localhost:28626/up`;
 5. remove the old root from the clients.
 
 A `restore` takes effect the same way, at the service's next restart. An expired certificate is replaced the same
@@ -95,14 +95,14 @@ sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace
 sudo systemctl start atr-web-eye.socket
 ```
 
-The order matters more in a browser. A response under `atr.localhost` carries
-`Strict-Transport-Security: max-age=31536000`, and a browser that has opened the page once without a certificate
-error keeps that policy for a year: from then on it shows no way past a certificate error for `atr.localhost`. A browser that meets the new leaf before it holds the new
-root cannot open the page until the root is imported, and an exception is no longer offered. The policy is the host
-name's on every port, so that browser also takes `http://atr.localhost:<any port>` to `https://`; a development
-server has the name `atr-dev.localhost` for that reason, and sends no such header. The service gives the policy for
-the DNS names in `AllowedHosts` alone, and never for `localhost`, which is every local program's name: the refusal
-of a request under another name carries none.
+The order matters more in a browser. A response under `atr-eye.localhost` carries
+`Strict-Transport-Security: max-age=31536000`, and a browser that has opened the page once without a certificate error keeps that policy for a
+year: from then on it shows no way past a certificate error for `atr-eye.localhost`. A browser that meets the new leaf
+before it holds the new root cannot open the page until the root is imported, and an exception is no longer offered.
+The policy is the host name's on every port, so that browser also takes `http://atr-eye.localhost:<any port>` to
+`https://`; a development server has the name `atr-eye-dev.localhost` for that reason, and sends no such header. The
+service gives the policy for the DNS names in `AllowedHosts` alone, and never for `localhost`, which is every local
+program's name: the refusal of a request under another name carries none.
 
 ## A kept root
 
@@ -147,7 +147,7 @@ which. The scripts of this project never write, replace or remove a file whose n
 ## Trust
 
 ```bash
-curl --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr.localhost:28626/up
+curl --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr-eye.localhost:28626/up
 ```
 
 A browser imports the selected pair's `-ca.pem` as a certificate authority, after the operator compares its SHA-256
@@ -155,13 +155,13 @@ fingerprint with the one the script printed. The root goes under **Authorities**
 holds the browser's own client certificates and their keys. In Firefox:
 
 1. Where an exception was accepted for the address before, remove it: Settings, Privacy & Security, Certificates,
-   View Certificates, **Servers**, the entry for `atr.localhost:28626`, Delete. An exception hides whether the root
+   View Certificates, **Servers**, the entry for `atr-eye.localhost:28626`, Delete. An exception hides whether the root
    works.
 2. **Authorities**, Import, and the file `/etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem`; in the file dialog,
    Ctrl+L takes a typed path. Tick **Trust this CA to identify websites** alone.
 3. View the imported authority and compare its SHA-256 fingerprint with the root's that `generate` and `check`
    print.
-4. Open `https://atr.localhost:28626` in a new tab: no warning page, and the padlock names the root.
+4. Open `https://atr-eye.localhost:28626` in a new tab: no warning page, and the padlock names the root.
 
 The root's name constraints permit the leaf's names alone, so a browser that honours them, as Firefox and Chrome
 do, does not take the root's word for another site. After `generate --replace` the new root is imported the same
@@ -192,22 +192,22 @@ operator's test. It needs all of:
   unit, with `FreeBind=yes` where the address comes up after the socket;
 - the firewall opening the port to those networks alone;
 - the name clients use in `AllowedHosts`, and in `Session:Host` when browsers sign in under it, as `Environment=`
-  lines in a drop-in of the service; with `Session:Host` set to that name, `atr.localhost` serves API keys alone:
+  lines in a drop-in of the service; with `Session:Host` set to that name, `atr-eye.localhost` serves API keys alone:
 
   ```ini
   # /etc/systemd/system/atr-web-eye.service.d/name.conf
   [Service]
-  Environment=AllowedHosts=atr.localhost;atr.example.org
+  Environment=AllowedHosts=atr-eye.localhost;atr.example.org
   Environment=Session__Host=atr.example.org
   ```
 
 - a certificate that holds every name in `AllowedHosts`, or the service does not start. `--tls-host` states the
   leaf's whole list of DNS names and `--tls-ip` its whole list of addresses, each list replacing the one the leaf
-  had, so a regeneration names `atr.localhost` again beside the new name, and an address again where it keeps one:
+  had, so a regeneration names `atr-eye.localhost` again beside the new name, and an address again where it keeps one:
 
   ```bash
   sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace \
-      --tls-host atr.localhost --tls-host atr.example.org --tls-ip 192.0.2.10
+      --tls-host atr-eye.localhost --tls-host atr.example.org --tls-ip 192.0.2.10
   ```
 
   An operator's pair serves as well;

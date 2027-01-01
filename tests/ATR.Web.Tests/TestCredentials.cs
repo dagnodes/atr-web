@@ -17,7 +17,7 @@ internal static class TestCredentials
 
     /// <summary>The DNS names of <see cref="Tls"/>: the shipped <c>AllowedHosts</c> and <c>Session:Host</c>, the
     /// development name, and <c>localhost</c>, which a test allows as a second name.</summary>
-    public static readonly string[] TlsHosts = ["atr.localhost", "atr-dev.localhost", "localhost"];
+    public static readonly string[] TlsHosts = ["atr-eye.localhost", "atr-eye-dev.localhost", "localhost"];
 
     /// <summary>The IP addresses of <see cref="Tls"/>, which a test allows as names beside the DNS names.</summary>
     public static readonly string[] TlsAddresses = ["127.0.0.1", "::1"];

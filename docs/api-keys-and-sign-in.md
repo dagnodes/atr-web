@@ -2,7 +2,7 @@
 
 ```bash
 curl -s --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
-    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/reports/layout
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr-eye.localhost:28626/api/reports/layout
 ```
 
 Every `/api` route answers 401 without an API key or a session; `/up` and the pages themselves need neither, since
@@ -10,7 +10,7 @@ they hold no report data. A script sends its key in `X-Api-Key` on each request.
 the header as a file on a file descriptor (`-H @file`, Bash process substitution): a key written into the command
 line is readable by every account on the host while `curl` runs.
 
-A browser opens `https://atr.localhost:28626` and asks for the key once: the service answers with the cookie
+A browser opens `https://atr-eye.localhost:28626` and asks for the key once: the service answers with the cookie
 `__Host-atr-session` (`Secure; HttpOnly; SameSite=Strict`), and the page does not keep the key. The session ends after
 30 days without a request and at the latest 90 days after the sign-in (`Session:IdleTimeoutDays`,
 `Session:AbsoluteLifetimeDays`). "Sign out" in the page header removes the cookie from that browser. It does not
@@ -18,11 +18,11 @@ revoke the session: the service does not keep a list of sessions, so a copy of t
 end, and another tab whose request is answered after the sign-out can set the cookie again. Removing the key's line,
 or replacing the session key, ends its sessions at the restart.
 
-The browser signs in under `atr.localhost` alone (`Session:Host`); under another allowed name the sign-in is a 403,
+The browser signs in under `atr-eye.localhost` alone (`Session:Host`); under another allowed name the sign-in is a 403,
 and the page shows the address to open. A browser keeps a cookie for a host name and sends it to every port of that
 name, so a cookie set under `127.0.0.1` would go to every other program that listens on the loopback address. Under
-`atr.localhost` it goes to this service, and to a listener that another local program opens when the operator visits
-it as `https://atr.localhost:<its port>`: do not open such an address while signed in. An API key in `X-Api-Key` is
+`atr-eye.localhost` it goes to this service, and to a listener that another local program opens when the operator visits
+it as `https://atr-eye.localhost:<its port>`: do not open such an address while signed in. An API key in `X-Api-Key` is
 accepted under every name in `AllowedHosts`.
 
 `install.sh` creates both secrets on its first run, in `/etc/atr-web/eye` (`root:root`, mode 0755), and keeps them

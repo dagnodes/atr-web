@@ -27,13 +27,13 @@ describe('signInAddress', () => {
   const page = { protocol: 'http:', port: '28626' } as Location;
 
   it("is the page's scheme and port with the session host", () => {
-    expect(signInAddress('atr.localhost', page)).toBe('http://atr.localhost:28626');
-    expect(signInAddress('atr.localhost', { protocol: 'https:', port: '' } as Location)).toBe(
-      'https://atr.localhost',
+    expect(signInAddress('app.localhost', page)).toBe('http://app.localhost:28626');
+    expect(signInAddress('app.localhost', { protocol: 'https:', port: '' } as Location)).toBe(
+      'https://app.localhost',
     );
   });
 
-  it.each([undefined, '', 'atr.localhost/evil', 'evil.example@atr.localhost', 'a b', '-x', 'x:80'])(
+  it.each([undefined, '', 'app.localhost/evil', 'evil.example@app.localhost', 'a b', '-x', 'x:80'])(
     'is undefined for %s',
     (host) => {
       expect(signInAddress(host, page)).toBeUndefined();
