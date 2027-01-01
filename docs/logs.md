@@ -32,12 +32,19 @@ A request has one event, written when it ends:
 | `@t` | the time, in UTC |
 | `@l` | the level; absent for `Information` |
 | `@x` | the exception: its type, the types of the exceptions inside it, and the methods they passed through |
-| `MachineName` | the host's short name, read when the service starts; in the file alone, since the journal has its own `_HOSTNAME` |
+| `MachineName` | the host's short name |
+| `Application` | the application's name, `ATR.Web.Eye` |
+| `ApplicationVersion` | the version of the build and its commit, such as `1.0.0+63c80e7e…` |
+| `DotNetVersion` | the version of .NET the service runs on, such as `10.0.16` |
 | `@tr` | the id shared by every event of one request |
 | `Route` | the route the request matched, such as `/api/reports/{report}`, and not its path |
 | `ErrorCode`, `TraceId` | the `errorCode` and the `meta.traceId` the client received |
 | `ElapsedMs` | the milliseconds until the answer was written |
 | `ClientAddress` | the address the client connected from |
+
+`MachineName`, `Application`, `ApplicationVersion` and `DotNetVersion` are read when the service starts, and are in the
+file alone: the journal has its own `_HOSTNAME` and `_SYSTEMD_UNIT`. The commit is the one the build was made from, also
+where the build's tree had changes of its own.
 
 `ClientAddress` is `127.0.0.1` for every client of the default address, one that comes through an SSH forward included.
 Under [another address](https-and-certificates.md#addresses-socket-drop-ins) it is the client's own, in the form a
@@ -101,5 +108,7 @@ sudo usermod -aG atr-web-logs ACCOUNT
 - Give access through the group, and not with an ACL. `tmpfiles.d` states the directory's whole ACL again at each boot,
   so that an ACL on `/var/log` for another log reader does not open these files.
 - Follow `/var/log/atr-web/eye/atr-web-eye-*.log`, parse each line as JSON, and take the time from `@t`.
-- To Seq, send the lines unchanged to `/ingest/clef`. `MachineName` tells the hosts apart.
-- The host's name, client addresses, key names and key prefixes leave the host with the log.
+- To Seq, send the lines unchanged to `/ingest/clef`. `MachineName` tells the hosts apart, and `Application` the
+  services of one host.
+- The host's name, the versions of the application and of .NET, client addresses, key names and key prefixes leave
+  the host with the log.

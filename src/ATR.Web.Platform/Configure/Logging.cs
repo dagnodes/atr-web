@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -29,15 +30,18 @@ public static class Logging
     /// groups events. A file takes the group of its directory and its mode from the unit's umask.</para>
     /// <para><see cref="GuardedEventFormatter"/> stands before the file, and before the console outside Development: it
     /// decides which exception's message is written and holds an event to a length. An event of the file has the
-    /// host's name.</para>
+    /// fields of <see cref="LogSource"/>: the host's name, the name and the version of <paramref name="application"/>,
+    /// and .NET's version.</para>
     /// <para>No event carries the request's path or query, whatever the configuration sets: the framework's events
     /// below Warning are dropped (<see cref="IsFrameworkDetail"/>), and the request scope's path is taken off the
     /// others (<see cref="WithoutRequestPath"/>).</para>
     /// </summary>
-    public static WebApplicationBuilder AddLogging(this WebApplicationBuilder builder, string fileName)
+    public static WebApplicationBuilder AddLogging(this WebApplicationBuilder builder, string fileName,
+        Assembly application)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrEmpty(fileName);
+        var source = LogSource.Of(application);
         builder.Services.AddOptions<LogFileOptions>()
             .BindConfiguration(LogFileOptions.Section)
             .ValidateDataAnnotations()
@@ -67,7 +71,7 @@ public static class Logging
             var file = services.GetRequiredService<IOptions<LogFileOptions>>().Value;
             if (file.Directory.Length > 0)
             {
-                configuration.WriteTo.File(new GuardedEventFormatter(new CompactJsonFormatter(), Environment.MachineName),
+                configuration.WriteTo.File(new GuardedEventFormatter(new CompactJsonFormatter(), source),
                     Path.Combine(file.Directory, fileName + "-.log"), rollingInterval: RollingInterval.Day,
                     rollOnFileSizeLimit: true, fileSizeLimitBytes: file.MaxFileMiB * MiB,
                     retainedFileCountLimit: file.RetainedFiles);
