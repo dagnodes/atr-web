@@ -86,7 +86,7 @@
 #   --tls-unit UNIT     the organisational unit, in the same form and with the same rule
 #   --tls-node LABEL    what the root vouches for, in its common name: [a-z0-9][a-z0-9.-]*; default the host's short
 #                       name in lower case, or the root's on a regeneration
-#   --tls-host NAME     a DNS name of the leaf; given once or more, it states the whole set. Default atr.localhost,
+#   --tls-host NAME     a DNS name of the leaf; given once or more, it states the whole set. Default atr-eye.localhost,
 #                       or the leaf's names on a regeneration
 #   --tls-ip ADDRESS    an IP address of the leaf, without brackets; given once or more, it states the whole set.
 #                       Default none, or the leaf's addresses on a regeneration
@@ -356,7 +356,7 @@ public_key_of_cert() { openssl x509 -in "$1" -noout -pubkey 2> /dev/null; }
 public_key_of_key() { openssl pkey -in "$1" -pubout 2> /dev/null; }
 fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256 | sed 's/^[^=]*=//'; }
 subject_of() { openssl x509 -in "$1" -noout -subject -nameopt RFC2253 | sed 's/^subject=//'; }
-# shown_name <file> subject|issuer: the name as people read it, O first: O=DagNodes, OU=PROD, CN=atr.localhost.
+# shown_name <file> subject|issuer: the name as people read it, O first: O=DagNodes, OU=PROD, CN=atr-eye.localhost.
 shown_name() { openssl x509 -in "$1" -noout "-$2" -nameopt RFC2253,sep_comma_plus_space,-dn_rev | sed 's/^[a-z]*=//'; }
 utc() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
@@ -1051,7 +1051,7 @@ resolve_inputs() {
         ecdsa-p384 | ml-dsa-65 | ml-dsa-87) ;;
         *) die "--tls-algorithm ${algorithm}: ecdsa-p384, ml-dsa-65 or ml-dsa-87" ;;
     esac
-    ((${#hosts[@]} > 0)) || hosts=(atr.localhost)
+    ((${#hosts[@]} > 0)) || hosts=(atr-eye.localhost)
 
     # Each name once, in the order given; every address in its canonical form.
     local name address seen=" " canonical

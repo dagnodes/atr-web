@@ -82,8 +82,8 @@ public sealed class SecurityHeaderTests
     /// <summary>The transport policy is given for the service's own DNS names. <c>localhost</c> is every local
     /// program's name: a policy for it would take each of their <c>http://localhost</c> ports to HTTPS in that
     /// browser for a year. A browser keeps no policy for an address.</summary>
-    [TestCase("atr.localhost:28626", true)]
-    [TestCase("ATR.localhost", true)]
+    [TestCase("atr-eye.localhost:28626", true)]
+    [TestCase("ATR-EYE.localhost", true)]
     [TestCase("localhost:28626", false)]
     [TestCase("LocalHost", false)]
     [TestCase("127.0.0.1:28626", false)]
@@ -91,7 +91,7 @@ public sealed class SecurityHeaderTests
     public async Task TheTransportPolicyIsForTheServicesOwnNames(string host, bool policy)
     {
         await using var app = await TestHost.StartAsync("Production", configure: builder =>
-            builder.Configuration["AllowedHosts"] = "atr.localhost;localhost;127.0.0.1;[::1]").ConfigureAwait(false);
+            builder.Configuration["AllowedHosts"] = "atr-eye.localhost;localhost;127.0.0.1;[::1]").ConfigureAwait(false);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/up", UriKind.Relative));
         request.Headers.Host = host;
         using var response = await app.Client.SendAsync(request).ConfigureAwait(false);

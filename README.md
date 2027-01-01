@@ -9,8 +9,8 @@ dotnet run --project src/ATR.Web.Eye
 ```
 
 The first command builds and tests the backend and the client; the second serves ATR Web Eye on
-`https://atr-dev.localhost:38610`, the development name and port `src/ATR.Web.Eye/Properties/launchSettings.json` sets,
-once `CREDENTIALS_DIRECTORY` names a directory with an API key file, a session key and a development certificate
+`https://atr-eye-dev.localhost:38610`, the development name and port `src/ATR.Web.Eye/Properties/launchSettings.json`
+sets, once `CREDENTIALS_DIRECTORY` names a directory with an API key file, a session key and a development certificate
 ([docs/development.md](docs/development.md) creates all three). For client development, run
 `npm start --prefix src/ATR.Web.Client` beside it.
 
@@ -24,7 +24,7 @@ of its own.
 
 | App | Serves | Host project | Units | Address |
 |---|---|---|---|---|
-| ATR Web Eye | the security state ATR reports, read-only | `src/ATR.Web.Eye` | `atr-web-eye.socket`, `atr-web-eye.service` | `https://atr.localhost:28626` |
+| ATR Web Eye | the security state ATR reports, read-only | `src/ATR.Web.Eye` | `atr-web-eye.socket`, `atr-web-eye.service` | `https://atr-eye.localhost:28626` |
 
 ATR Web Eye reads report snapshots that a root timer saves from ATR, so it runs as an unprivileged account, listens on
 loopback with HTTPS alone, and does not run ATR itself. It answers a request for a report only with an API key or

@@ -20,7 +20,7 @@ public sealed class SmokeTests
     [Test]
     public async Task UpReturnsPlainTextUp()
     {
-        // The shipped AllowedHosts holds atr.localhost alone; Development presents a certificate drawn at start.
+        // The shipped AllowedHosts holds atr-eye.localhost alone; Development presents a certificate drawn at start.
         using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = TestHost.BaseAddress });
 
         using var response = await client.GetAsync(new Uri("/up", UriKind.Relative)).ConfigureAwait(false);

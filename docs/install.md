@@ -39,16 +39,16 @@ start a unit: it ends with the steps that remain, which on a first install are:
 ```bash
 sudo systemctl enable --now atr-web-eye.socket atr-web-collector.timer
 sudo systemctl start atr-web-collector.service
-curl -s --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr.localhost:28626/up
+curl -s --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr-eye.localhost:28626/up
 curl -s --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem \
-    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:28626/api/overview
+    -H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr-eye.localhost:28626/api/overview
 ```
 
 The timer saves a capture of each report every 15 minutes into `/var/lib/atr-web/snapshots`, and the second command
 saves the first ones at once. systemd starts the backend on the first connection to `127.0.0.1:28626` and passes it the
-open socket; the backend runs with `PrivateNetwork=yes` and does not open a connection of its own. `atr.localhost`
+open socket; the backend runs with `PrivateNetwork=yes` and does not open a connection of its own. `atr-eye.localhost`
 resolves to the loopback address through `nss-myhostname` on EL10, and Firefox and Chrome resolve every
-`*.localhost` name to loopback themselves; `127.0.0.1 atr.localhost` in `/etc/hosts` pins the name where neither
+`*.localhost` name to loopback themselves; `127.0.0.1 atr-eye.localhost` in `/etc/hosts` pins the name where neither
 holds, and `install.sh` warns about a name of the certificate that does not resolve.
 
 ## Installed names
@@ -131,7 +131,7 @@ sudo semanage port -l -C | grep -w 28626      # the port carries the type
 type the host gives it, `unreserved_port_t` when it has none, which an ATR agent session may connect to.
 
 From another machine, forward the port over SSH, trust the root there ([Trust](https-and-certificates.md#trust)), and open
-`https://atr.localhost:28626`:
+`https://atr-eye.localhost:28626`:
 
 ```bash
 ssh -L 28626:127.0.0.1:28626 admin@host

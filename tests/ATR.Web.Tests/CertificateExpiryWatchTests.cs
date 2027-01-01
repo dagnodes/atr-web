@@ -23,7 +23,7 @@ public sealed class CertificateExpiryWatchTests
     private static (LogLevel Level, string Text)? CheckAt(DateTimeOffset now)
     {
         using var certificate = ServerCertificates.Load(TestCredentials.Tls,
-            new TlsHostPolicy(["atr.localhost"], "atr.localhost"), development: false, End.AddDays(-100),
+            new TlsHostPolicy(["atr-eye.localhost"], "atr-eye.localhost"), development: false, End.AddDays(-100),
             missingCertificateHint: "");
         var logger = new CapturingLogger<Tls.CertificateExpiryWatch>();
         using var watch = new Tls.CertificateExpiryWatch(certificate, new FakeTimeProvider(now), logger);
@@ -75,10 +75,10 @@ public sealed class CertificateExpiryWatchTests
     {
         var root = TestPki.Root("Expiry Test Root");
         var intermediate = TestPki.Intermediate(root, "Expiry Test Intermediate", until: End.AddDays(-50));
-        var leaf = TestPki.Leaf(intermediate, ["atr.localhost"]);
+        var leaf = TestPki.Leaf(intermediate, ["atr-eye.localhost"]);
         using var certificate = ServerCertificates.Load(
             TestPki.TlsFilesOf(TestPki.Files("50-operator", leaf, [intermediate], root)),
-            new TlsHostPolicy(["atr.localhost"], "atr.localhost"), development: false, End.AddDays(-100),
+            new TlsHostPolicy(["atr-eye.localhost"], "atr-eye.localhost"), development: false, End.AddDays(-100),
             missingCertificateHint: "");
         var logger = new CapturingLogger<Tls.CertificateExpiryWatch>();
         using var watch = new Tls.CertificateExpiryWatch(certificate, new FakeTimeProvider(End.AddDays(-60)), logger);

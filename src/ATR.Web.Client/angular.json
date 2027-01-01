@@ -79,7 +79,7 @@
           "defaultConfiguration": "development",
           "options": {
             "proxyConfig": "projects/eye/proxy.conf.json",
-            "host": "atr-dev.localhost",
+            "host": "atr-eye-dev.localhost",
             "ssl": true,
             "sslCert": "../../.scratch/credentials/tls_0-self-signed.cert",
             "sslKey": "../../.scratch/credentials/tls_0-self-signed.key"

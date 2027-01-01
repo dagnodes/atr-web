@@ -10,7 +10,7 @@ using Microsoft.Extensions.Options;
 
 namespace ATR.Web.Tests;
 
-/// <summary>The application's pipeline from <c>Program.Build</c> on a test server at <c>https://atr.localhost/</c>, the
+/// <summary>The application's pipeline from <c>Program.Build</c> on a test server at <c>https://atr-eye.localhost/</c>, the
 /// service's shipped name, with probe endpoints mapped where the application's own endpoints go. <c>configure</c>
 /// runs before <c>Program.Build</c>, so a service a test registers there replaces one the application only adds when
 /// absent, such as the <c>TimeProvider</c> or the <c>TlsFiles</c>. The host reads the credentials of
@@ -39,10 +39,10 @@ internal sealed class TestHost : IAsyncDisposable
     public TestServer Server => _app.GetTestServer();
 
     /// <summary>The address every request of <see cref="Client"/> and <see cref="Anonymous"/> goes to.</summary>
-    public static readonly Uri BaseAddress = new("https://atr.localhost/");
+    public static readonly Uri BaseAddress = new("https://atr-eye.localhost/");
 
     /// <summary>The <c>Origin</c> a page of the service sends.</summary>
-    public const string Origin = "https://atr.localhost";
+    public const string Origin = "https://atr-eye.localhost";
 
     public static WebApplication Build(string environment, Action<WebApplication>? mapEndpoints = null,
         Action<WebApplicationBuilder>? configure = null, string? webRoot = null)

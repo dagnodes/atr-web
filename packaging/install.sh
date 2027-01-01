@@ -920,10 +920,10 @@ remaining_steps() {
         printf '  sudo systemctl start atr-web-collector.service  # the first capture of each report\n'
     fi
     printf '\nThen check the host run:\n'
-    printf '  curl -s %shttps://atr.localhost:%s/up\n' "${cacert}" "${PORT}"
+    printf '  curl -s %shttps://atr-eye.localhost:%s/up\n' "${cacert}" "${PORT}"
     # The key reaches curl as a header file on a file descriptor: a key in curl's arguments would be readable by other
     # accounts while curl runs.
-    printf "  curl -s %s-H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr.localhost:%s/api/overview\n" \
+    printf "  curl -s %s-H @<(sed 's/^/X-Api-Key: /' ~/.config/atr-web/eye/api-key) https://atr-eye.localhost:%s/api/overview\n" \
         "${cacert}" "${PORT}"
     printf '                                                 # as the operator, not root: the reports, and 401 without the header\n'
     printf '  sudo %s check   # the pair, and an openssl s_client line that verifies the connection\n' \

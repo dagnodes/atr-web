@@ -36,11 +36,11 @@ ShellCheck and `systemd-analyze security --offline=yes packaging/<unit>` run in 
 
 ## Development port and name
 
-`dotnet run --project src/ATR.Web.Eye` listens on `https://127.0.0.1:38610` and answers to the name `atr-dev.localhost`,
-which `src/ATR.Web.Eye/Properties/launchSettings.json` sets with `Listen__Url`, `AllowedHosts` and `Session__Host`.
-Development has a name of its own because a cookie and an HSTS policy belong to a host name on every port: a
-development session under `atr.localhost` would receive the installed service's cookie. `ng serve` serves
-`https://atr-dev.localhost:4200` and forwards `/api` and `/up` to the backend with the page's `Host`
+`dotnet run --project src/ATR.Web.Eye` listens on `https://127.0.0.1:38610` and answers to the name
+`atr-eye-dev.localhost`, which `src/ATR.Web.Eye/Properties/launchSettings.json` sets with `Listen__Url`, `AllowedHosts`
+and `Session__Host`. Development has a name of its own because a cookie and an HSTS policy belong to a host name on
+every port: a development session under `atr-eye.localhost` would receive the installed service's cookie. `ng serve`
+serves `https://atr-eye-dev.localhost:4200` and forwards `/api` and `/up` to the backend with the page's `Host`
 (`src/ATR.Web.Client/projects/eye/proxy.conf.json`, `secure: false` for a loopback target under disposable keys), so
 the page's `Origin` is the scheme and `Host` the backend compares it with, and the `Secure` cookie is kept.
 
@@ -65,13 +65,13 @@ dir="$PWD/.scratch/credentials"
     head -c 32 /dev/urandom > "$dir/session-key"
 )
 bash packaging/atr-web-certificate.sh generate --credentials "$dir" \
-    --tls-org Dev --tls-unit DEV --tls-host atr-dev.localhost
+    --tls-org Dev --tls-unit DEV --tls-host atr-eye-dev.localhost
 CREDENTIALS_DIRECTORY="$dir" dotnet run --project src/ATR.Web.Eye
 ```
 
 ```bash
 curl -s --cacert .scratch/credentials/tls_0-self-signed-ca.pem \
-    -H @<(sed 's/^/X-Api-Key: /' .scratch/credentials/api-key) https://atr-dev.localhost:38610/api/overview
+    -H @<(sed 's/^/X-Api-Key: /' .scratch/credentials/api-key) https://atr-eye-dev.localhost:38610/api/overview
 ```
 
 - `api-keys` and `session-key` are the files the backend reads; `api-key` is the plain key for `curl` and the
@@ -108,8 +108,8 @@ curl -s --cacert .scratch/credentials/tls_0-self-signed-ca.pem \
 - `curl` reads the header from a file descriptor (`-H @file`), so the key is not in a command line that other
   accounts can read.
 - A sign-in posts `Origin`, which the backend compares with the request's scheme and `Host`. With `curl`:
-  `-H 'Origin: https://atr-dev.localhost:38610'` and that address as the URL. Under `ng serve` the proxy forwards
-  the browser's `Host`, so the page opened as `https://atr-dev.localhost:4200` has a matching origin.
+  `-H 'Origin: https://atr-eye-dev.localhost:38610'` and that address as the URL. Under `ng serve` the proxy forwards
+  the browser's `Host`, so the page opened as `https://atr-eye-dev.localhost:4200` has a matching origin.
 - Checked in an agent session on 2026-12-13: the gate's `openssl s_client` line against the backend verifies the
   chain and the name and reads `Negotiated TLS1.3 group: X25519MLKEM768`; through `ng serve` on an ephemeral port,
   `curl` signs in, reads the overview with the cookie and signs out, and a sign-out whose `Origin` carries the

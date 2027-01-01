@@ -10,10 +10,10 @@ as `Environment=` lines. The addresses the installed service answers on are the 
 |---|---|---|
 | `Listen:Url` | `https://127.0.0.1:28626` | `https://` with `localhost` or an IP literal and a port; the service does not start on another form |
 | `Listen:AllowNonLoopback` | `false` | accept an address outside loopback for `Listen:Url` |
-| `AllowedHosts` | `atr.localhost` | the `Host` names a request may carry, separated by `;`, each a DNS name or an IP address of the certificate; a wildcard stops the start, and another name is a 400 |
+| `AllowedHosts` | `atr-eye.localhost` | the `Host` names a request may carry, separated by `;`, each a DNS name or an IP address of the certificate; a wildcard stops the start, and another name is a 400 |
 | `Snapshots:Root` | `/var/lib/atr-web/snapshots` | the directory that holds `reports/`, where each report's `current` links to its latest capture |
 | `Snapshots:StaleAfter` | `00:45:00` | a report whose capture started longer ago than this shows as stale; each report is judged by its own capture |
-| `Session:Host` | `atr.localhost` | the one DNS name, among `AllowedHosts`, under which a browser signs in and the session cookie is read |
+| `Session:Host` | `atr-eye.localhost` | the one DNS name, among `AllowedHosts`, under which a browser signs in and the session cookie is read |
 | `Session:IdleTimeoutDays` | `30` | a session without a request for this many days has ended; 1 to 3650, at most the absolute lifetime |
 | `Session:AbsoluteLifetimeDays` | `90` | a session ends this many days after its sign-in; 1 to 3650 |
 | `Quota:RequestsPerMinute` | `120` | the requests under `/api` that come back to one API key's budget in a minute, and the most the budget holds, its sessions included; 10 to 10000 |

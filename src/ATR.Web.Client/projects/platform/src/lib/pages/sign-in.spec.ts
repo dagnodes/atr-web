@@ -148,7 +148,7 @@ describe('SignInPage', () => {
         responseStatus: {
           errorCode: 'WrongSessionHost',
           message: 'server text',
-          meta: { sessionHost: 'atr.localhost', traceId: 't' },
+          meta: { sessionHost: 'app.localhost', traceId: 't' },
         },
       },
       { status: 403, statusText: 'X' },
@@ -156,7 +156,7 @@ describe('SignInPage', () => {
     await fixture.whenStable();
     const alert = page().querySelector('[role=alert]')?.textContent ?? '';
     expect(alert).toContain(
-      `${location.protocol}//atr.localhost${location.port ? ':' + location.port : ''},`,
+      `${location.protocol}//app.localhost${location.port ? ':' + location.port : ''},`,
     );
     expect(alert).not.toContain('refused this page as the origin');
   });

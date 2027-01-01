@@ -44,8 +44,8 @@ public sealed class AccessTests
         {
             builder.Services.AddSingleton<TimeProvider>(_time);
             // Names beside the session host, which the test pair holds: a key reads under each, a session under
-            // atr.localhost alone.
-            builder.Configuration["AllowedHosts"] = "atr.localhost;localhost;127.0.0.1;[::1]";
+            // atr-eye.localhost alone.
+            builder.Configuration["AllowedHosts"] = "atr-eye.localhost;localhost;127.0.0.1;[::1]";
         }, _webRoot).ConfigureAwait(false);
     }
 
@@ -187,7 +187,7 @@ public sealed class AccessTests
         var context = await _host.Server.SendAsync(http =>
         {
             http.Request.Method = "GET";
-            http.Request.Host = new HostString("atr.localhost");
+            http.Request.Host = new HostString("atr-eye.localhost");
             http.Request.Path = new PathString(path);
         }).ConfigureAwait(false);
         using var reader = new StreamReader(context.Response.Body);
@@ -341,10 +341,10 @@ public sealed class AccessTests
     /// <summary>No other site's page signs the browser in: the request names this service's origin, and the
     /// browser's own account of where the request came from agrees when it gives one.</summary>
     [TestCase(null, null)]
-    [TestCase("https://atr.localhost:8443", null)]
-    [TestCase("http://atr.localhost", null)]
+    [TestCase("https://atr-eye.localhost:8443", null)]
+    [TestCase("http://atr-eye.localhost", null)]
     [TestCase("https://attacker.example", null)]
-    [TestCase("https://atr.localhost.attacker.example", null)]
+    [TestCase("https://atr-eye.localhost.attacker.example", null)]
     [TestCase("null", null)]
     [TestCase(Origin, "cross-site")]
     [TestCase(Origin, "same-site")]
@@ -367,8 +367,8 @@ public sealed class AccessTests
         }
     }
 
-    [TestCase("https://atr.localhost", "same-origin")]
-    [TestCase("HTTPS://ATR.LOCALHOST", null)]
+    [TestCase("https://atr-eye.localhost", "same-origin")]
+    [TestCase("HTTPS://ATR-EYE.LOCALHOST", null)]
     public async Task TheServicesOwnOriginSignsIn(string origin, string? fetchSite)
     {
         using var response = await SignInAsync(TestCredentials.ApiKey, origin, fetchSite).ConfigureAwait(false);
@@ -378,7 +378,7 @@ public sealed class AccessTests
     /// <summary>
     /// A browser keeps a cookie for a host name and sends it to every port of that name, so a cookie set under
     /// <c>localhost</c> or <c>127.0.0.1</c> would reach every other program that listens there. The service sets and
-    /// reads the cookie under <c>Session:Host</c> alone (<c>atr.localhost</c>); a key in the header
+    /// reads the cookie under <c>Session:Host</c> alone (<c>atr-eye.localhost</c>); a key in the header
     /// reads under every allowed name.
     /// </summary>
     [TestCase("127.0.0.1")]
@@ -397,7 +397,7 @@ public sealed class AccessTests
             Assert.That(SetCookie(signIn), Is.Null, "no cookie under another name");
             using var body = JsonDocument.Parse(await signIn.Content.ReadAsStringAsync().ConfigureAwait(false));
             Assert.That(body.RootElement.GetProperty("responseStatus").GetProperty("meta").GetProperty("sessionHost").GetString(),
-                Is.EqualTo("atr.localhost"), "the key page shows where to sign in");
+                Is.EqualTo("atr-eye.localhost"), "the key page shows where to sign in");
             await AssertRefusedAsync(withCookie, HttpStatusCode.Unauthorized, "Unauthorized").ConfigureAwait(false);
             Assert.That(SetCookie(withCookie), Is.Null, "a cookie under another name is not this service's to expire");
             Assert.That(withKey.StatusCode, Is.EqualTo(HttpStatusCode.OK));
@@ -442,12 +442,6 @@ public sealed class AccessTests
             return await _host.Anonymous.SendAsync(request).ConfigureAwait(false);
         }
     }
-
-    /// <summary>The shipped name is the one the operator's hosts file maps and no other local service answers
-    /// to.</summary>
-    [Test]
-    public void TheSessionHostIsAtrLocalhostUnlessConfigured() =>
-        Assert.That(new BrowserSessionOptions().Host, Is.EqualTo("atr.localhost"));
 
     [Test]
     public async Task SignOutExpiresTheCookieWithOrWithoutASession()
@@ -846,13 +840,27 @@ public sealed class CredentialStartTests
         }
     }
 
+    /// <summary>The platform has no session host of its own, since two applications under one name would receive each
+    /// other's cookie: an application that states none does not start, and ATR Web Eye's settings state its
+    /// name.</summary>
+    [Test]
+    public async Task TheApplicationStatesTheSessionHost()
+    {
+        await using var app = Build(TestCredentials.Directory);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(new BrowserSessionOptions().Host, Is.Empty);
+            Assert.That(app.Configuration["Session:Host"], Is.EqualTo("atr-eye.localhost"));
+        }
+    }
+
     [TestCase("Session:IdleTimeoutDays", "0", "IdleTimeoutDays")]
     [TestCase("Session:IdleTimeoutDays", "91", "must not exceed")]
     [TestCase("Session:AbsoluteLifetimeDays", "0", "AbsoluteLifetimeDays")]
     [TestCase("Session:AbsoluteLifetimeDays", "3651", "AbsoluteLifetimeDays")]
     [TestCase("Session:Host", "", "Host")]
-    [TestCase("Session:Host", "atr.localhost:28626", "Session:Host")]
-    [TestCase("Session:Host", "http://atr.localhost", "Session:Host")]
+    [TestCase("Session:Host", "atr-eye.localhost:28626", "Session:Host")]
+    [TestCase("Session:Host", "http://atr-eye.localhost", "Session:Host")]
     public async Task TheHostDoesNotStartWithASessionSettingOutsideItsRange(string key, string value, string named)
     {
         await using var app = Build(TestCredentials.Directory, builder => builder.Configuration[key] = value);

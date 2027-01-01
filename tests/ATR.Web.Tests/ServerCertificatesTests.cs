@@ -13,8 +13,8 @@ namespace ATR.Web.Tests;
 public sealed class ServerCertificatesTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 13, 12, 0, 0, TimeSpan.Zero);
-    private static readonly TlsHostPolicy Shipped = new(["atr.localhost"], "atr.localhost");
-    private static readonly string[] AtrLocalhost = ["atr.localhost"];
+    private static readonly TlsHostPolicy Shipped = new(["atr-eye.localhost"], "atr-eye.localhost");
+    private static readonly string[] EyeLocalhost = ["atr-eye.localhost"];
 
     // The host's sentence on where the TLS files come from, as a host other than the application's gives one.
     private const string HostsSentence = "The test's unit passes them.";
@@ -30,13 +30,13 @@ public sealed class ServerCertificatesTests
         Assert.That(thrown!.Message, Does.Contain(reason));
     }
 
-    /// <summary>A root, an intermediate and a leaf for atr.localhost, as an operator's pair: the leaf and the
+    /// <summary>A root, an intermediate and a leaf for atr-eye.localhost, as an operator's pair: the leaf and the
     /// intermediate in the .cert, the root in the -ca.pem.</summary>
     private static (TestPair Root, TestPair Intermediate, TestPair Leaf) Chain(string? intermediateName = null)
     {
         var root = TestPki.Root("Operator-Root");
         var intermediate = TestPki.Intermediate(root, intermediateName ?? "Operator-Intermediate");
-        return (root, intermediate, TestPki.Leaf(intermediate, AtrLocalhost));
+        return (root, intermediate, TestPki.Leaf(intermediate, EyeLocalhost));
     }
 
     // --- Selection ------------------------------------------------------------------------------------------------
@@ -79,14 +79,14 @@ public sealed class ServerCertificatesTests
     [Test]
     public void NoTlsFileInDevelopmentDrawsACertificateForTheSessionHost()
     {
-        using var drawn = Load(new Dictionary<string, string>(), new TlsHostPolicy(["atr-dev.localhost"], "atr-dev.localhost"),
+        using var drawn = Load(new Dictionary<string, string>(), new TlsHostPolicy(["atr-eye-dev.localhost"], "atr-eye-dev.localhost"),
             development: true);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(drawn.IsEphemeral, Is.True);
             Assert.That(drawn.Algorithm, Is.EqualTo("ECDSA P-384"));
             Assert.That(drawn.Leaf.HasPrivateKey, Is.True);
-            Assert.That(drawn.Leaf.MatchesHostname("atr-dev.localhost"), Is.True);
+            Assert.That(drawn.Leaf.MatchesHostname("atr-eye-dev.localhost"), Is.True);
         }
     }
 
@@ -141,8 +141,8 @@ public sealed class ServerCertificatesTests
         const string Base = ServerCertificates.GeneratedBase;
         var olderRoot = TestPki.Root("Generated Root older");
         var newerRoot = TestPki.Root("Generated Root newer");
-        var older = TestPki.Files(Base, TestPki.Leaf(olderRoot, AtrLocalhost), root: olderRoot);
-        var newer = TestPki.Files(Base, TestPki.Leaf(newerRoot, AtrLocalhost), root: newerRoot);
+        var older = TestPki.Files(Base, TestPki.Leaf(olderRoot, EyeLocalhost), root: olderRoot);
+        var newer = TestPki.Files(Base, TestPki.Leaf(newerRoot, EyeLocalhost), root: newerRoot);
         string[] suffixes = [".cert", ".key", "-ca.pem"];
         using (Assert.EnterMultipleScope())
         {
@@ -240,7 +240,7 @@ public sealed class ServerCertificatesTests
     public void TheLeafsKeyIsNamed(TestKey key, string algorithm)
     {
         var root = TestPki.Root();
-        using var loaded = Load(TestPki.Files("50-x", TestPki.Leaf(root, AtrLocalhost, key: key), root: root));
+        using var loaded = Load(TestPki.Files("50-x", TestPki.Leaf(root, EyeLocalhost, key: key), root: root));
         Assert.That(loaded.Algorithm, Is.EqualTo(algorithm));
     }
 
@@ -254,7 +254,7 @@ public sealed class ServerCertificatesTests
         }
 
         var root = TestPki.Root(key: key);
-        using var loaded = Load(TestPki.Files("50-x", TestPki.Leaf(root, AtrLocalhost, key: key), root: root));
+        using var loaded = Load(TestPki.Files("50-x", TestPki.Leaf(root, EyeLocalhost, key: key), root: root));
         Assert.That(loaded.Algorithm, Is.EqualTo(algorithm));
     }
 
@@ -270,7 +270,7 @@ public sealed class ServerCertificatesTests
 
         // .NET signs an ML-DSA request under an ML-DSA issuer alone: it has no hash to name for another one.
         var root = TestPki.Root(key: key == TestKey.MLDsa44 ? TestKey.MLDsa65 : TestKey.P256);
-        AssertRefused(TestPki.Files("50-x", TestPki.Leaf(root, AtrLocalhost, key: key), root: root), reason);
+        AssertRefused(TestPki.Files("50-x", TestPki.Leaf(root, EyeLocalhost, key: key), root: root), reason);
     }
 
     [TestCase("a CA", "holds a leaf that is a CA certificate")]
@@ -280,7 +280,7 @@ public sealed class ServerCertificatesTests
     public void ALeafThatDoesNotServeTlsIsRefused(string shape, string reason)
     {
         var (root, intermediate, _) = Chain();
-        var leaf = TestPki.Leaf(intermediate, AtrLocalhost, change: request =>
+        var leaf = TestPki.Leaf(intermediate, EyeLocalhost, change: request =>
         {
             switch (shape)
             {
@@ -319,7 +319,7 @@ public sealed class ServerCertificatesTests
         var end = new DateTimeOffset(2027, 1, 14, 12, 0, 0, TimeSpan.Zero);
         var root = TestPki.Root("Operator-Root", until: which == "root" ? end : null);
         var intermediate = TestPki.Intermediate(root, until: which == "intermediate" ? end : null);
-        var leaf = TestPki.Leaf(intermediate, AtrLocalhost, until: which == "leaf" ? end : null);
+        var leaf = TestPki.Leaf(intermediate, EyeLocalhost, until: which == "leaf" ? end : null);
         var files = TestPki.Files("50-x", leaf, [intermediate], root);
         var now = end.AddSeconds(seconds);
         if (valid)
@@ -344,7 +344,7 @@ public sealed class ServerCertificatesTests
     {
         var start = new DateTimeOffset(2026, 12, 20, 0, 0, 0, TimeSpan.Zero);
         var root = TestPki.Root();
-        var files = TestPki.Files("50-x", TestPki.Leaf(root, AtrLocalhost, from: start), root: root);
+        var files = TestPki.Files("50-x", TestPki.Leaf(root, EyeLocalhost, from: start), root: root);
         if (valid)
         {
             Load(files, now: start.AddSeconds(seconds)).Dispose();
@@ -393,7 +393,7 @@ public sealed class ServerCertificatesTests
     {
         var (_, intermediate, leaf) = Chain();
         using var withIntermediate = Load(TestPki.Files("50-x", leaf, [intermediate]));
-        using var alone = Load(TestPki.Files("50-y", TestPki.Leaf(null, AtrLocalhost)));
+        using var alone = Load(TestPki.Files("50-y", TestPki.Leaf(null, EyeLocalhost)));
         using (Assert.EnterMultipleScope())
         {
             Assert.That(withIntermediate.Root, Is.Null);
@@ -408,7 +408,7 @@ public sealed class ServerCertificatesTests
         var root = TestPki.Root();
         var upper = TestPki.Intermediate(root, "Upper");
         var lower = TestPki.Intermediate(upper, "Lower");
-        var leaf = TestPki.Leaf(lower, AtrLocalhost);
+        var leaf = TestPki.Leaf(lower, EyeLocalhost);
         Load(TestPki.Files("50-x", leaf, [lower, upper], root)).Dispose();
         AssertRefused(TestPki.Files("50-x", leaf, [upper, lower], root), "certificate 1 is not the issuer of certificate 0");
     }
@@ -478,7 +478,7 @@ public sealed class ServerCertificatesTests
 
         var root = TestPki.Root(key: key);
         var intermediate = TestPki.Intermediate(root, key: key);
-        var leaf = TestPki.Leaf(intermediate, AtrLocalhost, key: key == TestKey.MLDsa65 ? TestKey.MLDsa65 : TestKey.P256);
+        var leaf = TestPki.Leaf(intermediate, EyeLocalhost, key: key == TestKey.MLDsa65 ? TestKey.MLDsa65 : TestKey.P256);
         AssertRefused(TestPki.Files("50-x", leaf, [intermediate, root]), "certificate 2 is a root, signed by its own key");
     }
 
@@ -489,7 +489,7 @@ public sealed class ServerCertificatesTests
     {
         var root = TestPki.Root("Operator-Root", signatureOid: "1.2.840.10045.4.3.1");
         var intermediate = TestPki.Intermediate(root);
-        var leaf = TestPki.Leaf(intermediate, AtrLocalhost);
+        var leaf = TestPki.Leaf(intermediate, EyeLocalhost);
         AssertRefused(TestPki.Files("50-x", leaf, [intermediate, root]), "certificate 2 is a root");
     }
 
@@ -498,7 +498,7 @@ public sealed class ServerCertificatesTests
     [Test]
     public void ASelfSignedLeafMayBeItsOwnRoot()
     {
-        var leaf = TestPki.Leaf(null, AtrLocalhost);
+        var leaf = TestPki.Leaf(null, EyeLocalhost);
         using var loaded = Load(new Dictionary<string, string>
         {
             ["50-x.cert"] = leaf.CertificatePem,
@@ -512,7 +512,7 @@ public sealed class ServerCertificatesTests
     public void ALeafSignedWithAnAlgorithmOutsideTheListIsRefused()
     {
         var root = TestPki.Root();
-        AssertRefused(TestPki.Files("50-x", TestPki.Leaf(root, AtrLocalhost, signatureOid: "1.2.840.10045.4.3.1"), root: root),
+        AssertRefused(TestPki.Files("50-x", TestPki.Leaf(root, EyeLocalhost, signatureOid: "1.2.840.10045.4.3.1"), root: root),
             "holds a leaf signed with");
     }
 
@@ -520,7 +520,7 @@ public sealed class ServerCertificatesTests
     public void WithoutARootTheChainsOtherStatusesStillCount()
     {
         var (_, intermediate, _) = Chain();
-        var leaf = TestPki.Leaf(intermediate, AtrLocalhost, change: request =>
+        var leaf = TestPki.Leaf(intermediate, EyeLocalhost, change: request =>
             request.CertificateExtensions.Add(new X509Extension(new Oid("1.3.6.1.4.1.99999.1"), [0x05, 0x00], true)));
         AssertRefused(TestPki.Files("50-x", leaf, [intermediate]), "HasNotSupportedCriticalExtension");
     }
@@ -533,31 +533,31 @@ public sealed class ServerCertificatesTests
         var root = TestPki.Root("Operator-Root");
         var intermediate = TestPki.Intermediate(root, change: request =>
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.2")], false)));
-        AssertRefused(TestPki.Files("50-x", TestPki.Leaf(intermediate, AtrLocalhost), [intermediate], root),
+        AssertRefused(TestPki.Files("50-x", TestPki.Leaf(intermediate, EyeLocalhost), [intermediate], root),
             "does not verify under 50-x-ca.pem");
     }
 
     [Test]
     public void TheDevelopmentCertificateCoversTheAllowedHosts() =>
         AssertRefused(new Dictionary<string, string>(), "AllowedHosts holds other.localhost",
-            new TlsHostPolicy(["atr-dev.localhost", "other.localhost"], "atr-dev.localhost"), development: true);
+            new TlsHostPolicy(["atr-eye-dev.localhost", "other.localhost"], "atr-eye-dev.localhost"), development: true);
 
     // --- The names ---------------------------------------------------------------------------------------------------
 
-    [TestCase("atr.localhost", "atr.localhost", null)]
-    [TestCase("ATR.localhost", "atr.localhost", null)]
-    [TestCase("atr.localhost;127.0.0.1;[::1]", "atr.localhost", null)]
-    [TestCase("atr.localhost;other.example", "atr.localhost", "AllowedHosts holds other.example, which is not a DNS name")]
-    [TestCase("atr.localhost;192.0.2.1", "atr.localhost", "AllowedHosts holds 192.0.2.1, which is not an IP address")]
-    [TestCase("*", "atr.localhost", "without a wildcard")]
-    [TestCase("*.localhost", "atr.localhost", "without a wildcard")]
-    [TestCase("", "atr.localhost", "AllowedHosts is empty")]
-    [TestCase("atr.localhost", "other.localhost", "Session:Host is other.localhost")]
-    [TestCase("atr.localhost;127.0.0.1", "127.0.0.1", "Session:Host is 127.0.0.1")]
+    [TestCase("atr-eye.localhost", "atr-eye.localhost", null)]
+    [TestCase("ATR-EYE.localhost", "atr-eye.localhost", null)]
+    [TestCase("atr-eye.localhost;127.0.0.1;[::1]", "atr-eye.localhost", null)]
+    [TestCase("atr-eye.localhost;other.example", "atr-eye.localhost", "AllowedHosts holds other.example, which is not a DNS name")]
+    [TestCase("atr-eye.localhost;192.0.2.1", "atr-eye.localhost", "AllowedHosts holds 192.0.2.1, which is not an IP address")]
+    [TestCase("*", "atr-eye.localhost", "without a wildcard")]
+    [TestCase("*.localhost", "atr-eye.localhost", "without a wildcard")]
+    [TestCase("", "atr-eye.localhost", "AllowedHosts is empty")]
+    [TestCase("atr-eye.localhost", "other.localhost", "Session:Host is other.localhost")]
+    [TestCase("atr-eye.localhost;127.0.0.1", "127.0.0.1", "Session:Host is 127.0.0.1")]
     public void TheAllowedHostsAreNamesOfTheCertificate(string allowed, string sessionHost, string? refusal)
     {
         var root = TestPki.Root();
-        var files = TestPki.Files("50-x", TestPki.Leaf(root, AtrLocalhost, ["127.0.0.1", "::1"]), root: root);
+        var files = TestPki.Files("50-x", TestPki.Leaf(root, EyeLocalhost, ["127.0.0.1", "::1"]), root: root);
         var policy = new TlsHostPolicy(allowed.Split(';', StringSplitOptions.RemoveEmptyEntries), sessionHost);
         if (refusal is null)
         {

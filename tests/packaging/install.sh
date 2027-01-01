@@ -850,7 +850,7 @@ check "every command line begins with sudo, or runs as the operator" \
     fails grep -Ev '^  (sudo |curl -s |systemd-analyze security )' <(grep '^  [^ ]' "${scratch}/closing")
 check "the closing lines print for a host that answers otherwise" closing "${certs}" "${GEN}.cert" no no no
 check "a name that does not resolve is named with its pair" \
-    grep -qx "install.sh: atr.localhost, a name of ${GEN}.cert, does not resolve on this host" "${scratch}/closing"
+    grep -qx "install.sh: atr-eye.localhost, a name of ${GEN}.cert, does not resolve on this host" "${scratch}/closing"
 check "a service that is not active is not restarted" fails grep -q 'systemctl restart' "${scratch}/closing"
 check "an unlabelled port is noted, its command with sudo" \
     grep -q '^  (tcp/28626 was not labelled: sudo semanage port -l | grep -w 28626 ' "${scratch}/closing"

@@ -10,7 +10,7 @@ namespace ATR.Web.Tests;
 
 /// <summary>
 /// The check of a request's <c>Host</c> against <c>AllowedHosts</c>, which the shipped appsettings.json sets to
-/// <c>atr.localhost</c> alone, the name of the certificate and of the session. The check is the application's own
+/// <c>atr-eye.localhost</c> alone, the name of the certificate and of the session. The check is the application's own
 /// middleware, so its refusal is the envelope with the security headers on every path; the framework's host filter,
 /// which answers ahead of the pipeline with a page of its own, is not registered.
 /// </summary>
@@ -65,7 +65,7 @@ public sealed class HostCheckTests
         var responseStatus = document.RootElement.GetProperty("responseStatus");
         Assert.That(responseStatus.GetProperty("errorCode").GetString(), Is.EqualTo("InvalidHost"));
         Assert.That(responseStatus.GetProperty("meta").GetProperty("traceId").GetString(), Is.Not.Empty);
-        Assert.That(text, Does.Not.Contain("atr.localhost").And.Not.Contain("Invalid Hostname"));
+        Assert.That(text, Does.Not.Contain("atr-eye.localhost").And.Not.Contain("Invalid Hostname"));
         Assert.That(cacheControl, Is.EqualTo("no-store"), "on a path under /api and on any other");
         Assert.That(header("X-Content-Type-Options"), Is.EqualTo(new[] { "nosniff" }));
         Assert.That(header("X-Frame-Options"), Is.EqualTo(new[] { "DENY" }));
@@ -81,10 +81,10 @@ public sealed class HostCheckTests
             name => response.Headers.TryGetValues(name, out var values) ? values : null, text);
     }
 
-    [TestCase("atr.localhost:28626")]
-    [TestCase("atr.localhost")]
-    [TestCase("ATR.localhost")]
-    [TestCase("Atr.LocalHost:443")]
+    [TestCase("atr-eye.localhost:28626")]
+    [TestCase("atr-eye.localhost")]
+    [TestCase("ATR-EYE.localhost")]
+    [TestCase("Atr-Eye.LocalHost:443")]
     public async Task TheServicesNameIsServedWithAnyPortAndInAnyLetterCase(string host)
     {
         using var up = await SendAsync(HttpMethod.Get, "/up", host).ConfigureAwait(false);
@@ -97,16 +97,18 @@ public sealed class HostCheckTests
         }
     }
 
-    /// <summary>The loopback names and addresses, the development name, a name that only begins or ends like the
-    /// service's, and the service's name with a trailing dot are all another name.</summary>
+    /// <summary>The loopback names and addresses, the development name, ATR's name without the
+    /// application's, a name that only begins or ends like the service's, and the service's name with a trailing dot
+    /// are all another name.</summary>
     [TestCase("localhost:28626")]
     [TestCase("127.0.0.1:28626")]
     [TestCase("[::1]:28626")]
-    [TestCase("atr-dev.localhost:38610")]
-    [TestCase("atr.localhost.example:28626")]
-    [TestCase("x.atr.localhost")]
-    [TestCase("xatr.localhost")]
-    [TestCase("atr.localhost.:28626")]
+    [TestCase("atr-eye-dev.localhost:38610")]
+    [TestCase("atr.localhost:28626")]
+    [TestCase("atr-eye.localhost.example:28626")]
+    [TestCase("x.atr-eye.localhost")]
+    [TestCase("xatr-eye.localhost")]
+    [TestCase("atr-eye.localhost.:28626")]
     [TestCase("attacker.example:8080")]
     public async Task AnotherNameIsRefusedOnEveryKindOfPath(string host)
     {
@@ -221,15 +223,15 @@ public sealed class HostCheckTests
     /// <summary>A second allowed name is served: the names the start compared with the certificate are the names
     /// the check accepts. An IPv6 address is one of them with its brackets or without, as the start check reads
     /// both; a request's Host holds it in brackets.</summary>
-    [TestCase("atr.localhost;localhost;127.0.0.1;[::1]", "localhost:28626", HttpStatusCode.OK)]
-    [TestCase("atr.localhost;localhost;127.0.0.1;[::1]", "127.0.0.1", HttpStatusCode.OK)]
-    [TestCase("atr.localhost;localhost;127.0.0.1;[::1]", "[::1]:28626", HttpStatusCode.OK)]
-    [TestCase("atr.localhost;localhost;127.0.0.1;[::1]", "atr.localhost", HttpStatusCode.OK)]
-    [TestCase("atr.localhost;localhost;127.0.0.1;[::1]", "127.0.0.2", HttpStatusCode.BadRequest)]
-    [TestCase("atr.localhost;localhost;127.0.0.1;[::1]", "atr-dev.localhost", HttpStatusCode.BadRequest)]
-    [TestCase("atr.localhost;::1", "[::1]:28626", HttpStatusCode.OK)]
-    [TestCase("atr.localhost;::1", "[::1]", HttpStatusCode.OK)]
-    [TestCase("atr.localhost;::1", "127.0.0.1", HttpStatusCode.BadRequest)]
+    [TestCase("atr-eye.localhost;localhost;127.0.0.1;[::1]", "localhost:28626", HttpStatusCode.OK)]
+    [TestCase("atr-eye.localhost;localhost;127.0.0.1;[::1]", "127.0.0.1", HttpStatusCode.OK)]
+    [TestCase("atr-eye.localhost;localhost;127.0.0.1;[::1]", "[::1]:28626", HttpStatusCode.OK)]
+    [TestCase("atr-eye.localhost;localhost;127.0.0.1;[::1]", "atr-eye.localhost", HttpStatusCode.OK)]
+    [TestCase("atr-eye.localhost;localhost;127.0.0.1;[::1]", "127.0.0.2", HttpStatusCode.BadRequest)]
+    [TestCase("atr-eye.localhost;localhost;127.0.0.1;[::1]", "atr-eye-dev.localhost", HttpStatusCode.BadRequest)]
+    [TestCase("atr-eye.localhost;::1", "[::1]:28626", HttpStatusCode.OK)]
+    [TestCase("atr-eye.localhost;::1", "[::1]", HttpStatusCode.OK)]
+    [TestCase("atr-eye.localhost;::1", "127.0.0.1", HttpStatusCode.BadRequest)]
     public async Task EveryNameOfAllowedHostsIsServed(string allowed, string host, HttpStatusCode status)
     {
         await using var app = await TestHost.StartAsync("Production", configure: builder =>
