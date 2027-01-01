@@ -54,6 +54,11 @@ public sealed class LogFileTests
             Assert.That(events.Select(entry => entry.TryGetProperty("@t", out _) && entry.TryGetProperty("@mt", out _)), Is.All.True);
             Assert.That(requests, Has.Count.EqualTo(4));
             Assert.That(events.Select(entry => entry.GetProperty("MachineName").GetString()), Is.All.EqualTo(Environment.MachineName));
+            Assert.That(events.Select(entry => entry.GetProperty("Application").GetString()), Is.All.EqualTo("ATR.Web.Eye"));
+            Assert.That(events.Select(entry => entry.GetProperty("ApplicationVersion").GetString()),
+                Is.All.Match(@"\A[0-9]+\.[0-9]+\.[0-9]+"));
+            Assert.That(events.Select(entry => entry.GetProperty("DotNetVersion").GetString()),
+                Is.All.EqualTo(Environment.Version.ToString()));
             Assert.That(requests[0].GetProperty("@mt").GetString(),
                 Is.EqualTo("{Method} {Route} returned {StatusCode} in {ElapsedMs} ms to {ClientAddress}"));
             Assert.That(requests[0].GetProperty("Route").GetString(), Is.EqualTo("/api/overview"));

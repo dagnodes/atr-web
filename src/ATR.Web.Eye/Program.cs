@@ -47,7 +47,7 @@ public sealed class Program
     /// </summary>
     internal static WebApplication Build(WebApplicationBuilder builder, Action<WebApplication>? mapEndpoints = null)
     {
-        builder.AddLogging(Installation.Eye.LogFileName);
+        builder.AddLogging(Installation.Eye.LogFileName, typeof(Program).Assembly);
         builder.AddClock();
         builder.AddJson();
         builder.AddOpenApiDocument();

@@ -206,25 +206,59 @@ public sealed class GuardedEventFormatterTests
         }
     }
 
-    /// <summary>With a machine's name every event has it, a replaced one too, and it stands in place of a value an event
-    /// brings under that name.</summary>
+    /// <summary>With a source every event has its fields, a replaced one too, and each stands in place of a value an
+    /// event brings under that name.</summary>
     [Test]
-    public void EveryEventHasTheMachinesName()
+    public void EveryEventHasTheFieldsOfItsSource()
     {
-        var formatter = new GuardedEventFormatter(new CompactJsonFormatter(), "host-1");
-        string NameIn(params (string Name, string Value)[] properties)
+        var formatter = new GuardedEventFormatter(new CompactJsonFormatter(),
+            new LogSource("host-1", "Some.App", "1.2.3+abc", "10.0.1"));
+        string[] SourceIn(params (string Name, string Value)[] properties)
         {
             using var output = new StringWriter(CultureInfo.InvariantCulture);
             formatter.Format(Event(LogEventLevel.Warning, null, properties), output);
             using var document = JsonDocument.Parse(output.ToString());
-            return document.RootElement.GetProperty("MachineName").GetString()!;
+            return [.. new[] { "MachineName", "Application", "ApplicationVersion", "DotNetVersion" }
+                .Select(name => document.RootElement.GetProperty(name).GetString()!)];
         }
 
+        string[] expected = ["host-1", "Some.App", "1.2.3+abc", "10.0.1"];
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(NameIn(("Method", "GET")), Is.EqualTo("host-1"));
-            Assert.That(NameIn(("Method", new string('a', 40_000))), Is.EqualTo("host-1"), "a replaced event");
-            Assert.That(NameIn(("MachineName", "another")), Is.EqualTo("host-1"));
+            Assert.That(SourceIn(("Method", "GET")), Is.EqualTo(expected));
+            Assert.That(SourceIn(("Method", new string('a', 40_000))), Is.EqualTo(expected), "a replaced event");
+            Assert.That(SourceIn(("MachineName", "another"), ("Application", "another"), ("ApplicationVersion", "9"),
+                ("DotNetVersion", "9")), Is.EqualTo(expected));
+        }
+    }
+
+    /// <summary>An assembly that states no version leaves the field out, and no text stands in for it.</summary>
+    [Test]
+    public void ASourceWithoutAVersionLeavesTheFieldOut()
+    {
+        using var output = new StringWriter(CultureInfo.InvariantCulture);
+        new GuardedEventFormatter(new CompactJsonFormatter(), new LogSource("host-1", "Some.App", null, "10.0.1"))
+            .Format(Event(LogEventLevel.Warning, null, ("Method", "GET")), output);
+        using var document = JsonDocument.Parse(output.ToString());
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(document.RootElement.TryGetProperty("ApplicationVersion", out _), Is.False);
+            Assert.That(document.RootElement.GetProperty("Application").GetString(), Is.EqualTo("Some.App"));
+        }
+    }
+
+    /// <summary>The source of a process names the given assembly with the version its build stated, the commit
+    /// included where the build knew one.</summary>
+    [Test]
+    public void TheSourceOfAnAssemblyHasItsNameAndItsVersion()
+    {
+        var source = LogSource.Of(typeof(ATR.Web.Eye.Program).Assembly);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(source.Application, Is.EqualTo("ATR.Web.Eye"));
+            Assert.That(source.ApplicationVersion, Does.Match(@"\A[0-9]+\.[0-9]+\.[0-9]+(\+[0-9a-f]{40})?\z"));
+            Assert.That(source.DotNetVersion, Is.EqualTo(Environment.Version.ToString()));
+            Assert.That(source.MachineName, Is.EqualTo(Environment.MachineName));
         }
     }
 

@@ -12,11 +12,11 @@ namespace ATR.Web.Platform.Configure;
 /// an exception is written as its <see cref="ExceptionSummary"/>, and an event has at most <see cref="MaxEventBytes"/>
 /// bytes. A longer one is replaced by an event of the same time, level and trace that states its length and its
 /// template, so each line stays one whole JSON object and none takes a file far past its size.
-/// <para>With <paramref name="machineName"/> every event has that name as <c>MachineName</c>, a replaced one too, so the
-/// events of several hosts stay apart where a program collects their files. The journal has the host's name of its
-/// own.</para>
+/// <para>With <paramref name="source"/> every event has the fields of that <see cref="LogSource"/>, a replaced one too,
+/// so the events of several hosts and versions stay apart where a program collects their files. The journal has the
+/// host's name of its own.</para>
 /// </summary>
-internal sealed class GuardedEventFormatter(ITextFormatter json, string? machineName = null) : ITextFormatter
+internal sealed class GuardedEventFormatter(ITextFormatter json, LogSource? source = null) : ITextFormatter
 {
     /// <summary>Under the 48 KiB at which journald by default breaks a service's line in two (<c>LineMax=</c> of
     /// <c>journald.conf(5)</c>), and about fifty times an ordinary event.</summary>
@@ -64,9 +64,9 @@ internal sealed class GuardedEventFormatter(ITextFormatter json, string? machine
     {
         var copy = new LogEvent(logEvent.Timestamp, logEvent.Level, exception, template, properties,
             logEvent.TraceId ?? default(ActivityTraceId), logEvent.SpanId ?? default(ActivitySpanId));
-        if (machineName is not null)
+        foreach (var (name, value) in source?.Fields() ?? [])
         {
-            copy.AddOrUpdateProperty(new LogEventProperty("MachineName", new ScalarValue(machineName)));
+            copy.AddOrUpdateProperty(new LogEventProperty(name, new ScalarValue(value)));
         }
 
         return copy;
