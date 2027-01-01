@@ -141,6 +141,35 @@ earlier_units_step() {
         "${TRANSITION_DOC}"
 }
 
+# The name of ATR Web Eye was atr.localhost. A certificate generated under it does not hold the present name, and the
+# service does not start with a pair that lacks a name of its AllowedHosts.
+readonly REPLACED_NAME=atr.localhost PRESENT_NAME=atr-eye.localhost
+
+# replaced_name_step <certificate directory> <selected .cert>: the closing line that puts the present name into
+# a pair that holds the replaced one alone. The pair keeps its other DNS names, which --tls-host states as a whole,
+# and its addresses. No line for a pair with the present name, or with neither, as under a name of the operator's.
+replaced_name_step() {
+    local text name options="" replaced=no
+    text="$(openssl x509 -in "$1/$2" -noout -ext subjectAltName 2> /dev/null)" || return 0
+    while IFS= read -r name; do
+        case "${name}" in
+            "${PRESENT_NAME}") return 0 ;;
+            "${REPLACED_NAME}")
+                replaced=yes
+                name="${PRESENT_NAME}"
+                ;;
+        esac
+        options+=" --tls-host ${name}"
+    done < <(tr ',' '\n' <<< "${text}" | sed -n 's/^ *DNS://p')
+    [[ "${replaced}" == yes ]] || return 0
+    if [[ "$2" == 0-self-signed.cert ]]; then
+        printf '  sudo %s generate --replace%s\n' "${INSTALLED_CERT_SCRIPT}" "${options}"
+    fi
+    printf '  (%s names %s, and the service now answers to %s and does not start\n' \
+        "$2" "${REPLACED_NAME}" "${PRESENT_NAME}"
+    printf '   without that name in the pair: %s)\n' "${TRANSITION_DOC}"
+}
+
 # regroup_captures <tree> <group>: gives every entry of the capture tree the group, where one has another.
 # tmpfiles.d sets the group of the directories it names and not of their content, so the captures of a tree that was
 # moved here keep the group atr-webui, which atr-web-eye.service does not hold. The tree is the snapshot directory
@@ -911,6 +940,8 @@ remaining_steps() {
     fi
     # Transition: the units of an install under the atr-webui names are disabled first.
     earlier_units_step "${UNIT_DIR}"
+    # Transition: a pair under the replaced name is generated again before the service starts.
+    replaced_name_step "${CERT_DIR}" "${selected}"
     printf '  sudo systemctl enable --now atr-web-eye.socket atr-web-collector.timer\n'
     if systemctl is-active --quiet atr-web-eye.service; then
         printf '  sudo systemctl restart atr-web-eye.service  # loads this build, the keys and the certificates in %s\n' \
