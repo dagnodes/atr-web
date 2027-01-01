@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -56,7 +57,8 @@ public sealed class LogFileTests
             Assert.That(events.Select(entry => entry.GetProperty("MachineName").GetString()), Is.All.EqualTo(Environment.MachineName));
             Assert.That(events.Select(entry => entry.GetProperty("Application").GetString()), Is.All.EqualTo("ATR.Web.Eye"));
             Assert.That(events.Select(entry => entry.GetProperty("ApplicationVersion").GetString()),
-                Is.All.Match(@"\A[0-9]+\.[0-9]+\.[0-9]+"));
+                Is.All.EqualTo(typeof(ATR.Web.Eye.Program).Assembly
+                    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion));
             Assert.That(events.Select(entry => entry.GetProperty("DotNetVersion").GetString()),
                 Is.All.EqualTo(Environment.Version.ToString()));
             Assert.That(requests[0].GetProperty("@mt").GetString(),

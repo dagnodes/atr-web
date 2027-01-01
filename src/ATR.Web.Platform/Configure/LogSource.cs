@@ -23,22 +23,20 @@ internal sealed record LogSource(string MachineName, string Application, string?
     public static LogSource Of(Assembly application)
     {
         ArgumentNullException.ThrowIfNull(application);
-        var name = application.GetName();
-        var version = application.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-            ?? name.Version?.ToString();
-        return new LogSource(Environment.MachineName, name.Name ?? throw new ArgumentException(
-            "The application's assembly has no name.", nameof(application)), version, Environment.Version.ToString());
+        var assemblyName = application.GetName();
+        var informationalVersion = application.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion ?? assemblyName.Version?.ToString();
+        return new LogSource(Environment.MachineName, assemblyName.Name ?? throw new ArgumentException(
+            "The application's assembly has no name.", nameof(application)), informationalVersion,
+            Environment.Version.ToString());
     }
 
-    /// <summary>The fields an event takes, in the order they are written.</summary>
-    public IEnumerable<KeyValuePair<string, string>> Fields()
+    /// <summary>Every field the source owns, in the order they are written. One with a null value is not known: an event
+    /// has no field of that name, its own included.</summary>
+    public IEnumerable<KeyValuePair<string, string?>> Fields()
     {
         yield return new(ApplicationField, Application);
-        if (ApplicationVersion is not null)
-        {
-            yield return new(ApplicationVersionField, ApplicationVersion);
-        }
-
+        yield return new(ApplicationVersionField, ApplicationVersion);
         yield return new(DotNetVersionField, DotNetVersion);
         yield return new(MachineNameField, MachineName);
     }

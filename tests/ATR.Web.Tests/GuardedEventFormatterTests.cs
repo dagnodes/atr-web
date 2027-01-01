@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using ATR.Web.Platform.Configure;
@@ -232,13 +233,14 @@ public sealed class GuardedEventFormatterTests
         }
     }
 
-    /// <summary>An assembly that states no version leaves the field out, and no text stands in for it.</summary>
+    /// <summary>A source without a version leaves the field out, and a value an event brings under that name does not
+    /// stand in for it.</summary>
     [Test]
     public void ASourceWithoutAVersionLeavesTheFieldOut()
     {
         using var output = new StringWriter(CultureInfo.InvariantCulture);
         new GuardedEventFormatter(new CompactJsonFormatter(), new LogSource("host-1", "Some.App", null, "10.0.1"))
-            .Format(Event(LogEventLevel.Warning, null, ("Method", "GET")), output);
+            .Format(Event(LogEventLevel.Warning, null, ("ApplicationVersion", "9")), output);
         using var document = JsonDocument.Parse(output.ToString());
         using (Assert.EnterMultipleScope())
         {
@@ -247,16 +249,18 @@ public sealed class GuardedEventFormatterTests
         }
     }
 
-    /// <summary>The source of a process names the given assembly with the version its build stated, the commit
-    /// included where the build knew one.</summary>
+    /// <summary>The source of a process names the given assembly with the whole version its build stated, whatever
+    /// its form: a prerelease or a build without a commit is one too.</summary>
     [Test]
     public void TheSourceOfAnAssemblyHasItsNameAndItsVersion()
     {
-        var source = LogSource.Of(typeof(ATR.Web.Eye.Program).Assembly);
+        var assembly = typeof(ATR.Web.Eye.Program).Assembly;
+        var source = LogSource.Of(assembly);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(source.Application, Is.EqualTo("ATR.Web.Eye"));
-            Assert.That(source.ApplicationVersion, Does.Match(@"\A[0-9]+\.[0-9]+\.[0-9]+(\+[0-9a-f]{40})?\z"));
+            Assert.That(source.ApplicationVersion, Is.Not.Empty.And.EqualTo(
+                assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion));
             Assert.That(source.DotNetVersion, Is.EqualTo(Environment.Version.ToString()));
             Assert.That(source.MachineName, Is.EqualTo(Environment.MachineName));
         }

@@ -66,7 +66,14 @@ internal sealed class GuardedEventFormatter(ITextFormatter json, LogSource? sour
             logEvent.TraceId ?? default(ActivityTraceId), logEvent.SpanId ?? default(ActivitySpanId));
         foreach (var (name, value) in source?.Fields() ?? [])
         {
-            copy.AddOrUpdateProperty(new LogEventProperty(name, new ScalarValue(value)));
+            if (value is null)
+            {
+                copy.RemovePropertyIfPresent(name);
+            }
+            else
+            {
+                copy.AddOrUpdateProperty(new LogEventProperty(name, new ScalarValue(value)));
+            }
         }
 
         return copy;
