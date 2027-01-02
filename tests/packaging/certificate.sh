@@ -95,9 +95,11 @@ said_exactly() { grep -qF -- "$1" "${scratch}/out"; }
 # --- A first generation, under umask 000 ------------------------------------------------------------------------
 root="${scratch}/root"
 mkdir -p "${root}/etc/atr-web/eye"
-check "a first generation without --tls-org and --tls-unit is refused" fails cert "${root}" generate
-check "the refusal names both options" said 'needs --tls-org and --tls-unit'
-check "the refused generation wrote nothing" absent "$(certs "${root}")"
+check "a first generation without --tls-org and --tls-unit takes the defaults" \
+    cert "${root}" generate --dry-run --tls-node node-a
+check "which are DagNodes and WEB" said 'O=DagNodes, OU=WEB, CN=DagNodes WEB (node-a) ATR Web Root CA <time>'
+check "--tls-unit alone overrides its default" cert "${root}" generate --dry-run --tls-unit PROD --tls-node node-a
+check "and keeps the other one" said 'O=DagNodes, OU=PROD, CN=DagNodes PROD (node-a) ATR Web Root CA <time>'
 check "--dry-run checks the inputs and writes nothing" \
     cert "${root}" generate --dry-run --tls-org DagNodes --tls-unit PROD --tls-node node-a
 check "--dry-run prints the root it would write" said 'O=DagNodes, OU=PROD, CN=DagNodes PROD (node-a) ATR Web Root CA <time>'
@@ -509,8 +511,10 @@ tree="${scratch}/first-staging"
 mkdir -p "${tree}/etc/atr-web/eye"
 check "a first generation stops while it writes" stopped "${tree}" staging generate --tls-org A --tls-unit B
 check "a first generation stopped while written leaves state absent" state_is "${tree}" absent
-check "the next generation needs the inputs again" fails cert "${tree}" generate
-check "and runs with them" cert "${tree}" generate --tls-org A --tls-unit B
+check "the next generation runs without them" cert "${tree}" generate --tls-node n
+check "and carries nothing over from the stopped one" \
+    grep -Eqx 'O=DagNodes, OU=WEB, CN=DagNodes WEB \(n\) ATR Web Root CA [0-9]{8}T[0-9]{6}Z' \
+    <(name_of "$(certs "${tree}")/${GEN}-ca.pem" subject)
 tree="${scratch}/first-staged"
 mkdir -p "${tree}/etc/atr-web/eye"
 check "a first generation stops once staged" stopped "${tree}" staged generate --tls-org A --tls-unit B
@@ -1026,6 +1030,9 @@ else
     check "another passphrase does not open it" fails opens_as_root "${kept_key}" "${kept_root}" 'not the passphrase'
     check "the output names the kept key and the command that signs under it" said "generate --replace --tls-root-key ${kept_key}"
     check "the output does not hold the passphrase" no_passphrase_in_output
+    mkdir -p "${tree}/etc/pki/ca-trust/source"
+    check "trust of a kept root says what its key can do" cert "${tree}" trust
+    check "it names the kept key" said 'key is kept'
     cp -- "${dir}/${GEN}.cert" "${scratch}/kept-first.cert"
 
     check "a regeneration under the kept root exits 0" typed "${PASSPHRASE}"$'\n' generate --replace --tls-root-key "${kept_key}"
@@ -1233,6 +1240,39 @@ else
         skip "a kept ML-DSA-65 root: this openssl does not sign with ML-DSA-65"
     fi
 fi
+
+# --- trust and untrust ----------------------------------------------------------------------------------------------
+tree="${scratch}/trust"
+store="${tree}/etc/pki/ca-trust/source"
+trusted="${store}/atr-web-eye-ca.pem"
+mkdir -p "${tree}/etc/atr-web/eye"
+cert "${tree}" generate --tls-node n
+check "trust is refused where the system has no such store" fails cert "${tree}" trust
+mkdir -p "${store}"
+check "untrust without a trusted root changes nothing and exits 0" cert "${tree}" untrust
+MASK=077
+check "trust exits 0 under umask 077" cert "${tree}" trust
+MASK=022
+check "every account can read the trusted root" mode_is 644 "${trusted}"
+check "it is in the trusted form" test "$(head -n 1 "${trusted}")" = '-----BEGIN TRUSTED CERTIFICATE-----'
+check "it is the generated root" \
+    test "$(fingerprint "${trusted}")" = "$(fingerprint "$(certs "${tree}")/${GEN}-ca.pem")"
+trusted_uses() { openssl x509 -in "${trusted}" -noout -text | grep -A 1 'Trusted Uses' | tail -n 1 | sed 's/^ *//'; }
+check "its one use is websites" test "$(trusted_uses)" = 'TLS Web Server Authentication'
+check "nothing else is left in the store" test "$(find "${store}" -type f | wc -l)" = 1
+check "a new set leaves the store as it is" cert "${tree}" generate --replace
+check "and says that the computer trusts an earlier root" said 'trusts an earlier root'
+check "trust again replaces it" cert "${tree}" trust
+check "with the new root" test "$(fingerprint "${trusted}")" = "$(fingerprint "$(certs "${tree}")/${GEN}-ca.pem")"
+check "a root drawn for one leaf is not called kept" fails said 'key is kept'
+check "untrust exits 0" cert "${tree}" untrust
+check "and removes the root" absent "${trusted}"
+for suffix in .cert .key -ca.pem; do
+    cp -- "$(certs "${tree}")/${GEN}${suffix}" "$(certs "${tree}")/50-site${suffix}"
+done
+check "trust is refused while an operator's pair is selected" fails cert "${tree}" trust
+check "and wrote nothing" absent "${trusted}"
+check "trust is refused for a credentials directory" fails bash "${SCRIPT}" trust --credentials "${scratch}"
 
 check "an unknown command is refused" fails bash "${SCRIPT}" sign --root "${root}"
 check "a --tls- option outside generate is refused" fails bash "${SCRIPT}" check --root "${root}" --tls-org A

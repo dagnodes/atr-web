@@ -19,13 +19,28 @@ An update replaces the installed build in one step, so the service's path always
 the `rm -rf` keeps a file that an earlier publish left there off the host.
 
 ```bash
-sudo bash packaging/install.sh --tls-org DagNodes --tls-unit PROD
+sudo bash packaging/install.sh
 ```
 
-`--tls-org` and `--tls-unit` name the organisation and the unit in the subjects of the certificate the first install
-generates ([HTTPS and certificates](https-and-certificates.md)); a later run does not need them. `install.sh` decides
+The first install also creates a certificate, named `DagNodes WEB`. To use your own names, add them to the command, for
+example `--tls-org Example --tls-unit PROD`. Later runs keep the certificate and ignore these options.
+
+At the end, the first install asks whether this computer should trust the certificate, for websites only. Press Enter for
+yes, and browsers show no warning. To answer in advance, use `--system-trust` or `--no-system-trust`. Without a terminal,
+the install does not ask and changes nothing. You can decide later, see
+[Trust the certificate](https-and-certificates.md#trust-the-certificate).
+
+The defaults suit most computers. You can also:
+
+| To | Do |
+|---|---|
+| use a certificate from your organisation | Put it into `/etc/atr-web/eye/ws-certs.d` before you run the install. See [An operator's pair](https-and-certificates.md#an-operators-pair). |
+| keep the root's key for later certificates | Add `--tls-keep-root <directory>`. See [A kept root](https-and-certificates.md#a-kept-root). |
+| sign with a key you kept before | Add `--tls-root-key <file>`. |
+
+`install.sh` decides
 every step before it changes the host, and stops with nothing changed when `publish/wwwroot/index.html` is missing (the
-client build did not run before `dotnet publish`), when a first install lacks `--tls-org` or `--tls-unit`, or when
+client build did not run before `dotnet publish`), or when
 `/etc/atr-web` or `/etc/atr-web/eye` holds a file that its new mode would expose. It then loads the SELinux module
 `nginx_upstream` where the host lacks it and gives TCP port 28626 its type, `nginx_upstream_port_t`; generates the
 certificate, or checks the pair in place, before it touches the installed build, so a pair that fails the check leaves
@@ -50,6 +65,10 @@ open socket; the backend runs with `PrivateNetwork=yes` and does not open a conn
 resolves to the loopback address through `nss-myhostname` on EL10, and Firefox and Chrome resolve every
 `*.localhost` name to loopback themselves; `127.0.0.1 atr-eye.localhost` in `/etc/hosts` pins the name where neither
 holds, and `install.sh` warns about a name of the certificate that does not resolve.
+
+To read the reports in a browser, open `https://atr-eye.localhost:28626` and sign in with the API key
+([API keys and sign-in](api-keys-and-sign-in.md)). If the browser shows a warning,
+[trust the certificate](https-and-certificates.md#trust-the-certificate) first.
 
 ## Installed names
 
@@ -130,7 +149,8 @@ sudo semanage port -l -C | grep -w 28626      # the port carries the type
 `sudo bash packaging/install.sh --no-port-label` installs without the module and the label. The port then keeps the
 type the host gives it, `unreserved_port_t` when it has none, which an ATR agent session may connect to.
 
-From another machine, forward the port over SSH, trust the root there ([Trust](https-and-certificates.md#trust)), and open
+From another machine, forward the port over SSH, [import the root into the browser](https-and-certificates.md#in-one-browser-alone)
+there, and open
 `https://atr-eye.localhost:28626`:
 
 ```bash
