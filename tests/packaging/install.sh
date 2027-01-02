@@ -7,7 +7,7 @@
 # first run creates the session key and an API key, a second run keeps both, --new-api-key replaces the
 # operator's key alone, a run stopped in the middle of that replacement is finished or undone by the next run, and
 # a second install.sh does not run beside the first. The certificate step: a first install generates the set and
-# needs --tls-org and --tls-unit, a run with a pair keeps it, an operator's pair is checked and never replaced, an
+# names it DagNodes WEB unless --tls-org and --tls-unit say otherwise, a run with a pair keeps it, an operator's pair is checked and never replaced, an
 # emptied directory or leftover files stop the run, a pair that fails its check stops it before the build is
 # exchanged, a stopped publication is finished or undone, /etc/atr-web and /etc/atr-web/eye open to 0755 only after
 # their entries are private by their own modes or certificates by their content, a file or a link at a path of this
@@ -221,13 +221,40 @@ cp -- "${root}/etc/systemd/system/atr-web-eye.socket.d/listen.conf" "${scratch}/
 check "a run with a socket drop-in exits 0" install_under 022 --root "${root}" --publish "${publish}"
 check "the drop-in is as it was" cmp -s "${root}/etc/systemd/system/atr-web-eye.socket.d/listen.conf" "${scratch}/listen.conf"
 
-# A first install without the root's organisation and unit changes nothing.
+# A first install without the root's organisation and unit takes the defaults.
 bare="${scratch}/bare"
-check "a first install without --tls-org and --tls-unit is refused" \
-    fails install_under 022 --root "${bare}" --publish "${publish}"
-install_under 022 --root "${bare}" --publish "${publish}" > "${scratch}/out" 2>&1 || true
-check "the refusal names both options" grep -q -- '--tls-org and --tls-unit' "${scratch}/out"
-check "the refused install installed nothing" test ! -e "${bare}/usr" -a ! -e "${bare}/etc"
+check "a first install without --tls-org and --tls-unit exits 0" \
+    install_under 022 --root "${bare}" --publish "${publish}" --tls-node scratch
+check "its root is named DagNodes WEB" grep -q 'O=DagNodes, OU=WEB, CN=DagNodes WEB (scratch)' \
+    <(openssl x509 -in "${bare}/etc/atr-web/eye/ws-certs.d/${GEN}-ca.pem" -noout -subject -nameopt RFC2253,sep_comma_plus_space,-dn_rev)
+
+# The trust step: no question without a terminal, the answer of an option, and the default of each kind of root.
+mkdir -p "${bare}/etc/pki/ca-trust/source"
+bare_trusted="${bare}/etc/pki/ca-trust/source/atr-web-eye-ca.pem"
+check "an update exits 0" install_under 022 --root "${bare}" --publish "${publish}"
+check "and does not change the trust store" absent "${bare_trusted}"
+check "--system-trust exits 0" install_under 022 --root "${bare}" --publish "${publish}" --system-trust
+check "and trusts the root, readable to all" mode_is 644 "${bare_trusted}"
+# answered <name> <input> <options...>: a first install on a terminal that script(1) opens, with <input> typed.
+answered() {
+    local tree="${scratch}/ask-$1" input="$2" command
+    shift 2
+    mkdir -p "${tree}/etc/pki/ca-trust/source"
+    command="$(printf '%q ' env ATR_WEB_INSTALL_ASK=1 bash "${INSTALL}" --root "${tree}" --publish "${publish}" --tls-node n "$@")"
+    { sleep 1; printf '%s' "${input}"; } | script -qec "${command} > /dev/null 2>&1" /dev/null > /dev/null
+}
+trusted_in() { [[ -f "${scratch}/ask-$1/etc/pki/ca-trust/source/atr-web-eye-ca.pem" ]]; }
+if command -v script > /dev/null; then
+    check "a first install that is answered with Enter exits 0" answered enter $'\n'
+    check "and trusts the root" trusted_in enter
+    check "one that is answered no exits 0" answered no $'n\n'
+    check "and does not trust it" fails trusted_in no
+    mkdir -p "${scratch}/vault"
+    check "one that keeps the root's key exits 0" answered kept \
+        $'a kept root, typed twice\na kept root, typed twice\n\n' --tls-keep-root "${scratch}/vault"
+    check "it keeps the key" test "$(find "${scratch}/vault" -name '*.key' | wc -l)" = 1
+    check "and Enter does not trust that root" fails trusted_in kept
+fi
 
 # A configuration directory without a certificate directory: /etc/atr-web/eye is 0700 and holds the two secrets alone.
 keys_only="${scratch}/keys-only"
@@ -593,7 +620,7 @@ for case in emptied leftover broken repeated; do
     check "the ${case} directory's run left the previous build" stopped_before_the_build "${tree}"
 done
 check "the emptied directory's refusal names the two ways on" \
-    grep -q 'generate --tls-org ORG --tls-unit UNIT' <(install_under 022 --root "${scratch}/emptied" --publish "${publish}" 2>&1)
+    grep -q 'generate \[--tls-org ORG --tls-unit UNIT\]' <(install_under 022 --root "${scratch}/emptied" --publish "${publish}" 2>&1)
 check "the leftover files' refusal says they make no pair" \
     grep -q 'without its certificate, which is no pair' <(install_under 022 --root "${scratch}/leftover" --publish "${publish}" 2>&1)
 check "the broken pair's refusal names the check" \
@@ -1028,12 +1055,13 @@ check "a publish directory built before the present names is refused" test "${st
 check "the refusal says to build again" grep -q 'holds a build from before the present names' "${scratch}/out"
 check "the refused run wrote no file" absent "${scratch}/stale"
 earlier_state > "${scratch}/earlier.before"
-check "a run without --tls-org beside an install under the atr-webui names is refused, as a first install is" \
+check "a run without a --tls- option beside an install under the atr-webui names is refused" \
     fails install_under 022 --root "${earlier}" --publish "${earlier_publish}"
 install_under 022 --root "${earlier}" --publish "${earlier_publish}" > "${scratch}/out" 2>&1 || true
 check "and the refused run names that install and the guide to the move" \
     grep -q 'units of an install under the atr-webui names.*docs/transition-from-atr-webui.md has the move' \
     <(tr '\n' ' ' < "${scratch}/out")
+check "and it wrote no certificate" absent "${earlier}/etc/atr-web/eye/ws-certs.d"
 check "a first install beside an install under the atr-webui names exits 0" \
     install_under 022 --root "${earlier}" --publish "${earlier_publish}" "${TLS[@]}"
 check "it installed under the present names" test -f "${earlier}/usr/local/lib/atr-web/eye/ATR.Web.Eye.dll" \

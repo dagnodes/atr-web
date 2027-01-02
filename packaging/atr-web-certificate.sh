@@ -35,6 +35,12 @@
 #             service reads, and no certificate twice. It prints what a client sees and an
 #             openssl s_client line that verifies a connection. The checks that depend on the service's
 #             configuration (AllowedHosts, Session:Host) are the backend's at start.
+#   trust     lets this computer trust the generated set's root, for websites alone: writes it to
+#             /etc/pki/ca-trust/source/atr-web-eye-ca.pem in OpenSSL's trusted form with the use serverAuth, and runs
+#             update-ca-trust. Firefox and every program on the system's store then accept the service's certificate.
+#             It replaces the root an earlier trust wrote, so it is run again after generate --replace. Refused while an
+#             operator's pair is selected, whose CA is not this script's to trust. No other command changes the store.
+#   untrust   removes that file and runs update-ca-trust.
 #   state     predicts what the directory holds once a stopped publication is finished or undone: absent,
 #             pair <file> (the .cert the service selects, which may still fail check), none, or partial (files of the
 #             generated set without its .cert); and on a second line, when one is stopped, what the next run does
@@ -82,8 +88,9 @@
 #   generate only:
 #   --replace           replace an existing generated set
 #   --tls-org ORG       the organisation in both subjects: letters, digits, space . _ -, starting with a letter or
-#                       a digit and not ending in a space. A first generation needs it; a regeneration keeps the root's
-#   --tls-unit UNIT     the organisational unit, in the same form and with the same rule
+#                       a digit and not ending in a space. Default DagNodes, or the root's on a regeneration
+#   --tls-unit UNIT     the organisational unit, in the same form. Default WEB, or the root's on a regeneration: the
+#                       script cannot know a host's environment, so a unit such as PROD is the operator's to state
 #   --tls-node LABEL    what the root vouches for, in its common name: [a-z0-9][a-z0-9.-]*; default the host's short
 #                       name in lower case, or the root's on a regeneration
 #   --tls-host NAME     a DNS name of the leaf; given once or more, it states the whole set. Default atr-eye.localhost,
@@ -127,6 +134,7 @@ readonly NODE_FORM='^[a-z0-9][a-z0-9.-]*$'
 readonly DNS_FORM='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
 # The root's common name around its three parts: "<org> <unit> (<label>) ATR Web Root CA <YYYYMMDDTHHMMSSZ>".
 readonly ROOT_CN_TEXT=' ATR Web Root CA '
+readonly DEFAULT_ORG=DagNodes DEFAULT_UNIT=WEB
 
 die() {
     printf 'atr-web-certificate.sh: %s\n' "$1" >&2
@@ -134,7 +142,7 @@ die() {
 }
 say() { printf 'atr-web-certificate.sh: %s\n' "$1"; }
 
-usage='usage: atr-web-certificate.sh generate|restore|check|state [--root DIR | --credentials DIR] [--lock-fd N]
+usage='usage: atr-web-certificate.sh generate|restore|check|trust|untrust|state [--root DIR | --credentials DIR] [--lock-fd N]
        generate: [--replace] [--dry-run] [--tls-org ORG] [--tls-unit UNIT] [--tls-node LABEL] [--tls-host NAME]...
                  [--tls-ip ADDRESS]... [--tls-no-ip] [--tls-algorithm ecdsa-p384|ml-dsa-65|ml-dsa-87]
                  [--tls-keep-root DIR [--tls-root-days N] | --tls-root-key FILE]'
@@ -143,7 +151,7 @@ usage='usage: atr-web-certificate.sh generate|restore|check|state [--root DIR | 
 command="$1"
 shift
 case "${command}" in
-    generate | restore | check | state) ;;
+    generate | restore | check | trust | untrust | state) ;;
     *) die "unknown command ${command}; ${usage}" ;;
 esac
 
@@ -220,6 +228,12 @@ readonly ORIGIN_FILE="${STAGING_DIR}/origin"
 # Written before a publication creates the certificate directory, so that an undo removes the directory it created.
 readonly CREATED_MARK="${STAGING_DIR}/created-certificate-directory"
 readonly SCRATCH="${root}${credentials}"
+# The system's trust store: the directory for a certificate in the trusted form (its README), and this script's file.
+readonly TRUST_DIR="${root}/etc/pki/ca-trust/source" TRUST_BUNDLE=/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+readonly TRUST_FILE="${TRUST_DIR}/atr-web-eye-ca.pem"
+if [[ -n "${credentials}" && "${command}" == *trust ]]; then
+    die "${command} acts on the system's trust store, and a development credentials directory has no place in it"
+fi
 
 # The account that owns what the script writes: root on the host, the caller on a scratch or development tree.
 owned_by_root=no
@@ -1035,8 +1049,8 @@ resolve_inputs() {
         [[ "${hosts_given}" == yes ]] || hosts=("${old_hosts[@]}")
         [[ "${ips_given}" == yes ]] || ips=("${old_ips[@]}")
     fi
-    [[ -n "${org}" && -n "${unit}" ]] || die "a first generation needs --tls-org and --tls-unit, which name the
-  organisation and the unit in both subjects (for example --tls-org DagNodes --tls-unit PROD); nothing was changed"
+    [[ -n "${org}" ]] || org="${DEFAULT_ORG}"
+    [[ -n "${unit}" ]] || unit="${DEFAULT_UNIT}"
     [[ "${org}" =~ ${ORG_FORM} ]] || die "--tls-org ${org}: letters, digits, space . _ -, starting with a letter or a digit"
     [[ "${unit}" =~ ${ORG_FORM} ]] || die "--tls-unit ${unit}: letters, digits, space . _ -, starting with a letter or a digit"
     if [[ -z "${node}" ]]; then
@@ -1345,11 +1359,89 @@ report_set() {
         printf 'Clients trust %s, after comparing its SHA-256 fingerprint with the one above;\n' "${ca}"
         printf 'a managing machine keeps it as %s.\n' "$(root_export_filename "${ca}" || printf 'the root of this node')"
     fi
+    report_trust
     if [[ -z "${credentials}" ]]; then
         printf 'atr-web-eye.service reads the directory when it starts: systemctl restart atr-web-eye.service serves it.\n'
     else
         printf 'The backend reads the directory when it starts: restart dotnet run to serve it.\n'
     fi
+}
+
+# report_trust: whether this computer trusts the root of the generated set, where that is the pair in use.
+report_trust() {
+    [[ -z "${credentials}" && -d "${TRUST_DIR}" ]] || return 0
+    select_pair && [[ "${selected_base}" == "${GENERATED_BASE}" ]] || return 0
+    local ca
+    ca="$(live_generated_path -ca.pem)"
+    if ! eligible "${TRUST_FILE}"; then
+        printf 'Browsers on this computer show a warning. To trust the certificate, run: atr-web-certificate.sh trust\n'
+    elif [[ "$(fingerprint "${TRUST_FILE}" 2> /dev/null)" == "$(fingerprint "${ca}")" ]]; then
+        printf 'This computer trusts the root, for websites only.\n'
+    else
+        printf 'This computer trusts an earlier root: run atr-web-certificate.sh trust again, then restart the service.\n'
+    fi
+}
+
+# is_kept_root <leaf> <root>: the two do not share their dates, as a root drawn for one leaf does. A root kept for
+# exactly a leaf's lifetime looks like such a root.
+is_kept_root() {
+    [[ "$(date_of "$1" startdate) $(date_of "$1" enddate)" != "$(date_of "$2" startdate) $(date_of "$2" enddate)" ]]
+}
+
+# update_trust_store: the programs' copies of the store, built again. A scratch tree has none.
+update_trust_store() {
+    [[ -z "${root}" ]] || return 0
+    update-ca-trust || die "update-ca-trust failed. Run it again: until it succeeds, programs may use the earlier list"
+}
+
+cmd_trust() {
+    take_lock
+    recover
+    [[ -d "${TRUST_DIR}" ]] || die "${TRUST_DIR} does not exist: this system keeps its trust store elsewhere; nothing was changed"
+    select_pair || die "${CERT_DIR} holds no certificate; generate writes one"
+    [[ "${selected_base}" == "${GENERATED_BASE}" ]] || die "the service uses your own certificate, ${selected_base}.cert. This command only trusts
+  a root that this script made; nothing was changed"
+    local cert ca new
+    cert="$(live_generated_path .cert)" ca="$(live_generated_path -ca.pem)"
+    verify_generated_set_integrity "${cert}" "$(live_generated_path .key)" "${ca}" \
+        || die "the generated set does not check out; nothing was changed"
+    if is_kept_root "${cert}" "${ca}"; then
+        say "this root's key is kept. Anyone who gets the key can sign certificates this computer accepts for the
+  root's names. Java programs would accept them for any name"
+    fi
+    # Every account reads the store's source, the browsers' among them, so the mode does not follow the umask.
+    new="$(mktemp "${TRUST_DIR}/.atr-web-eye-ca.XXXXXX")"
+    discard_on_failure="${new}"
+    openssl x509 -in "${ca}" -addtrust serverAuth -out "${new}" || die "openssl could not write the root; nothing was changed"
+    set_mode 0644 "${new}"
+    move "${new}" "${TRUST_FILE}"
+    discard_on_failure=""
+    if [[ -z "${root}" ]] && command -v restorecon > /dev/null; then
+        restorecon -F -- "${TRUST_FILE}"
+    fi
+    update_trust_store
+    if [[ -z "${root}" ]]; then
+        openssl verify -purpose sslserver -CAfile "${TRUST_BUNDLE}" "${cert}" > /dev/null 2>&1 \
+            || die "wrote ${TRUST_FILE}, but the system still does not accept the certificate"
+        ! command -v runuser > /dev/null || runuser -u nobody -- test -r "${TRUST_FILE}" \
+            || die "wrote ${TRUST_FILE}, but ordinary accounts cannot read it, so browsers do not see it"
+    fi
+    say "this computer trusts this root, for websites only:"
+    printf '  root        %s\n' "$(shown_name "${ca}" subject)"
+    printf '  root SHA-256  %s\n' "$(fingerprint "${ca}")"
+    printf '  file        %s\n' "${TRUST_FILE}"
+    printf 'Quit your browser completely, then open it again. To undo this, run: atr-web-certificate.sh untrust\n'
+}
+
+cmd_untrust() {
+    take_lock
+    if [[ ! -e "${TRUST_FILE}" && ! -L "${TRUST_FILE}" ]]; then
+        say "there is no ${TRUST_FILE}, so there is nothing to remove"
+        return 0
+    fi
+    rm -f -- "${TRUST_FILE}"
+    update_trust_store
+    say "removed ${TRUST_FILE}. Quit your browser completely, then open it again"
 }
 
 # refuse_while_lower_pair <command>: a publication takes the generated .cert out of the directory before it puts the
@@ -1851,5 +1943,7 @@ case "${command}" in
     generate) cmd_generate ;;
     restore) cmd_restore ;;
     check) cmd_check ;;
+    trust) cmd_trust ;;
+    untrust) cmd_untrust ;;
     state) cmd_state ;;
 esac

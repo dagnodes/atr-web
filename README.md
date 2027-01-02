@@ -57,7 +57,7 @@ The guides describe ATR Web Eye as `packaging/install.sh` installs it: the `atr-
 | Guide | Covers |
 |---|---|
 | [Install on an EL9 or EL10 host with ATR](docs/install.md) | the build, `install.sh` and what it changes on the host, the first start, the port's SELinux type, access from another machine |
-| [HTTPS and certificates](docs/https-and-certificates.md) | the listener's protocol, the certificate directory, the generated set and its yearly replacement, a kept root, an operator's pair, trust in `curl` and a browser, socket drop-ins for another address |
+| [HTTPS and certificates](docs/https-and-certificates.md) | the listener's protocol, the certificate directory, the generated certificate and how to replace it, why the defaults were chosen, how to trust the certificate on a computer or in one browser, a kept root, an operator's pair, socket drop-ins for another address |
 | [API keys and sign-in](docs/api-keys-and-sign-in.md) | the `X-Api-Key` header, the browser session and its lifetimes, the key files, a new key, the limits on refused keys and on requests per key |
 | [Configuration](docs/configuration.md) | the `appsettings.json` keys with their defaults, and the limits fixed in code |
 | [The log](docs/logs.md) | the journal and the log files, what an event holds, which requests have none, the size of the files, a program that ships them |

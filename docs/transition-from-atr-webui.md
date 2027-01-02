@@ -157,8 +157,8 @@ curl -sf --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr-e
 
 The last line prints `up`. The running service keeps the earlier build and the earlier pair until the restart.
 
-- **The generated set has a new root.** Each client imports it
-  ([Trust](https-and-certificates.md#trust)) and then removes the old one, which no service presents any more.
+- **The generated set has a new root.** Your computer does not know it yet, so
+  [trust it](https-and-certificates.md#trust-the-certificate).
 - **A pair with more names.** `--tls-host` states every DNS name of the pair, so a pair that also holds a name of the
   host's own takes that name in the same line. The closing lines of `install.sh` print the command with the names the
   installed pair has.
@@ -183,7 +183,7 @@ files named `atr-webui.conf`, the account and the group `atr-webui`.
 - **While `/etc/systemd/system` holds an earlier unit**, the run starts with a line that names this guide, and its
   closing lines put a `sudo systemctl disable --now` line with the earlier units the host has ahead of the line that
   enables the present ones.
-- **Without the moves of block 2 the run is a first install.** It needs `--tls-org` and `--tls-unit`, generates
+- **Without the moves of block 2 the run is a first install.** To start it, pass `--tls-org` and `--tls-unit`. It generates
   a new root, which each client has to trust, and writes a new session key and a new API key
   ([Install](install.md)). The earlier snapshots stay in `/var/lib/atr-webui`, and the collector's next run fills
   `/var/lib/atr-web/snapshots`.

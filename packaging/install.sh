@@ -24,7 +24,7 @@
 #     name. Both are the first changes it makes: when either fails, the script stops before it installs a file
 #   - sets up the certificate directory, /etc/atr-web/eye/ws-certs.d, with packaging/atr-web-certificate.sh, which it
 #     installs beside the collector. Where the directory does not exist, as on a first install, the script generates
-#     a root and a leaf, and needs --tls-org and --tls-unit for their subjects; where it holds a pair, the pair stays
+#     a root and a leaf, under the names --tls-org and --tls-unit give or DagNodes WEB; where it holds a pair, the pair stays
 #     and is checked; where it holds no pair, the run stops and says how to put one there. A pair that fails the
 #     check stops the run before the application directory is exchanged, so the previous build and units stay in
 #     place. /etc/atr-web/eye becomes 0755, so that clients read the public files in place, after a check that every
@@ -56,7 +56,14 @@
 # the line of that operator's name in api-keys, so the operator's previous key stops working at the next restart,
 # and leaves every other operator's line. --tls-org, --tls-unit, --tls-node, --tls-host, --tls-ip and --tls-algorithm
 # go to atr-web-certificate.sh generate on a run that generates the first set; on any other run they are reported
-# as not used. The script never keeps a root's key: --tls-keep-root is the certificate script's alone.
+# as not used. By default nothing keeps the root's key. --tls-keep-root DIR keeps it, encrypted, in a directory of the
+# operator's, --tls-root-days says how long that root lasts, and --tls-root-key FILE signs under one kept before; the
+# certificate script's header states all three. The certificate is a step of its own: a pair put into
+# /etc/atr-web/eye/ws-certs.d before the run is checked and used, and none is generated.
+#
+# After a first certificate the script asks whether this computer should trust its root, for websites alone
+# (atr-web-certificate.sh trust); the answer is yes by default, and no for a kept root. --system-trust and
+# --no-system-trust answer ahead. Without a terminal and without an answer, the store stays as it is.
 set -euo pipefail
 # The script's own umask, whatever the host or the invoking shell sets; the modes that matter are set explicitly below.
 umask 022
@@ -77,10 +84,16 @@ publish="${checkout}/publish"
 label_port=yes
 new_api_key=no
 tls_args=()
+keeps_root=no
+system_trust=ask
 while (($# > 0)); do
     case "$1" in
-        --tls-org | --tls-unit | --tls-node | --tls-host | --tls-ip | --tls-algorithm)
+        --tls-org | --tls-unit | --tls-node | --tls-host | --tls-ip | --tls-algorithm \
+            | --tls-keep-root | --tls-root-days | --tls-root-key)
             [[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value"
+            if [[ "$1" == --tls-keep-root || "$1" == --tls-root-key ]]; then
+                keeps_root=yes
+            fi
             tls_args+=("$1" "$2")
             shift 2
             ;;
@@ -94,6 +107,14 @@ while (($# > 0)); do
             publish="$2"
             shift 2
             ;;
+        --system-trust)
+            system_trust=yes
+            shift
+            ;;
+        --no-system-trust)
+            system_trust=no
+            shift
+            ;;
         --no-port-label)
             label_port=no
             shift
@@ -103,10 +124,11 @@ while (($# > 0)); do
             shift
             ;;
         *) die "unknown argument $1; usage: install.sh [--root DIR] [--publish DIR] [--no-port-label] [--new-api-key]
-  [--tls-org ORG --tls-unit UNIT [--tls-node LABEL] [--tls-host NAME]... [--tls-ip ADDRESS]... [--tls-algorithm A]]" ;;
+  [--tls-org ORG --tls-unit UNIT [--tls-node LABEL] [--tls-host NAME]... [--tls-ip ADDRESS]... [--tls-algorithm A]
+  [--tls-keep-root DIR [--tls-root-days N] | --tls-root-key FILE]] [--system-trust | --no-system-trust]" ;;
     esac
 done
-readonly root publish label_port new_api_key tls_args
+readonly root publish label_port new_api_key tls_args keeps_root
 
 # --- Transition from the atr-webui names ------------------------------------------------------------------------------
 # Temporary. This block, the lines below that call it (each marked "Transition"), their checks in
@@ -200,8 +222,8 @@ if grep -q 'atr-webui' -- "${publish}/appsettings.json" 2> /dev/null; then
   docs/install.md). Nothing was changed"
 fi
 
-# Transition: said before the first refusal, which on such a host is commonly that of a first install without
-# --tls-org and --tls-unit.
+# Transition: said before the first refusal, which on such a host is commonly that of a first install without a --tls-
+# option, in the certificate step.
 if [[ -n "$(earlier_units "${root}/etc/systemd/system")" ]]; then
     printf 'install.sh: %s holds units of an install under the atr-webui names, which this run\n' \
         "${root}/etc/systemd/system" >&2
@@ -497,8 +519,15 @@ case "${cert_state%%$'\n'*}" in
         # No certificate directory, as on a first install: the generated set, whose inputs and tools the dry run
         # checks before the first change.
         certificate_step=generate
+        # Transition: beside an install under the atr-webui names, a run that states no certificate is taken for one
+        # that was meant to follow the move, and not for a first install with a new root.
+        if ((${#tls_args[@]} == 0)) && [[ -n "$(earlier_units "${root}/etc/systemd/system")" ]]; then
+            die "this host has an install under the earlier names. To keep its certificate and keys, follow
+  docs/transition-from-atr-webui.md. To install from scratch beside it, pass --tls-org and --tls-unit. Nothing was
+  changed"
+        fi
         dry_run="$(cert generate --dry-run "${tls_args[@]}" 2>&1)" || die "${dry_run}
-  Nothing was changed; a first install passes --tls-org and --tls-unit to name the root (docs/install.md)"
+  Nothing was changed"
         ;;
     "pair "*)
         certificate_step=check
@@ -509,13 +538,13 @@ case "${cert_state%%$'\n'*}" in
         ;;
     none)
         die "${CERT_DIR} holds no certificate. The directory is the record that TLS was set up, so its loss is not
-  answered with a new root unasked: ${INSTALLED_CERT_SCRIPT} generate --tls-org ORG --tls-unit UNIT puts
+  answered with a new root unasked: ${INSTALLED_CERT_SCRIPT} generate [--tls-org ORG --tls-unit UNIT] puts
   a generated pair there, or the operator copies a pair there (docs/https-and-certificates.md); then run install.sh
   again. Nothing was changed"
         ;;
     partial)
         die "${CERT_DIR} holds a key or a root of the generated set without its certificate, which is no pair: move
-  those files out, then ${INSTALLED_CERT_SCRIPT} generate --tls-org ORG --tls-unit UNIT, or put an
+  those files out, then ${INSTALLED_CERT_SCRIPT} generate [--tls-org ORG --tls-unit UNIT], or put an
   operator's pair there; then run install.sh again. Nothing was changed"
         ;;
     *) die "atr-web-certificate.sh state printed ${cert_state%%$'\n'*}; nothing was changed" ;;
@@ -773,7 +802,46 @@ if [[ "${new_api_key}" == yes || ! -e "${API_KEYS_FILE}" ]]; then
     create_api_key
 fi
 
+# ask_system_trust: system_trust becomes yes or no, from the terminal. A scratch install asks where the test says so.
+ask_system_trust() {
+    local default=yes choices='[Y/n]' answer
+    if [[ "${keeps_root}" == yes ]]; then
+        default=no choices='[y/N]'
+    fi
+    if [[ -n "${root}" && -z "${ATR_WEB_INSTALL_ASK:-}" ]] || ! { : < /dev/tty; } 2> /dev/null; then
+        system_trust=no
+        return 0
+    fi
+    while :; do
+        printf '\nTrust this certificate on this computer, for websites only, so browsers show no warning? %s ' \
+            "${choices}" > /dev/tty
+        # An end of input is no answer, and the store stays as it is.
+        IFS= read -r answer < /dev/tty || { system_trust=no && return 0; }
+        case "${answer,,}" in
+            '') system_trust="${default}" && return 0 ;;
+            y | yes) system_trust=yes && return 0 ;;
+            n | no) system_trust=no && return 0 ;;
+        esac
+    done
+}
+
+# trust_step: asked after a first certificate alone. An update says nothing new about the store, and an explicit
+# --system-trust is followed on any run. A refusal does not undo the install.
+trust_step() {
+    if [[ "${system_trust}" == ask ]]; then
+        if [[ "${certificate_step}" == generate ]]; then
+            ask_system_trust
+        else
+            system_trust=no
+        fi
+    fi
+    if [[ "${system_trust}" == yes ]]; then
+        cert trust || printf 'install.sh: this computer does not trust the certificate yet, see the message above. The install itself continues\n' >&2
+    fi
+}
+
 if [[ -n "${root}" ]]; then
+    trust_step
     printf 'install.sh: installed under %s; host steps skipped\n' "${root}"
     exit 0
 fi
@@ -868,6 +936,8 @@ get_collection_state() {
 # remaining_steps: what a host install prints last, the commands that remain and the ones that check the run. It
 # does not change a file or start a unit. It is a function so that tests/packaging/install.sh, where no case runs
 # a host install to its end, calls it against a scratch certificate directory.
+trust_step
+
 remaining_steps() {
     # The selected pair: its root, where it has one, is what curl and the browsers below trust. A DNS name of the
     # certificate that does not resolve here is a hint, not a failure: the test that counts is the HTTPS request
@@ -949,6 +1019,10 @@ remaining_steps() {
     fi
     if [[ "${uncollected}" == yes ]]; then
         printf '  sudo systemctl start atr-web-collector.service  # the first capture of each report\n'
+    fi
+    if [[ "${selected}" == 0-self-signed.cert && -d "${root}/etc/pki/ca-trust/source" \
+        && ! -e "${root}/etc/pki/ca-trust/source/atr-web-eye-ca.pem" ]]; then
+        printf '  sudo %s trust  # browsers on this computer then show no warning\n' "${INSTALLED_CERT_SCRIPT}"
     fi
     printf '\nThen check the host run:\n'
     printf '  curl -s %shttps://atr-eye.localhost:%s/up\n' "${cacert}" "${PORT}"

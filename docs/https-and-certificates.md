@@ -2,10 +2,32 @@
 
 The service speaks HTTPS alone, TLS 1.3 and HTTP/1.1, on every socket systemd passes it. There is no HTTP listener and
 no redirect: a request in clear text fails the TLS handshake. The host's crypto policy chooses the key exchange, the
-cipher suites and the signature algorithms, since .NET hands the handshake to the system's OpenSSL. Under the
-`FUTURE` policy with OpenSSL 3.5 a connection negotiates the hybrid group `X25519MLKEM768`, which protects recorded
-traffic against a later quantum computer whatever the certificate's algorithm. Refusing the classical groups is
-a crypto-policy subpolicy of the host (`update-crypto-policies`), not a setting of this service.
+cipher suites and the signature algorithms, since .NET hands the handshake to the system's OpenSSL.
+
+## Why these defaults
+
+| Default | Why |
+|---|---|
+| The key exchange `X25519MLKEM768`, when the host and the browser both support it | It protects against someone who records the traffic today and decrypts it later with a quantum computer. |
+| A certificate signed with ECDSA P-384 | Current browsers and Java versions accept it. A signature only matters at the moment of connecting, so a post-quantum signature would not protect recorded traffic better. |
+| A root certificate whose key is discarded | The script uses the key once, to sign the service's certificate, and never writes it to a file. Nobody can sign another certificate with it. See [`packaging/atr-web-certificate.sh`](../packaging/atr-web-certificate.sh). |
+
+EL 10.1 and later use this key exchange by default. On EL 9.7 and later, you turn it on for the whole system:
+
+1. Read the current policy with `update-crypto-policies --show`.
+2. Set the same policy with `:PQ` added, for example `sudo update-crypto-policies --set DEFAULT:PQ`.
+3. Restart the system.
+
+The default certificate works with current browsers, and with the ATR plugin for Rider.
+
+You can also choose a post-quantum signature (ML-DSA):
+
+```bash
+sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace --tls-algorithm ml-dsa-65
+```
+
+Java programs can connect to an ML-DSA certificate from Java 28 on. Rider 2026.3 runs on Java 25, so keep the default
+certificate if you use the plugin.
 
 ## The certificate directory
 
@@ -49,82 +71,72 @@ service's at start.
 
 ## The generated set
 
-The first install generates `0-self-signed.cert`, `0-self-signed.key` and `0-self-signed-ca.pem`: a root and a leaf for
-`atr-eye.localhost`, ECDSA P-384, valid for 397 days. The root's subject names the organisation, the unit, the node and
-the time (`DagNodes PROD (node-a) ATR Web Root CA 20261213T150207Z`), so it stands beside the organisation's other
-roots in a trust list, and its name constraints permit the leaf's names alone. The script draws the root's key in
-memory, signs the leaf, and drops the key: nothing signs under that root again, so every new leaf comes with a new
-root, which every client imports again.
+The first install generates three files: the root certificate `0-self-signed-ca.pem`, the service's certificate
+`0-self-signed.cert`, and its key `0-self-signed.key`. The certificate is for `atr-eye.localhost` and lasts 397 days.
 
-```bash
-sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace
-sudo systemctl restart atr-web-eye.service
-```
+The root's name shows where it comes from: `DagNodes WEB (node-a) ATR Web Root CA 20261213T150207Z`. These are the
+organisation, the unit, the computer and the time. The root is limited to the names of the service's certificate.
 
-`generate --replace` draws a new set and keeps the organisation, the unit, the node, the names and the algorithm of
-the one it replaces; `--tls-host`, `--tls-ip`, `--tls-no-ip`, `--tls-node` and `--tls-algorithm` (`ecdsa-p384`,
-`ml-dsa-65`, `ml-dsa-87`) change them. The replaced set moves to `/etc/atr-web/eye/ws-certs.previous`, and `restore`
-returns to it while a client still trusts the old root. A run that was stopped in the middle is finished or undone
-by the next run of the script or of `install.sh`.
+### Replace the certificate
 
-The yearly replacement, in this order:
+1. Generate a new one:
 
-1. `generate --replace`, and compare the root's SHA-256 fingerprint it prints with the new `0-self-signed-ca.pem`;
-2. import the new root on every client, keeping the old one, which the running service's leaf still needs;
-3. `systemctl restart atr-web-eye.service`, which presents the new leaf from then on;
-4. verify the service under the new root alone, with the `openssl s_client` line that `check` prints or
-   `curl --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr-eye.localhost:28626/up`;
-5. remove the old root from the clients.
+   ```bash
+   sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace
+   ```
 
-A `restore` takes effect the same way, at the service's next restart. An expired certificate is replaced the same
-way, on the host; until then a client that verifies the chain refuses the service.
+2. [Trust it](#trust-the-certificate). It has a new root, so the computer does not know it yet.
+3. Restart the service, then quit and reopen the browser:
 
-`generate --replace` and `restore` exchange the set's three files one after another, within milliseconds, and
-a start of the service copies the directory's files one after another without waiting for the script. A running
-service is not affected: it presents the set it loaded. A start that falls into the exchange, which is a request
-that reaches the socket while the service is stopped, or a restart, can receive no generated pair, or a file of one
-set beside a file of the other. The service checks what it received and does not start, so nothing is presented
-from a mixed set; the unit's `Restart=on-failure` starts it again, and that start reads the finished set. Where
-the journal shows a failed start from that moment and the service has not come back,
-`sudo systemctl restart atr-web-eye.service`. To rule the moment out, at the price of a service that is down while
-the script runs, stop both units around it:
+   ```bash
+   sudo systemctl restart atr-web-eye.service
+   ```
 
-```bash
-sudo systemctl stop atr-web-eye.socket atr-web-eye.service
-sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace
-sudo systemctl start atr-web-eye.socket
-```
+If you imported the root on other machines, import the new one there before step 3. Delete the old one afterwards.
 
-The order matters more in a browser. A response under `atr-eye.localhost` carries
-`Strict-Transport-Security: max-age=31536000`, and a browser that has opened the page once without a certificate error keeps that policy for a
-year: from then on it shows no way past a certificate error for `atr-eye.localhost`. A browser that meets the new leaf
-before it holds the new root cannot open the page until the root is imported, and an exception is no longer offered.
-The policy is the host name's on every port, so that browser also takes `http://atr-eye.localhost:<any port>` to
-`https://`; a development server has the name `atr-eye-dev.localhost` for that reason, and sends no such header. The
-service gives the policy for the DNS names in `AllowedHosts` alone, and never for `localhost`, which is every local
-program's name: the refusal of a request under another name carries none.
+The new certificate keeps the names and the algorithm of the old one. To change them, add `--tls-org`, `--tls-unit`,
+`--tls-node`, `--tls-host`, `--tls-ip`, `--tls-no-ip` or `--tls-algorithm`.
+
+To go back, run the script with `restore` instead of `generate --replace`, then continue with step 2. The script keeps
+the previous certificate in `/etc/atr-web/eye/ws-certs.previous`.
+
+### When something goes wrong
+
+- **The browser shows an error and offers no exception.** The browser does not trust the new root yet. Once it has opened
+  the page without a warning, it refuses exceptions for a year (`Strict-Transport-Security`). Trust the certificate, then
+  reopen the browser. This rule covers every port of `atr-eye.localhost`, so a development server uses
+  `atr-eye-dev.localhost`.
+- **The service does not start after a replacement.** It may have started while the files were being exchanged. systemd
+  starts it again by itself. If it stays down, run `sudo systemctl restart atr-web-eye.service`.
+- **The script was interrupted.** Run it again. It finishes or undoes the earlier run first, and tells you which.
 
 ## A kept root
 
-Where importing a root on every client at each renewal costs more than keeping a key safe, the operator keeps the
-root's key and signs later leaves under the same root:
+By default the script discards the root's key, and this is the safer choice. The key exists for a moment in the memory of
+a process that runs as root. Only root could read it there, and root can add a trusted certificate anyway.
+
+Keep the key only if importing a new root on many machines at every renewal is too much work. You then have to guard it.
+Anyone who gets the key can sign certificates that those machines accept. Java programs would accept them for any name.
+
+Create a root and keep its key:
 
 ```bash
 sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace --tls-keep-root /run/media/admin/vault
+```
+
+- The directory has to exist and lie outside `/etc/atr-web/eye`. Use an encrypted external drive.
+- The script asks for a passphrase of at least 12 characters and encrypts the key with it (AES-256).
+- The root lasts five years. `--tls-root-days` changes that.
+
+At the next renewal, sign with the kept key. The machines that trust the root need no change:
+
+```bash
 sudo /usr/local/libexec/atr-web/atr-web-certificate.sh generate --replace \
     --tls-root-key /run/media/admin/vault/atr-web-eye-root_node-a_20261213T150207Z.key
 ```
 
-The first command writes the new root's key and certificate into the named directory, which must exist and lie outside
-`/etc/atr-web/eye`: an external encrypted drive, mounted for the run, is the place for it. The key is encrypted
-(PKCS #8, AES-256, PBKDF2-SHA256 with 600000 iterations) under a passphrase of 12 characters or more that the script
-reads from the terminal, never from an argument, the environment or a file. A kept root lasts five years
-(`--tls-root-days` changes it); each leaf lasts 397 days, and ends with the root at the latest. The second command
-reads the passphrase once and signs a new leaf under the kept root, so the clients keep the root they trust. Its
-names stay inside the root's name constraints: a new name needs a new root. A kept root made without `--tls-ip`
-excludes every IP address. A root used once and dropped stays the stronger form, and the default: a kept key that
-leaks signs, for a client that honours name constraints, for the root's DNS names and the names below them, and its
-addresses, until the root ends. `install.sh` never keeps a root.
+The service's certificate still lasts 397 days, and never longer than the root. A kept root only works for the names and
+addresses it was made for. For a new name, create a new root.
 
 ## An operator's pair
 
@@ -144,31 +156,44 @@ against a root, and clients use the system store or the issuer's root. The certi
 another pair, a generated pair that has expired, or none: `check` after the removal and before the restart shows
 which. The scripts of this project never write, replace or remove a file whose name is not `0-self-signed`.
 
-## Trust
+## Trust the certificate
+
+Browsers show a warning until your computer trusts the root certificate. The first install offers to add it. You can
+also do it later:
 
 ```bash
-curl --cacert /etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem https://atr-eye.localhost:28626/up
+sudo /usr/local/libexec/atr-web/atr-web-certificate.sh trust
 ```
 
-A browser imports the selected pair's `-ca.pem` as a certificate authority, after the operator compares its SHA-256
-fingerprint with the one the script printed. The root goes under **Authorities**, not *Your Certificates*, which
-holds the browser's own client certificates and their keys. In Firefox:
+This adds the root to the system's trusted certificates, for websites only. Quit the browser completely, then open
+`https://atr-eye.localhost:28626`.
 
-1. Where an exception was accepted for the address before, remove it: Settings, Privacy & Security, Certificates,
-   View Certificates, **Servers**, the entry for `atr-eye.localhost:28626`, Delete. An exception hides whether the root
-   works.
-2. **Authorities**, Import, and the file `/etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem`; in the file dialog,
-   Ctrl+L takes a typed path. Tick **Trust this CA to identify websites** alone.
-3. View the imported authority and compare its SHA-256 fingerprint with the root's that `generate` and `check`
-   print.
-4. Open `https://atr-eye.localhost:28626` in a new tab: no warning page, and the padlock names the root.
+- **After you replace the certificate**, run `trust` again. The new root takes the place of the old one.
+- **To undo it**, run the script with `untrust`. Do this before you remove ATR Web.
+- **If you use a certificate from your organisation**, `trust` does not apply. Ask your administrator if the browser
+  shows a warning.
 
-The root's name constraints permit the leaf's names alone, so a browser that honours them, as Firefox and Chrome
-do, does not take the root's word for another site. After `generate --replace` the new root is imported the same
-way, and the old one is deleted from Authorities once the service presents the new leaf (the yearly replacement in
-[The generated set](#the-generated-set)). In Chrome: Settings, Privacy and security, Security, Manage certificates,
-then the authorities installed by the user. A managing machine keeps the root under the name `check` prints,
-`atr-web-eye-root_<node>_<time>.pem`. The Firefox steps are checked on EL10; the Chrome path is not.
+### In one browser alone
+
+Some browsers do not use the system's trusted certificates, for example a Flatpak or a Snap. A browser on another
+machine does not know the root either. Import the root into such a browser yourself.
+
+1. Copy `/etc/atr-web/eye/ws-certs.d/0-self-signed-ca.pem` to the machine with the browser.
+2. Run this command on both machines. The fingerprints have to be the same:
+
+   ```bash
+   openssl x509 -in 0-self-signed-ca.pem -noout -fingerprint -sha256
+   ```
+
+3. Import the file:
+   - **Firefox:** open Settings, Privacy & Security, Certificates, View Certificates, **Authorities**, and choose Import.
+     Tick only **Trust this CA to identify websites**.
+   - **Chromium and Chrome:** open `chrome://certificate-manager`, Local certificates, Installed by you. Choose Import
+     beside **Trusted Certificates**.
+
+Repeat this after each replacement, and delete the old root.
+
+`trust` is tested with Firefox on EL 10. Chromium is not tested.
 
 ## Addresses: socket drop-ins
 
